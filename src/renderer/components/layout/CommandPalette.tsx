@@ -1,12 +1,12 @@
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { Dices, FolderOpen, ImagePlus, LogOut, Map as MapIcon, MonitorPlay, PanelLeft, Search, type LucideIcon } from 'lucide-react'
+import { Dices, FolderOpen, Globe2, ImagePlus, LogOut, Map as MapIcon, MonitorPlay, PanelLeft, Play, Search, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { validateDice } from '../../lib/diceEngine'
 import { cn } from '../../lib/utils'
-import { useCampaign } from '../../stores/campaignStore'
 import { useDice } from '../../stores/diceStore'
 import { useMaps } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
+import { useWorld } from '../../stores/worldStore'
 import { Kbd } from '../ui/input'
 import { NAV_ITEMS } from './NavRail'
 
@@ -32,6 +32,7 @@ function matches(cmd: Command, query: string): boolean {
 export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, setPage, openDrawer, toggleNav } = useUi()
   const maps = useMaps((s) => s.maps)
+  const session = useWorld((s) => s.session)
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -80,24 +81,40 @@ export function CommandPalette() {
         icon: MonitorPlay,
         run: () => void window.api.playerView.open()
       },
+      ...(session?.campaigns ?? [])
+        .filter((c) => c.id !== session?.activeCampaignId)
+        .map((c) => ({
+          id: `campaign:${c.id}`,
+          label: `Switch to ${c.name}`,
+          group: 'Campaign',
+          icon: Play,
+          run: () => void useWorld.getState().openCampaign(c.id)
+        })),
+      {
+        id: 'hub',
+        label: 'Go to World Hub',
+        group: 'World',
+        icon: Globe2,
+        run: () => void useWorld.getState().leaveCampaign()
+      },
       { id: 'toggle-nav', label: 'Toggle Navigation Rail', group: 'View', icon: PanelLeft, run: toggleNav },
       {
         id: 'reveal',
-        label: 'Open Campaign Folder',
-        group: 'Campaign',
+        label: 'Open World Folder',
+        group: 'World',
         icon: FolderOpen,
-        run: () => void window.api.campaign.revealFolder()
+        run: () => void window.api.world.revealFolder()
       },
       {
         id: 'close',
-        label: 'Close Campaign',
-        group: 'Campaign',
+        label: 'Close World',
+        group: 'World',
         icon: LogOut,
-        run: () => void useCampaign.getState().close()
+        run: () => void useWorld.getState().closeWorld()
       }
     ]
     return list
-  }, [maps, setPage, openDrawer, toggleNav])
+  }, [maps, session, setPage, openDrawer, toggleNav])
 
   const results = useMemo(() => {
     const q = query.trim()

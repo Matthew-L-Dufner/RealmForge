@@ -1,0 +1,207 @@
+import { create } from 'zustand'
+import type { CampaignInfo, RecentWorld, WorldSession } from '@shared/domain'
+import { errorMessage } from '../lib/utils'
+import { useMaps } from './mapStore'
+import { useUi } from './uiStore'
+
+interface WorldState {
+  session: WorldSession | null
+  recent: RecentWorld[]
+  ready: boolean
+
+  init(): Promise<void>
+  createWorld(parentDir: string, name: string): Promise<boolean>
+  quickStart(parentDir: string, name: string): Promise<boolean>
+  openWorld(dir: string, resumeCampaignId?: string | null): Promise<boolean>
+  openDialog(): Promise<void>
+  closeWorld(): Promise<void>
+  updateWorld(patch: { name?: string; description?: string }): Promise<void>
+  removeRecent(dir: string): Promise<void>
+
+  createCampaign(name: string, description?: string): Promise<CampaignInfo | null>
+  openCampaign(id: string): Promise<void>
+  leaveCampaign(): Promise<void>
+  updateCampaign(id: string, patch: { name?: string; description?: string }): Promise<void>
+  deleteCampaign(id: string): Promise<void>
+}
+
+const toast = (err: unknown) => useUi.getState().toast(errorMessage(err), 'error')
+
+function setTitle(session: WorldSession | null) {
+  const campaign = session?.campaigns.find((c) => c.id === session.activeCampaignId)
+  document.title = session
+    ? `${campaign ? `${campaign.name} · ` : ''}${session.world.name} — RealmForge`
+    : 'RealmForge'
+}
+
+export const useWorld = create<WorldState>((set, get) => {
+  /** Applies a new session from Main and (re)loads campaign-scoped data when the campaign changes. */
+  const apply = async (session: WorldSession | null) => {
+    const prevCampaign = get().session?.activeCampaignId ?? null
+    const prevWorld = get().session?.world.id ?? null
+    set({ session })
+    setTitle(session)
+    const changed = session?.activeCampaignId !== prevCampaign || session?.world.id !== prevWorld
+    if (!changed) return
+    useUi.getState().closeDrawer()
+    if (session?.activeCampaignId) {
+      useUi.getState().setPage('maps')
+      await useMaps.getState().load()
+    } else {
+      useMaps.getState().reset()
+    }
+  }
+
+  const leaveCurrent = async () => {
+    await useMaps.getState().flushAll()
+  }
+
+  const refreshRecent = async () => set({ recent: await window.api.world.recent() })
+
+  return {
+    session: null,
+    recent: [],
+    ready: false,
+
+    init: async () => {
+      const [session, recent] = await Promise.all([window.api.world.session(), window.api.world.recent()])
+      set({ recent, ready: true })
+      await apply(session)
+    },
+
+    createWorld: async (parentDir, name) => {
+      try {
+        await leaveCurrent()
+        await apply(await window.api.world.create({ parentDir, name }))
+        await refreshRecent()
+        return true
+      } catch (err) {
+        toast(err)
+        return false
+      }
+    },
+
+    quickStart: async (parentDir, name) => {
+      try {
+        await leaveCurrent()
+        await apply(await window.api.world.quickStart({ parentDir, name }))
+        await refreshRecent()
+        return true
+      } catch (err) {
+        toast(err)
+        return false
+      }
+    },
+
+    openWorld: async (dir, resumeCampaignId) => {
+      try {
+        await leaveCurrent()
+        let session = await window.api.world.open(dir)
+        if (resumeCampaignId && session.campaigns.some((c) => c.id === resumeCampaignId)) {
+          session = await window.api.campaign.open(resumeCampaignId)
+        }
+        await apply(session)
+        await refreshRecent()
+        return true
+      } catch (err) {
+        toast(err)
+        await refreshRecent()
+        return false
+      }
+    },
+
+    openDialog: async () => {
+      try {
+        await leaveCurrent()
+        const session = await window.api.world.openDialog()
+        if (!session) return
+        await apply(session)
+        await refreshRecent()
+      } catch (err) {
+        toast(err)
+      }
+    },
+
+    closeWorld: async () => {
+      await leaveCurrent()
+      await window.api.world.close()
+      await apply(null)
+      await refreshRecent()
+    },
+
+    updateWorld: async (patch) => {
+      const session = get().session
+      if (!session) return
+      try {
+        const world = await window.api.world.update(patch)
+        set({ session: { ...session, world } })
+        setTitle(get().session)
+      } catch (err) {
+        toast(err)
+      }
+    },
+
+    removeRecent: async (dir) => {
+      set({ recent: await window.api.world.removeRecent(dir) })
+    },
+
+    createCampaign: async (name, description) => {
+      const session = get().session
+      if (!session) return null
+      try {
+        const campaign = await window.api.campaign.create({ name, description })
+        set({ session: { ...session, campaigns: [...session.campaigns, campaign] } })
+        return campaign
+      } catch (err) {
+        toast(err)
+        return null
+      }
+    },
+
+    openCampaign: async (id) => {
+      try {
+        await leaveCurrent()
+        await apply(await window.api.campaign.open(id))
+        await refreshRecent()
+      } catch (err) {
+        toast(err)
+      }
+    },
+
+    leaveCampaign: async () => {
+      try {
+        await leaveCurrent()
+        await apply(await window.api.campaign.leave())
+      } catch (err) {
+        toast(err)
+      }
+    },
+
+    updateCampaign: async (id, patch) => {
+      const session = get().session
+      if (!session) return
+      try {
+        const updated = await window.api.campaign.update(id, patch)
+        const latest = get().session ?? session
+        set({ session: { ...latest, campaigns: latest.campaigns.map((c) => (c.id === id ? updated : c)) } })
+        setTitle(get().session)
+      } catch (err) {
+        toast(err)
+      }
+    },
+
+    deleteCampaign: async (id) => {
+      try {
+        await apply(await window.api.campaign.delete(id))
+        await refreshRecent()
+      } catch (err) {
+        toast(err)
+      }
+    }
+  }
+})
+
+/** The campaign currently being played, if any. */
+export function useActiveCampaign(): CampaignInfo | null {
+  return useWorld((s) => s.session?.campaigns.find((c) => c.id === s.session?.activeCampaignId) ?? null)
+}

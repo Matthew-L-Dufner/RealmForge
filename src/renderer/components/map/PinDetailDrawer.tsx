@@ -1,10 +1,11 @@
-import { Eye, EyeOff, Map as MapIcon, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, Globe2, Map as MapIcon, Swords, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { PIN_CATEGORIES } from '@shared/domain'
 import { PIN_META } from '../../lib/pins'
 import { cn } from '../../lib/utils'
 import { useMaps } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
+import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
@@ -19,6 +20,8 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
   const importDialog = useMaps((s) => s.importDialog)
   const closeDrawer = useUi((s) => s.closeDrawer)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const campaign = useActiveCampaign()
+  const worldName = useWorld((s) => s.session?.world.name)
 
   if (!pin) return null
   const meta = PIN_META[pin.category]
@@ -87,6 +90,21 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
             </div>
           </div>
           <Switch checked={pin.playerVisible} onCheckedChange={(v) => set({ playerVisible: v })} aria-label="Visible to players" />
+        </div>
+
+        <div className="flex items-center justify-between rounded-lg border border-border bg-background/40 px-3 py-2.5">
+          <div className="flex items-center gap-2 text-sm">
+            {pin.campaignId === null ? <Globe2 className="size-4 text-primary" /> : <Swords className="size-4 text-muted-foreground" />}
+            <div>
+              <div>{pin.campaignId === null ? `Shared across ${worldName ?? 'the world'}` : `Only in ${campaign?.name ?? 'this campaign'}`}</div>
+              <div className="text-[11px] text-muted-foreground">Shared pins appear in every campaign in this world</div>
+            </div>
+          </div>
+          <Switch
+            checked={pin.campaignId === null}
+            onCheckedChange={(shared) => set({ campaignId: shared ? null : (campaign?.id ?? null) })}
+            aria-label="Shared with all campaigns"
+          />
         </div>
 
         <div className="flex flex-col gap-1.5">

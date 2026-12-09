@@ -10,8 +10,9 @@ import { MapsPage } from './pages/MapsPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WelcomePage } from './pages/WelcomePage'
-import { useCampaign } from './stores/campaignStore'
+import { WorldHubPage } from './pages/WorldHubPage'
 import { useUi } from './stores/uiStore'
+import { useWorld } from './stores/worldStore'
 
 function useGlobalShortcuts(enabled: boolean) {
   useEffect(() => {
@@ -59,17 +60,18 @@ function Shell() {
 }
 
 export default function App() {
-  const { campaign, ready, init } = useCampaign()
+  const { session, ready, init } = useWorld()
+  const inCampaign = !!session?.activeCampaignId
 
   useEffect(() => {
     void init()
   }, [init])
 
-  useGlobalShortcuts(!!campaign)
+  useGlobalShortcuts(inCampaign)
 
   return (
     <TooltipProvider delayDuration={300}>
-      {!ready ? null : campaign ? <Shell /> : <WelcomePage />}
+      {!ready ? null : !session ? <WelcomePage /> : inCampaign ? <Shell /> : <WorldHubPage />}
       <Toaster />
     </TooltipProvider>
   )

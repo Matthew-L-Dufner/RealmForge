@@ -1,6 +1,8 @@
 # RealmForge — Product Requirements
 
-Offline-first Windows desktop app for D&D 5e / 2024 Dungeon Masters. Each campaign is a self-contained local folder (`campaign.db`, `maps/`, `tokens/`, `handouts/`).
+Offline-first Windows desktop app for D&D 5e / 2024 Dungeon Masters.
+
+**Worlds & campaigns.** Each **world** is a self-contained local folder (`world.db`, `maps/`, `tokens/`, `handouts/`) holding a shared setting — maps, places, people, lore — and any number of **campaigns** played in it. On launch the DM can *Create a World* (then add campaigns from the World Hub) or *Jump into a Campaign* (a world of the same name is created automatically; more campaigns can be added later). Recent worlds offer one-click resume of the last campaign played.
 
 ## Feature Areas
 1. **Interactive Map System (hub)**
@@ -20,7 +22,7 @@ Offline-first Windows desktop app for D&D 5e / 2024 Dungeon Masters. Each campai
 ## Phases
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Project foundation, campaign management, app shell, dice roller, map canvas (images + UVTT, grid, calibration, ruler, pins, sub-map links) | ✅ Done |
+| 1 | Project foundation, world & campaign management (multiple campaigns per world, World Hub, quick start), app shell, dice roller, map canvas (images + UVTT, grid, calibration, ruler, world/campaign-scoped pins, sub-map links) | ✅ Done |
 | 2 | World Wiki, Quests, NPCs/Monsters, Party Dashboard | Next |
 | 3 | Combat (encounter builder + initiative), Random Tables, Loot/XP, encounter zones UI | Planned |
 | 4 | Player View sync (map, fog of war, handouts, initiative), Calendar, Session logger, Quick-reference | Planned |

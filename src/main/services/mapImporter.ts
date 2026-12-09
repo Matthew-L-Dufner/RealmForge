@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { MapImportResult } from '../../preload/types'
-import type { CampaignDb } from '../db/client'
+import type { WorldDb } from '../db/client'
 import { insertMap } from '../db/repo'
 import { importAssetFile, writeAssetBuffer } from './assetStore'
 import { IMAGE_EXTENSIONS, readImageInfo } from './imageInfo'
@@ -14,7 +14,7 @@ const DEFAULT_GRID = 70
 /** Imports static images and Universal VTT files into the campaign folder + database. */
 export function importMapFiles(
   campaignDir: string,
-  db: CampaignDb,
+  db: WorldDb,
   files: string[],
   parentMapId: string | null = null
 ): MapImportResult {

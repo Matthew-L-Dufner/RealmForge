@@ -5,10 +5,10 @@ import { ASSET_SCHEME } from '../preload/types'
 import { connection } from './db/client'
 import { registerIpc } from './ipc'
 import { resolveAssetPath } from './services/assetStore'
-import { CampaignManager } from './services/campaignManager'
+import { WorldManager } from './services/worldManager'
 
-// Must run before `app.ready`: lets the renderer load local campaign assets through
-// `rforge-asset://campaign/<relative path>` without disabling webSecurity.
+// Must run before `app.ready`: lets the renderer load local world assets through
+// `rforge-asset://world/<relative path>` without disabling webSecurity.
 protocol.registerSchemesAsPrivileged([
   {
     scheme: ASSET_SCHEME,
@@ -21,7 +21,7 @@ const BG = '#0f1117'
 
 let mainWindow: BrowserWindow | null = null
 let playerWindow: BrowserWindow | null = null
-let campaigns: CampaignManager
+let worlds: WorldManager
 
 function loadPage(win: BrowserWindow, page: 'renderer' | 'player-view'): void {
   if (isDev) {
@@ -102,9 +102,9 @@ function closePlayerView(): void {
 
 function registerAssetProtocol(): void {
   protocol.handle(ASSET_SCHEME, async (request) => {
-    const dir = campaigns.dir
+    const dir = worlds.dir
     const url = new URL(request.url)
-    if (!dir || url.hostname !== 'campaign') return new Response('Not found', { status: 404 })
+    if (!dir || url.hostname !== 'world') return new Response('Not found', { status: 404 })
     const abs = resolveAssetPath(dir, url.pathname.replace(/^\/+/, ''))
     if (!abs) return new Response('Forbidden', { status: 403 })
     try {
@@ -128,10 +128,10 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.realmforge.app')
-    campaigns = new CampaignManager(app.getPath('userData'))
+    worlds = new WorldManager(app.getPath('userData'))
     registerAssetProtocol()
     registerIpc({
-      campaigns,
+      worlds,
       getMainWindow: () => mainWindow,
       openPlayerView,
       closePlayerView

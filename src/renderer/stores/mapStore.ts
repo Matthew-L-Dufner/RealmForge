@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import type { MapPatch, MapRecord, PinCategory, PinPatch, PinRecord } from '@shared/domain'
+import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
 import type { Vec } from '../lib/mapMath'
 import { errorMessage } from '../lib/utils'
 import { useUi } from './uiStore'
+import { useWorld } from './worldStore'
 
 export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate'
 
@@ -140,7 +142,11 @@ export const useMaps = create<MapState>((set, get) => {
       const mapId = get().activeMapId
       if (!mapId) return null
       try {
-        const pin = await window.api.pins.create({ mapId, x, y, category: get().newPinCategory })
+        const category = get().newPinCategory
+        // World-building pins (places, shops, NPCs) are shared by every campaign in the world;
+        // quests, encounters and traps belong to the campaign being played. Editable in the drawer.
+        const campaignId = isWorldCategory(category) ? null : (useWorld.getState().session?.activeCampaignId ?? null)
+        const pin = await window.api.pins.create({ mapId, x, y, category, campaignId })
         set({ pins: [...get().pins, pin] })
         return pin
       } catch (err) {

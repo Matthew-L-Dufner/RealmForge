@@ -1,13 +1,14 @@
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { CampaignDb } from '../src/main/db/client'
+import type { WorldDb } from '../src/main/db/client'
 import { bundledMigrations, runMigrations } from '../src/main/db/migrate'
 import * as repo from '../src/main/db/repo'
 import * as schema from '../src/main/db/schema'
 
 let sqlite: Database.Database
-let db: CampaignDb
+let db: WorldDb
+let campaignId: string
 
 const baseMap = {
   name: 'Phandalin',
@@ -33,26 +34,79 @@ beforeEach(() => {
   sqlite.pragma('foreign_keys = ON')
   runMigrations(sqlite)
   db = drizzle(sqlite, { schema })
-  repo.ensureCampaignRow(db, 'Lost Mine')
+  repo.ensureWorldRow(db, 'Forgotten Realms')
+  campaignId = repo.createCampaign(db, { name: 'Lost Mine' }).id
 })
 afterEach(() => sqlite.close())
 
 describe('migrations', () => {
   it('bundles drizzle migrations and is idempotent', () => {
-    expect(bundledMigrations().map((m) => m.name)[0]).toBe('0000_init')
+    expect(bundledMigrations().map((m) => m.name)).toEqual(['0000_init', '0001_worlds'])
     expect(runMigrations(sqlite)).toEqual([])
     const tables = (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(
       (t) => t.name
     )
-    expect(tables).toEqual(expect.arrayContaining(['campaigns', 'maps', 'map_pins', 'map_zones']))
+    expect(tables).toEqual(expect.arrayContaining(['worlds', 'campaigns', 'maps', 'map_pins', 'map_zones']))
+  })
+
+  it('upgrades a Phase 1 database: its campaign becomes the world and first campaign', () => {
+    const legacy = new Database(':memory:')
+    legacy.pragma('foreign_keys = ON')
+    const [init, ...rest] = bundledMigrations()
+    runMigrations(legacy, [init!])
+    legacy.exec(`
+      INSERT INTO campaigns (id, name, description, created_at, updated_at) VALUES ('c1', 'Old Campaign', 'desc', 1, 2);
+      INSERT INTO maps (id, campaign_id, name, kind, image_path, width, height) VALUES ('m1', 'c1', 'Map', 'image', 'maps/a.png', 10, 10);
+      INSERT INTO map_pins (id, map_id, x, y, linked_map_id) VALUES ('p1', 'm1', 1, 2, NULL);
+    `)
+    expect(runMigrations(legacy, rest)).toEqual(['0001_worlds'])
+    expect(legacy.pragma('foreign_keys', { simple: true })).toBe(1)
+
+    const ldb = drizzle(legacy, { schema })
+    expect(repo.getWorldRow(ldb)).toMatchObject({ id: 'c1', name: 'Old Campaign', description: 'desc' })
+    expect(repo.listCampaigns(ldb)).toMatchObject([{ id: 'c1', worldId: 'c1', name: 'Old Campaign' }])
+    expect(repo.getMap(ldb, 'm1')).toMatchObject({ worldId: 'c1', name: 'Map' })
+    // Existing pins become world pins, visible in every campaign
+    expect(repo.listPins(ldb, 'm1', 'c1')).toMatchObject([{ id: 'p1', campaignId: null }])
+    // Cascades still work after the table rebuilds
+    legacy.exec("DELETE FROM maps WHERE id = 'm1'")
+    expect(repo.listPins(ldb, 'm1', null)).toEqual([])
+    legacy.close()
   })
 })
 
 describe('repo', () => {
-  it('keeps a single campaign row', () => {
-    const a = repo.ensureCampaignRow(db, 'Other')
-    expect(a.name).toBe('Lost Mine')
-    expect(repo.updateCampaignRow(db, { description: 'Starter set' }).description).toBe('Starter set')
+  it('keeps a single world row', () => {
+    const a = repo.ensureWorldRow(db, 'Other')
+    expect(a.name).toBe('Forgotten Realms')
+    expect(repo.updateWorldRow(db, { description: 'Sword Coast' }).description).toBe('Sword Coast')
+  })
+
+  it('CRUDs campaigns, most recently played first', () => {
+    const second = repo.createCampaign(db, { name: 'Dragon Heist', description: 'Waterdeep' })
+    expect(second.worldId).toBe(repo.getWorldRow(db)!.id)
+    expect(() => repo.createCampaign(db, { name: '  ' })).toThrow(/required/)
+    repo.touchCampaign(db, campaignId)
+    expect(repo.listCampaigns(db).map((c) => c.name)).toEqual(['Lost Mine', 'Dragon Heist'])
+    expect(repo.updateCampaign(db, second.id, { name: 'Dragon Heist II' }).name).toBe('Dragon Heist II')
+    repo.deleteCampaign(db, second.id)
+    expect(repo.listCampaigns(db).map((c) => c.id)).toEqual([campaignId])
+  })
+
+  it('scopes pins to the world or a single campaign', () => {
+    const other = repo.createCampaign(db, { name: 'Other' }).id
+    const m = repo.insertMap(db, baseMap)
+    const worldPin = repo.createPin(db, { mapId: m.id, x: 1, y: 1, title: 'Neverwinter' })
+    const minePin = repo.createPin(db, { mapId: m.id, x: 2, y: 2, title: 'Quest', campaignId })
+    repo.createPin(db, { mapId: m.id, x: 3, y: 3, title: 'Not mine', campaignId: other })
+    expect(repo.listPins(db, m.id, campaignId).map((p) => p.id)).toEqual([worldPin.id, minePin.id])
+    expect(repo.listPins(db, m.id, null).map((p) => p.id)).toEqual([worldPin.id])
+    // Deleting a campaign removes its own pins only
+    repo.deleteCampaign(db, other)
+    expect(repo.listPins(db, m.id, other).map((p) => p.id)).toEqual([worldPin.id])
+    // Promote a campaign pin to the world
+    repo.updatePin(db, minePin.id, { campaignId: null })
+    expect(repo.listPins(db, m.id, null)).toHaveLength(2)
   })
 
   it('CRUDs maps with JSON VTT data', () => {
@@ -82,8 +136,8 @@ describe('repo', () => {
 
     repo.createZone(db, { mapId: m.id, points: [0, 0, 10, 0, 10, 10] })
     repo.deleteMap(db, m.id)
-    expect(repo.listPins(db, m.id)).toEqual([])
-    expect(repo.listZones(db, m.id)).toEqual([])
+    expect(repo.listPins(db, m.id, campaignId)).toEqual([])
+    expect(repo.listZones(db, m.id, campaignId)).toEqual([])
   })
 
   it('re-parents sub-maps when a parent map is deleted', () => {
@@ -100,6 +154,6 @@ describe('repo', () => {
     expect(z.points).toEqual([0, 0, 100, 0, 100, 100])
     expect(repo.updateZone(db, z.id, { playerVisible: true }).playerVisible).toBe(true)
     repo.deleteZone(db, z.id)
-    expect(repo.listZones(db, m.id)).toEqual([])
+    expect(repo.listZones(db, m.id, campaignId)).toEqual([])
   })
 })

@@ -13,20 +13,42 @@ export interface Point {
   y: number
 }
 
-export interface CampaignInfo {
+/** A world is one folder on disk (world.db + assets) holding the shared setting and its campaigns. */
+export interface WorldInfo {
   id: string
   name: string
   description: string
-  /** Absolute path of the campaign folder on disk. */
+  /** Absolute path of the world folder on disk. */
   dir: string
   createdAt: number
   updatedAt: number
 }
 
-export interface RecentCampaign {
+/** A campaign is a single play-through set in a world. */
+export interface CampaignInfo {
+  id: string
+  worldId: string
+  name: string
+  description: string
+  lastOpenedAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** Everything the renderer needs about the open world. */
+export interface WorldSession {
+  world: WorldInfo
+  campaigns: CampaignInfo[]
+  /** null while the DM is on the World Hub (no campaign open). */
+  activeCampaignId: string | null
+}
+
+export interface RecentWorld {
   name: string
   dir: string
   lastOpenedAt: number
+  lastCampaignId: string | null
+  lastCampaignName: string | null
 }
 
 /** Wall segment from a .dd2vtt/.uvtt file, converted to map pixel space. */
@@ -61,7 +83,7 @@ export interface VttData {
 
 export interface MapRecord {
   id: string
-  campaignId: string
+  worldId: string
   parentMapId: string | null
   name: string
   kind: 'image' | 'vtt'
@@ -115,15 +137,17 @@ export interface PinRecord {
   playerVisible: boolean
   /** Child map opened when the pin is drilled into (hierarchical sub-maps). */
   linkedMapId: string | null
+  /** null = world pin shared by every campaign; otherwise only shown in this campaign. */
+  campaignId: string | null
   createdAt: number
   updatedAt: number
 }
 
 export type PinCreate = Pick<PinRecord, 'mapId' | 'x' | 'y'> &
-  Partial<Pick<PinRecord, 'category' | 'title' | 'description' | 'playerVisible' | 'linkedMapId'>>
+  Partial<Pick<PinRecord, 'category' | 'title' | 'description' | 'playerVisible' | 'linkedMapId' | 'campaignId'>>
 
 export type PinPatch = Partial<
-  Pick<PinRecord, 'x' | 'y' | 'category' | 'title' | 'description' | 'playerVisible' | 'linkedMapId'>
+  Pick<PinRecord, 'x' | 'y' | 'category' | 'title' | 'description' | 'playerVisible' | 'linkedMapId' | 'campaignId'>
 >
 
 export interface ZoneRecord {
@@ -136,13 +160,15 @@ export interface ZoneRecord {
   playerVisible: boolean
   randomTableId: string | null
   notes: string
+  /** null = shared by every campaign in the world. */
+  campaignId: string | null
   createdAt: number
   updatedAt: number
 }
 
 export type ZoneCreate = Pick<ZoneRecord, 'mapId' | 'points'> &
-  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes'>>
+  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'campaignId'>>
 
 export type ZonePatch = Partial<
-  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes'>
+  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'campaignId'>
 >
