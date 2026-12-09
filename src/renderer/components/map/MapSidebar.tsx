@@ -1,0 +1,136 @@
+import { ChevronRight, ImagePlus, Layers, Pencil, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import type { MapRecord } from '@shared/domain'
+import { cn } from '../../lib/utils'
+import { useMaps } from '../../stores/mapStore'
+import { Button } from '../ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
+import { Input } from '../ui/input'
+import { Tooltip } from '../ui/tooltip'
+
+interface TreeNode {
+  map: MapRecord
+  children: TreeNode[]
+}
+
+function buildTree(maps: MapRecord[]): TreeNode[] {
+  const nodes = new Map(maps.map((m) => [m.id, { map: m, children: [] as TreeNode[] }]))
+  const roots: TreeNode[] = []
+  for (const node of nodes.values()) {
+    const parent = node.map.parentMapId ? nodes.get(node.map.parentMapId) : undefined
+    if (parent && parent !== node) parent.children.push(node)
+    else roots.push(node)
+  }
+  return roots
+}
+
+export function MapSidebar() {
+  const { maps, activeMapId, selectMap, importDialog, updateMap, deleteMap } = useMaps()
+  const tree = useMemo(() => buildTree(maps), [maps])
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [toDelete, setToDelete] = useState<MapRecord | null>(null)
+
+  const renderNode = (node: TreeNode, depth: number) => {
+    const m = node.map
+    const active = m.id === activeMapId
+    return (
+      <li key={m.id}>
+        <div
+          className={cn(
+            'group flex h-8 items-center gap-1 rounded-md pr-1 text-sm',
+            active ? 'bg-primary/15 text-primary' : 'text-foreground hover:bg-accent'
+          )}
+          style={{ paddingLeft: 8 + depth * 14 }}
+        >
+          {depth > 0 && <ChevronRight className="size-3 shrink-0 text-muted-foreground" />}
+          {renaming === m.id ? (
+            <Input
+              autoFocus
+              defaultValue={m.name}
+              className="h-6 px-1.5 text-sm"
+              onBlur={(e) => {
+                const name = e.target.value.trim()
+                if (name) updateMap(m.id, { name })
+                setRenaming(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  setRenaming(null)
+                }
+              }}
+            />
+          ) : (
+            <button
+              className="flex-1 cursor-pointer truncate text-left"
+              onClick={() => void selectMap(m.id)}
+              onDoubleClick={() => setRenaming(m.id)}
+              title={m.name}
+            >
+              {m.name}
+            </button>
+          )}
+          <div className="hidden items-center group-hover:flex">
+            <Tooltip content="Import sub-map">
+              <button className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground" onClick={() => void importDialog(m.id)}>
+                <Layers className="size-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Rename">
+              <button className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground" onClick={() => setRenaming(m.id)}>
+                <Pencil className="size-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Delete map">
+              <button className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:text-destructive" onClick={() => setToDelete(m)}>
+                <Trash2 className="size-3.5" />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+        {node.children.length > 0 && <ul>{node.children.map((c) => renderNode(c, depth + 1))}</ul>}
+      </li>
+    )
+  }
+
+  return (
+    <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-card/30">
+      <div className="flex h-11 items-center gap-2 border-b border-border px-3">
+        <h2 className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Maps</h2>
+        <Tooltip content="Import map (image, .dd2vtt, .uvtt)">
+          <Button variant="ghost" size="icon-sm" onClick={() => void importDialog(null)} aria-label="Import map">
+            <ImagePlus />
+          </Button>
+        </Tooltip>
+      </div>
+      <ul className="flex-1 overflow-y-auto p-2">{tree.map((n) => renderNode(n, 0))}</ul>
+
+      <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete “{toDelete?.name}”?</DialogTitle>
+            <DialogDescription>
+              Its pins and zones are deleted and the image is removed from the campaign folder. Sub-maps move up one
+              level. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setToDelete(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (toDelete) void deleteMap(toDelete.id)
+                setToDelete(null)
+              }}
+            >
+              Delete map
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </aside>
+  )
+}

@@ -1,0 +1,31 @@
+appId: com.realmforge.app
+productName: RealmForge
+copyright: Copyright © 2026 RealmForge
+directories:
+  output: release/${version}
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.{map,ts,tsx}'
+  - '!src/**'
+  - '!tests/**'
+asar: true
+# better-sqlite3 ships N-API prebuilds (ABI-stable across Node and Electron), so no native
+# rebuild or Visual Studio build tools are needed. Keep the .node files outside the asar.
+npmRebuild: false
+asarUnpack:
+  - '**/*.node'
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: ${productName}-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: RealmForge
+linux:
+  target: [dir]
