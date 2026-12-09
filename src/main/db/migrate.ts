@@ -40,10 +40,22 @@ export function runMigrations(sqlite: Database.Database, migrations = bundledMig
       .split('--> statement-breakpoint')
       .map((s) => s.trim())
       .filter(Boolean)
-    sqlite.transaction(() => {
-      for (const stmt of statements) sqlite.exec(stmt)
-      record.run(m.name, Date.now())
-    })()
+    // Table rebuilds (SQLite's ALTER workaround) need foreign keys off, and that pragma is a
+    // no-op inside a transaction, so toggle it around the transaction and verify before commit.
+    const fkWasOn = sqlite.pragma('foreign_keys', { simple: true }) === 1
+    sqlite.pragma('foreign_keys = OFF')
+    try {
+      sqlite.transaction(() => {
+        for (const stmt of statements) sqlite.exec(stmt)
+        const violations = sqlite.pragma('foreign_key_check') as unknown[]
+        if (violations.length > 0) {
+          throw new Error(`Migration ${m.name} left ${violations.length} foreign key violation(s)`)
+        }
+        record.run(m.name, Date.now())
+      })()
+    } finally {
+      if (fkWasOn) sqlite.pragma('foreign_keys = ON')
+    }
     done.push(m.name)
   }
   return done

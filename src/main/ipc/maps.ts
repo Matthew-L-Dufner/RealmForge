@@ -7,13 +7,13 @@ import { handle } from './handle'
 import type { MainContext } from './context'
 
 export function registerMapIpc(ctx: MainContext): void {
-  const { campaigns } = ctx
+  const { worlds } = ctx
 
   handle('maps:list', () => repo.listMaps(connection.db))
   handle('maps:get', (_e, id) => repo.getMap(connection.db, id) ?? null)
 
   handle('maps:importDialog', async (e, opts) => {
-    const dir = campaigns.requireDir()
+    const dir = worlds.requireDir()
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Import Map',
@@ -30,22 +30,22 @@ export function registerMapIpc(ctx: MainContext): void {
   })
 
   handle('maps:importPaths', (_e, paths, opts) =>
-    importMapFiles(campaigns.requireDir(), connection.db, paths, opts?.parentMapId ?? null)
+    importMapFiles(worlds.requireDir(), connection.db, paths, opts?.parentMapId ?? null)
   )
 
   handle('maps:update', (_e, id, patch) => repo.updateMap(connection.db, id, patch))
 
   handle('maps:delete', (_e, id) => {
     const removed = repo.deleteMap(connection.db, id)
-    if (removed) deleteAssetFile(campaigns.requireDir(), removed.imagePath)
+    if (removed) deleteAssetFile(worlds.requireDir(), removed.imagePath)
   })
 
-  handle('pins:list', (_e, mapId) => repo.listPins(connection.db, mapId))
+  handle('pins:list', (_e, mapId) => repo.listPins(connection.db, mapId, worlds.activeCampaignId))
   handle('pins:create', (_e, input) => repo.createPin(connection.db, input))
   handle('pins:update', (_e, id, patch) => repo.updatePin(connection.db, id, patch))
   handle('pins:delete', (_e, id) => repo.deletePin(connection.db, id))
 
-  handle('zones:list', (_e, mapId) => repo.listZones(connection.db, mapId))
+  handle('zones:list', (_e, mapId) => repo.listZones(connection.db, mapId, worlds.activeCampaignId))
   handle('zones:create', (_e, input) => repo.createZone(connection.db, input))
   handle('zones:update', (_e, id, patch) => repo.updateZone(connection.db, id, patch))
   handle('zones:delete', (_e, id) => repo.deleteZone(connection.db, id))

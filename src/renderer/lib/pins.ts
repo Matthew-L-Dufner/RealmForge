@@ -16,3 +16,8 @@ export const PIN_META: Record<PinCategory, PinCategoryMeta> = {
   shop: { label: 'Shop', color: '#34d399', glyph: '$', icon: Coins },
   trap: { label: 'Trap / Secret', color: '#f472b6', glyph: 'T', icon: Skull }
 }
+
+/** Categories that describe the world itself and default to being shared by all campaigns. */
+export function isWorldCategory(category: PinCategory): boolean {
+  return category === 'location' || category === 'shop' || category === 'npc'
+}

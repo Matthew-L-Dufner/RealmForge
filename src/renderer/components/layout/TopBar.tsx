@@ -1,24 +1,65 @@
-import { Dices, FolderOpen, LogOut, MonitorPlay, Search } from 'lucide-react'
-import { useCampaign } from '../../stores/campaignStore'
+import { Check, ChevronDown, ChevronRight, Dices, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search } from 'lucide-react'
+import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { useUi } from '../../stores/uiStore'
 import { Button } from '../ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '../ui/dropdown-menu'
 import { Kbd } from '../ui/input'
 import { Tooltip } from '../ui/tooltip'
 
 export function TopBar() {
-  const campaign = useCampaign((s) => s.campaign)
-  const close = useCampaign((s) => s.close)
-  const { setPaletteOpen, toggleDice, drawer, setPage } = useUi()
+  const session = useWorld((s) => s.session)
+  const { openCampaign, leaveCampaign, closeWorld } = useWorld()
+  const campaign = useActiveCampaign()
+  const { setPaletteOpen, toggleDice, drawer } = useUi()
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card/40 px-4">
-      <button
-        onClick={() => setPage('settings')}
-        className="max-w-80 cursor-pointer truncate font-display text-sm font-semibold text-foreground hover:text-primary"
-        title={campaign?.dir}
-      >
-        {campaign?.name}
-      </button>
+      <nav className="flex min-w-0 items-center gap-1 text-sm" aria-label="World and campaign">
+        <Tooltip content="Back to the World Hub">
+          <button
+            onClick={() => void leaveCampaign()}
+            className="flex max-w-56 cursor-pointer items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted-foreground hover:text-foreground"
+          >
+            <Globe2 className="size-4 shrink-0" />
+            <span className="truncate">{session?.world.name}</span>
+          </button>
+        </Tooltip>
+        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              className="flex max-w-72 cursor-pointer items-center gap-1 rounded px-1.5 py-1 font-display font-semibold hover:bg-accent"
+              aria-label="Switch campaign"
+            >
+              <span className="truncate">{campaign?.name}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuLabel>Campaigns in {session?.world.name}</DropdownMenuLabel>
+            {session?.campaigns.map((c) => (
+              <DropdownMenuItem key={c.id} onSelect={() => c.id !== campaign?.id && void openCampaign(c.id)}>
+                {c.id === campaign?.id ? <Check className="!text-primary" /> : <span className="size-4" />}
+                <span className="truncate">{c.name}</span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void leaveCampaign()}>
+              <Plus /> New campaign…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void leaveCampaign()}>
+              <Globe2 /> World Hub
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </nav>
 
       <button
         onClick={() => setPaletteOpen(true)}
@@ -31,12 +72,7 @@ export function TopBar() {
 
       <div className="flex items-center gap-1">
         <Tooltip content="Dice roller">
-          <Button
-            variant={drawer?.kind === 'dice' ? 'secondary' : 'ghost'}
-            size="icon-sm"
-            onClick={toggleDice}
-            aria-label="Dice roller"
-          >
+          <Button variant={drawer?.kind === 'dice' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleDice} aria-label="Dice roller">
             <Dices />
           </Button>
         </Tooltip>
@@ -45,18 +81,13 @@ export function TopBar() {
             <MonitorPlay />
           </Button>
         </Tooltip>
-        <Tooltip content="Open campaign folder">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => void window.api.campaign.revealFolder()}
-            aria-label="Open campaign folder"
-          >
+        <Tooltip content="Open world folder">
+          <Button variant="ghost" size="icon-sm" onClick={() => void window.api.world.revealFolder()} aria-label="Open world folder">
             <FolderOpen />
           </Button>
         </Tooltip>
-        <Tooltip content="Close campaign">
-          <Button variant="ghost" size="icon-sm" onClick={() => void close()} aria-label="Close campaign">
+        <Tooltip content="Close world">
+          <Button variant="ghost" size="icon-sm" onClick={() => void closeWorld()} aria-label="Close world">
             <LogOut />
           </Button>
         </Tooltip>

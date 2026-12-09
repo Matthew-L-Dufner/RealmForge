@@ -1,9 +1,9 @@
-import { registerCampaignIpc } from './campaign'
 import { registerMapIpc } from './maps'
+import { registerWorldIpc } from './world'
 import type { MainContext } from './context'
 
 export function registerIpc(ctx: MainContext): void {
-  registerCampaignIpc(ctx)
+  registerWorldIpc(ctx)
   registerMapIpc(ctx)
 }
 

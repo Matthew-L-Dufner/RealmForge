@@ -7,20 +7,36 @@ const timestamps = {
   updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
 }
 
-export const campaigns = sqliteTable('campaigns', {
+/** One row per world database: the shared setting that campaigns are played in. */
+export const worlds = sqliteTable('worlds', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
   ...timestamps
 })
 
+export const campaigns = sqliteTable(
+  'campaigns',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    lastOpenedAt: integer('last_opened_at'),
+    ...timestamps
+  },
+  (t) => [index('campaigns_world_idx').on(t.worldId)]
+)
+
 export const maps = sqliteTable(
   'maps',
   {
     id: text('id').primaryKey(),
-    campaignId: text('campaign_id')
+    worldId: text('world_id')
       .notNull()
-      .references(() => campaigns.id, { onDelete: 'cascade' }),
+      .references(() => worlds.id, { onDelete: 'cascade' }),
     parentMapId: text('parent_map_id'),
     name: text('name').notNull(),
     kind: text('kind', { enum: ['image', 'vtt'] }).notNull(),
@@ -40,7 +56,7 @@ export const maps = sqliteTable(
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
-  (t) => [index('maps_campaign_idx').on(t.campaignId), index('maps_parent_idx').on(t.parentMapId)]
+  (t) => [index('maps_world_idx').on(t.worldId), index('maps_parent_idx').on(t.parentMapId)]
 )
 
 export const mapPins = sqliteTable(
@@ -57,9 +73,11 @@ export const mapPins = sqliteTable(
     description: text('description').notNull().default(''),
     playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
     linkedMapId: text('linked_map_id').references(() => maps.id, { onDelete: 'set null' }),
+    /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
+    campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
     ...timestamps
   },
-  (t) => [index('map_pins_map_idx').on(t.mapId)]
+  (t) => [index('map_pins_map_idx').on(t.mapId), index('map_pins_campaign_idx').on(t.campaignId)]
 )
 
 export const mapZones = sqliteTable(
@@ -75,7 +93,9 @@ export const mapZones = sqliteTable(
     playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
     randomTableId: text('random_table_id'),
     notes: text('notes').notNull().default(''),
+    /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
+    campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
     ...timestamps
   },
-  (t) => [index('map_zones_map_idx').on(t.mapId)]
+  (t) => [index('map_zones_map_idx').on(t.mapId), index('map_zones_campaign_idx').on(t.campaignId)]
 )

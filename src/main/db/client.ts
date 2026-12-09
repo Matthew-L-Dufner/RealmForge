@@ -3,14 +3,14 @@ import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import * as schema from './schema'
 import { runMigrations } from './migrate'
 
-export type CampaignDb = BetterSQLite3Database<typeof schema>
+export type WorldDb = BetterSQLite3Database<typeof schema>
 
 export interface DbHandle {
   sqlite: Database.Database
-  db: CampaignDb
+  db: WorldDb
 }
 
-/** Opens (creating if needed) a campaign database and brings its schema up to date. */
+/** Opens (creating if needed) a world database and brings its schema up to date. */
 export function openDatabase(file: string): DbHandle {
   const sqlite = new Database(file)
   sqlite.pragma('journal_mode = WAL')
@@ -21,7 +21,7 @@ export function openDatabase(file: string): DbHandle {
 }
 
 /**
- * Holds the single active campaign connection. Opening a new campaign always
+ * Holds the single active world connection. Opening another world always
  * closes the previous connection first (campaign isolation).
  */
 class ConnectionManager {
@@ -44,13 +44,13 @@ class ConnectionManager {
     this.handle = null
   }
 
-  get db(): CampaignDb {
-    if (!this.handle) throw new Error('No campaign is open')
+  get db(): WorldDb {
+    if (!this.handle) throw new Error('No world is open')
     return this.handle.db
   }
 
   get sqlite(): Database.Database {
-    if (!this.handle) throw new Error('No campaign is open')
+    if (!this.handle) throw new Error('No world is open')
     return this.handle.sqlite
   }
 

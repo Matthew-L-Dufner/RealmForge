@@ -1,8 +1,8 @@
 import type { BrowserWindow } from 'electron'
-import type { CampaignManager } from '../services/campaignManager'
+import type { WorldManager } from '../services/worldManager'
 
 export interface MainContext {
-  campaigns: CampaignManager
+  worlds: WorldManager
   getMainWindow(): BrowserWindow | null
   openPlayerView(): void
   closePlayerView(): void

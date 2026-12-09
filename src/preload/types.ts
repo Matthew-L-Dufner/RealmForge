@@ -13,7 +13,9 @@ import type {
   PinCreate,
   PinPatch,
   PinRecord,
-  RecentCampaign,
+  RecentWorld,
+  WorldInfo,
+  WorldSession,
   ZoneCreate,
   ZonePatch,
   ZoneRecord
@@ -27,17 +29,30 @@ export interface MapImportResult {
 export interface IpcContract {
   'app:info': () => { version: string; platform: string }
 
-  'campaign:create': (args: { parentDir: string; name: string }) => CampaignInfo
-  'campaign:open': (dir: string) => CampaignInfo
-  'campaign:openDialog': () => CampaignInfo | null
-  'campaign:chooseParentDir': () => string | null
-  'campaign:close': () => void
-  'campaign:active': () => CampaignInfo | null
-  'campaign:update': (patch: { name?: string; description?: string }) => CampaignInfo
-  'campaign:recent': () => RecentCampaign[]
-  'campaign:removeRecent': (dir: string) => RecentCampaign[]
-  'campaign:backup': () => string
-  'campaign:revealFolder': () => void
+  /** Creates a world folder and opens its World Hub. */
+  'world:create': (args: { parentDir: string; name: string }) => WorldSession
+  /** Creates a world named after the campaign and opens straight into that campaign. */
+  'world:quickStart': (args: { parentDir: string; name: string }) => WorldSession
+  'world:open': (dir: string) => WorldSession
+  'world:openDialog': () => WorldSession | null
+  'world:chooseParentDir': () => string | null
+  /** Documents\\RealmForge — where new worlds go unless the DM picks another folder. */
+  'world:defaultParentDir': () => string
+  'world:close': () => void
+  'world:session': () => WorldSession | null
+  'world:update': (patch: { name?: string; description?: string }) => WorldInfo
+  'world:recent': () => RecentWorld[]
+  'world:removeRecent': (dir: string) => RecentWorld[]
+  'world:backup': () => string
+  'world:revealFolder': () => void
+
+  'campaign:create': (args: { name: string; description?: string }) => CampaignInfo
+  /** Makes a campaign in the open world active. */
+  'campaign:open': (id: string) => WorldSession
+  /** Returns to the World Hub. */
+  'campaign:leave': () => WorldSession
+  'campaign:update': (id: string, patch: { name?: string; description?: string }) => CampaignInfo
+  'campaign:delete': (id: string) => WorldSession
 
   'maps:list': () => MapRecord[]
   'maps:get': (id: string) => MapRecord | null
@@ -73,18 +88,27 @@ export interface RealmForgeApi {
     /** Absolute path of a dropped File (Electron `webUtils.getPathForFile`). */
     pathForFile(file: File): string
   }
-  campaign: {
-    create(args: { parentDir: string; name: string }): Promise<CampaignInfo>
-    open(dir: string): Promise<CampaignInfo>
-    openDialog(): Promise<CampaignInfo | null>
+  world: {
+    create(args: { parentDir: string; name: string }): Promise<WorldSession>
+    quickStart(args: { parentDir: string; name: string }): Promise<WorldSession>
+    open(dir: string): Promise<WorldSession>
+    openDialog(): Promise<WorldSession | null>
     chooseParentDir(): Promise<string | null>
+    defaultParentDir(): Promise<string>
     close(): Promise<void>
-    active(): Promise<CampaignInfo | null>
-    update(patch: { name?: string; description?: string }): Promise<CampaignInfo>
-    recent(): Promise<RecentCampaign[]>
-    removeRecent(dir: string): Promise<RecentCampaign[]>
+    session(): Promise<WorldSession | null>
+    update(patch: { name?: string; description?: string }): Promise<WorldInfo>
+    recent(): Promise<RecentWorld[]>
+    removeRecent(dir: string): Promise<RecentWorld[]>
     backup(): Promise<string>
     revealFolder(): Promise<void>
+  }
+  campaign: {
+    create(args: { name: string; description?: string }): Promise<CampaignInfo>
+    open(id: string): Promise<WorldSession>
+    leave(): Promise<WorldSession>
+    update(id: string, patch: { name?: string; description?: string }): Promise<CampaignInfo>
+    delete(id: string): Promise<WorldSession>
   }
   maps: {
     list(): Promise<MapRecord[]>
@@ -112,8 +136,8 @@ export interface RealmForgeApi {
   }
 }
 
-/** Builds the `rforge-asset://` URL for a portable campaign-relative path. */
+/** Builds the `rforge-asset://` URL for a portable world-relative path. */
 export const ASSET_SCHEME = 'rforge-asset'
 export function assetUrl(relPath: string): string {
-  return `${ASSET_SCHEME}://campaign/${relPath.split('/').map(encodeURIComponent).join('/')}`
+  return `${ASSET_SCHEME}://world/${relPath.split('/').map(encodeURIComponent).join('/')}`
 }

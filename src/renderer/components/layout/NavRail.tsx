@@ -73,7 +73,7 @@ export function NavRail() {
       </div>
       <div className="flex flex-1 flex-col gap-1">{NAV_ITEMS.map((n) => item(n.id, n.label, n.icon, n.phase))}</div>
       <div className="flex flex-col gap-1 border-t border-border pt-3">
-        {item('settings', 'Campaign Settings', Settings)}
+        {item('settings', 'Settings', Settings)}
         <button
           onClick={toggleNav}
           className="flex h-9 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"

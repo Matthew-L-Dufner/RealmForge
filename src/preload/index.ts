@@ -10,18 +10,27 @@ const api: RealmForgeApi = {
     info: () => invoke('app:info'),
     pathForFile: (file) => webUtils.getPathForFile(file)
   },
+  world: {
+    create: (args) => invoke('world:create', args),
+    quickStart: (args) => invoke('world:quickStart', args),
+    open: (dir) => invoke('world:open', dir),
+    openDialog: () => invoke('world:openDialog'),
+    chooseParentDir: () => invoke('world:chooseParentDir'),
+    defaultParentDir: () => invoke('world:defaultParentDir'),
+    close: () => invoke('world:close'),
+    session: () => invoke('world:session'),
+    update: (patch) => invoke('world:update', patch),
+    recent: () => invoke('world:recent'),
+    removeRecent: (dir) => invoke('world:removeRecent', dir),
+    backup: () => invoke('world:backup'),
+    revealFolder: () => invoke('world:revealFolder')
+  },
   campaign: {
     create: (args) => invoke('campaign:create', args),
-    open: (dir) => invoke('campaign:open', dir),
-    openDialog: () => invoke('campaign:openDialog'),
-    chooseParentDir: () => invoke('campaign:chooseParentDir'),
-    close: () => invoke('campaign:close'),
-    active: () => invoke('campaign:active'),
-    update: (patch) => invoke('campaign:update', patch),
-    recent: () => invoke('campaign:recent'),
-    removeRecent: (dir) => invoke('campaign:removeRecent', dir),
-    backup: () => invoke('campaign:backup'),
-    revealFolder: () => invoke('campaign:revealFolder')
+    open: (id) => invoke('campaign:open', id),
+    leave: () => invoke('campaign:leave'),
+    update: (id, patch) => invoke('campaign:update', id, patch),
+    delete: (id) => invoke('campaign:delete', id)
   },
   maps: {
     list: () => invoke('maps:list'),
