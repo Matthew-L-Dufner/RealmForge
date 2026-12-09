@@ -1,0 +1,95 @@
+@import 'tailwindcss';
+
+/* RealmForge dark theme tokens (shadcn/ui naming). Dark mode is the only mode for now. */
+@theme {
+  --color-background: #0f1117;
+  --color-foreground: #e6e8ef;
+  --color-card: #1a1d27;
+  --color-card-foreground: #e6e8ef;
+  --color-popover: #1a1d27;
+  --color-popover-foreground: #e6e8ef;
+  --color-elevated: #232736;
+  --color-primary: #f5b544;
+  --color-primary-foreground: #1a1208;
+  --color-secondary: #2a2f3f;
+  --color-secondary-foreground: #e6e8ef;
+  --color-muted: #232736;
+  --color-muted-foreground: #8b92a8;
+  --color-accent: #2f3547;
+  --color-accent-foreground: #f8d58a;
+  --color-destructive: #e5484d;
+  --color-destructive-foreground: #ffffff;
+  --color-success: #3fb27f;
+  --color-border: #2c3142;
+  --color-input: #343a4e;
+  --color-ring: #f5b544;
+
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace;
+
+  --animate-slide-in-right: slide-in-right 180ms ease-out;
+  --animate-fade-in: fade-in 120ms ease-out;
+
+  @keyframes slide-in-right {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  input,
+  textarea,
+  [contenteditable] {
+    user-select: text;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2f3547;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 1px;
+  }
+}

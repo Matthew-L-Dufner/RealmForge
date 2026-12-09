@@ -1,0 +1,26 @@
+# RealmForge — Product Requirements
+
+Offline-first Windows desktop app for D&D 5e / 2024 Dungeon Masters. Each campaign is a self-contained local folder (`campaign.db`, `maps/`, `tokens/`, `handouts/`).
+
+## Feature Areas
+1. **Interactive Map System (hub)**
+   - Import static images (`.png`, `.jpg`, `.webp`, `.svg`) and Universal VTT maps (`.dd2vtt` / `.uvtt`: embedded image, grid size, walls, doors, lights).
+   - Pan/zoom, square/hex grid overlay, scale calibration, multi-waypoint distance/travel-time ruler, Fog of War, draggable Party Token.
+   - Categorized Map Pins (Location, Quest, Encounter, NPC, Shop, Trap/Secret) with DM-only / player-visible toggles; hierarchical sub-maps with breadcrumbs.
+   - Polygon Encounter Zones linked to random encounter tables.
+2. **World Building Wiki:** Locations, Factions, Lore, Shops, Magic Items; `[[Wiki-Link]]` autocomplete, backlinks, read-aloud boxes, DM-secret callouts.
+3. **Quest & Plotline Tracker:** statuses, checklists, hidden DM stages, quest givers, linked pins, rewards.
+4. **Combat Management:** Encounter Builder (5e CR/XP difficulty) + live initiative tracker (quick HP math `-14`/`+8`, AC, concentration, conditions with round timers, legendary actions, inline stat blocks).
+5. **NPC & Monster Management:** 5e stat block builder, roleplay profile, bundled CC-BY-4.0 SRD monsters, 1-click cloning.
+6. **Player Characters:** party dashboard (AC, HP, passives, spell save DC, senses, inspiration, exhaustion).
+7. **Loot, Economy & XP:** currency splitter, shared stash & inventories, attunement slots, XP vs milestone, post-combat awards.
+8. **Random Tables:** quick builder, CSV/line paste import, nested rolls, global roller drawer.
+9. **Table Utilities:** detached Player View window, in-game calendar & time tracker (Harptos/custom), session prep & live logger, dice roller, `Ctrl+K` command palette, DM quick-reference screen.
+
+## Phases
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Project foundation, campaign management, app shell, dice roller, map canvas (images + UVTT, grid, calibration, ruler, pins, sub-map links) | ✅ Done |
+| 2 | World Wiki, Quests, NPCs/Monsters, Party Dashboard | Next |
+| 3 | Combat (encounter builder + initiative), Random Tables, Loot/XP, encounter zones UI | Planned |
+| 4 | Player View sync (map, fog of war, handouts, initiative), Calendar, Session logger, Quick-reference | Planned |
