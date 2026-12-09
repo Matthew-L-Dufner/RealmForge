@@ -125,6 +125,16 @@ export function SettingsPage() {
             </Button>
           </div>
         </section>
+
+        <section className="flex flex-col gap-2 rounded-xl border border-border bg-card p-5">
+          <h2 className="text-sm font-semibold">Licenses</h2>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            The bundled monster stat blocks include material taken from the System Reference Document 5.1 and 5.2 by
+            Wizards of the Coast LLC, available at dnd.wizards.com/resources/systems-reference-document, licensed under the
+            Creative Commons Attribution 4.0 International License (creativecommons.org/licenses/by/4.0). Data prepared by
+            the 5e-bits/5e-database project (MIT).
+          </p>
+        </section>
       </div>
     </div>
   )

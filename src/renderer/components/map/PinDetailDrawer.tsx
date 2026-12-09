@@ -1,7 +1,12 @@
-import { Eye, EyeOff, Globe2, Map as MapIcon, Swords, Trash2 } from 'lucide-react'
+import { ExternalLink, Eye, EyeOff, Globe2, Map as MapIcon, Swords, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { PIN_CATEGORIES } from '@shared/domain'
+import type { PinCategory, WikiType } from '@shared/domain'
+import type { EntityRef } from '@shared/richtext'
 import { PIN_META } from '../../lib/pins'
+import { useCreatures, useQuests, useWiki } from '../../stores/codexStores'
+import { openEntity } from '../../stores/entityIndex'
+import { EntityPicker } from '../codex/EntityPicker'
 import { cn } from '../../lib/utils'
 import { useMaps } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
@@ -10,6 +15,30 @@ import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
+
+/** What "Create …" in the pin's link picker makes, based on the pin category. */
+async function createForPin(category: PinCategory, name: string): Promise<EntityRef | null> {
+  if (category === 'npc' || category === 'encounter') {
+    const c = await useCreatures.getState().create({ kind: category === 'npc' ? 'npc' : 'monster', name })
+    return c ? { kind: 'creature', id: c.id } : null
+  }
+  if (category === 'quest') {
+    const q = await useQuests.getState().create({ title: name })
+    return q ? { kind: 'quest', id: q.id } : null
+  }
+  const type: WikiType = category === 'shop' ? 'shop' : category === 'trap' ? 'lore' : 'location'
+  const p = await useWiki.getState().create({ type, title: name })
+  return p ? { kind: 'wiki', id: p.id } : null
+}
+
+const CREATE_LABEL: Record<PinCategory, string> = {
+  location: 'location page',
+  shop: 'shop page',
+  npc: 'NPC',
+  encounter: 'monster',
+  quest: 'quest',
+  trap: 'lore page'
+}
 
 export function PinDetailDrawer({ pinId }: { pinId: string }) {
   const pin = useMaps((s) => s.pins.find((p) => p.id === pinId))
@@ -57,6 +86,43 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="pin-title">Title</Label>
           <Input id="pin-title" value={pin.title} onChange={(e) => set({ title: e.target.value })} autoFocus />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pin-entity">Linked entry</Label>
+          <div className="flex gap-1.5">
+            <div className="min-w-0 flex-1">
+              <EntityPicker
+                id="pin-entity"
+                kinds={['wiki', 'creature', 'quest']}
+                value={pin.entityKind && pin.entityId ? { kind: pin.entityKind, id: pin.entityId } : null}
+                placeholder="Wiki page, NPC or quest…"
+                onCreate={(name) => createForPin(pin.category, name)}
+                createLabel={(n) => `New ${CREATE_LABEL[pin.category]} “${n}”`}
+                onChange={(ref, entry) => {
+                  const untitled = !pin.title.trim() || pin.title === 'New Pin'
+                  set({
+                    entityKind: ref?.kind ?? null,
+                    entityId: ref?.id ?? null,
+                    ...(ref && untitled && entry ? { title: entry.title } : {}),
+                    // Quests are campaign content, so a pin marking one is too.
+                    ...(ref?.kind === 'quest' ? { campaignId: campaign?.id ?? null } : {})
+                  })
+                }}
+              />
+            </div>
+            {pin.entityKind && pin.entityId && (
+              <Button
+                variant="secondary"
+                size="icon"
+                aria-label="Open linked entry"
+                onClick={() => openEntity({ kind: pin.entityKind!, id: pin.entityId! })}
+              >
+                <ExternalLink />
+              </Button>
+            )}
+          </div>
+          <p className="text-[11px] text-muted-foreground">The entry lists this pin under “On the map”.</p>
         </div>
 
         <div className="flex flex-col gap-1.5">

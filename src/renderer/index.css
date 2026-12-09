@@ -93,3 +93,122 @@
     outline-offset: 1px;
   }
 }
+
+/* ------------------------------ Rich text (TipTap) ------------------------------ */
+@layer components {
+  .rf-prose {
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: var(--color-foreground);
+    user-select: text;
+  }
+  .rf-prose > * + * {
+    margin-top: 0.6em;
+  }
+  .rf-prose h2 {
+    font-family: var(--font-display);
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--color-primary);
+    margin-top: 1.1em;
+  }
+  .rf-prose h3 {
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin-top: 0.9em;
+  }
+  .rf-prose ul {
+    list-style: disc;
+    padding-left: 1.4em;
+  }
+  .rf-prose ol {
+    list-style: decimal;
+    padding-left: 1.4em;
+  }
+  .rf-prose li > p {
+    margin: 0;
+  }
+  .rf-prose blockquote {
+    border-left: 3px solid var(--color-border);
+    padding-left: 0.8em;
+    color: var(--color-muted-foreground);
+  }
+  .rf-prose code {
+    font-family: var(--font-mono);
+    font-size: 0.8em;
+    background: var(--color-muted);
+    border-radius: 4px;
+    padding: 0.1em 0.3em;
+  }
+  .rf-prose hr {
+    border-color: var(--color-border);
+  }
+  .rf-prose p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
+    color: var(--color-muted-foreground);
+    opacity: 0.7;
+  }
+  .rf-wikilink {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25em;
+    padding: 0 0.35em;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+    color: var(--color-accent-foreground);
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+  .rf-wikilink:hover {
+    background: color-mix(in srgb, var(--color-primary) 24%, transparent);
+  }
+  .rf-wikilink-icon {
+    width: 0.85em;
+    height: 0.85em;
+    opacity: 0.8;
+  }
+  .rf-wikilink-missing {
+    background: color-mix(in srgb, var(--color-destructive) 12%, transparent);
+    color: var(--color-muted-foreground);
+    text-decoration: line-through;
+    cursor: default;
+  }
+  .rf-wikilink-selected {
+    outline: 2px solid var(--color-ring);
+  }
+  .rf-callout {
+    border-radius: 8px;
+    border: 1px solid var(--color-border);
+    padding: 0.6em 0.9em 0.7em;
+  }
+  .rf-callout-read {
+    border-left: 4px solid #60a5fa;
+    background: color-mix(in srgb, #60a5fa 8%, transparent);
+    font-style: italic;
+  }
+  .rf-callout-secret {
+    border-left: 4px solid #f472b6;
+    background: color-mix(in srgb, #f472b6 8%, transparent);
+  }
+  .rf-callout-label {
+    display: flex;
+    align-items: center;
+    gap: 0.35em;
+    margin-bottom: 0.3em;
+    font-size: 0.68rem;
+    font-style: normal;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted-foreground);
+    user-select: none;
+  }
+  .rf-callout-body > * + * {
+    margin-top: 0.5em;
+  }
+}

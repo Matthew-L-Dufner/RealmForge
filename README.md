@@ -32,7 +32,12 @@ node node_modules/electron/install.js
 - Map import: PNG/JPG/WebP/GIF/SVG and Universal VTT (`.dd2vtt`, `.uvtt`, `.df2vtt`) with walls, doors and lights, via a dialog or drag & drop
 - Map canvas: pan, zoom, square or hex grid, scale calibration, multi-waypoint ruler with 5e travel times
 - Map pins in six categories with DM-only/player-visible toggles, notes and sub-map links (shown as breadcrumbs). A pin is either shared across the world or belongs to one campaign. Pins save automatically.
-- Dice roller (`2d20kh1+5`, `4d6dl1`, `3d6!`, `d20+3 adv`) with roll history
-- `Ctrl+K` command palette, collapsible navigation rail, dark theme
+- **World Wiki**: locations, factions, lore, shops (with inventory) and magic items, shared by every campaign in the world. Pages can be nested. Rich-text notes support `[[links]]` with autocomplete, "Linked from" backlinks, read-aloud boxes and DM-secret callouts.
+- **NPCs & Monsters**: roleplay profiles (voice, wants, secrets), portraits, and a full 5e stat block builder. Browse the bundled SRD 5.1 (2014) and SRD 5.2 (2024) monsters, add them to your world with one click, and duplicate anything. Attack and damage rolls in stat blocks are clickable.
+- **Quests**: rumor, active, on hold, completed or failed. Each quest has stages (DM-only stages are marked), a quest giver, XP and rewards, notes, and the map pins that mark it.
+- **Party dashboard**: AC, HP with quick math (`-14` damage, `+8` heal, `t5` temp HP, `=30` set), passives, spell save DC, Heroic Inspiration, exhaustion (2024 rules), conditions and a party-wide long rest.
+- Map pins can link to a wiki page, NPC or quest. `Ctrl+K` searches all of them.
 
-See `CLAUDE.md` for architecture and conventions, and `PRD.md` for the roadmap.
+## Licenses
+
+Monster stat blocks include material taken from the System Reference Document 5.1 and 5.2 by Wizards of the Coast LLC, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). See `src/renderer/data/SRD-NOTICE.md`.

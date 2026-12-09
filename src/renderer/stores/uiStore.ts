@@ -1,8 +1,14 @@
 import { create } from 'zustand'
+import type { EntityRef } from '@shared/richtext'
 
 export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'tables' | 'settings'
 
-export type DrawerState = { kind: 'pin'; pinId: string } | { kind: 'dice' } | null
+export type DrawerState =
+  | { kind: 'pin'; pinId: string }
+  | { kind: 'dice' }
+  /** A wiki page / NPC / quest / PC opened over the current page (e.g. from a [[link]]). */
+  | { kind: 'entity'; ref: EntityRef }
+  | null
 
 export interface Toast {
   id: number
@@ -14,12 +20,17 @@ interface UiState {
   page: PageId
   navCollapsed: boolean
   drawer: DrawerState
+  /** Entity drawers opened before the current one, for the drawer's Back button. */
+  drawerHistory: EntityRef[]
   paletteOpen: boolean
   toasts: Toast[]
   setPage(page: PageId): void
   toggleNav(): void
   openDrawer(drawer: Exclude<DrawerState, null>): void
   closeDrawer(): void
+  /** Opens an entity drawer, remembering the current entity drawer for Back. */
+  openEntityDrawer(ref: EntityRef): void
+  drawerBack(): void
   toggleDice(): void
   setPaletteOpen(open: boolean): void
   toast(message: string, tone?: Toast['tone']): void
@@ -32,6 +43,7 @@ export const useUi = create<UiState>((set, get) => ({
   page: 'maps',
   navCollapsed: localStorage.getItem('rf.navCollapsed') === '1',
   drawer: null,
+  drawerHistory: [],
   paletteOpen: false,
   toasts: [],
   setPage: (page) => set({ page }),
@@ -40,8 +52,19 @@ export const useUi = create<UiState>((set, get) => ({
     localStorage.setItem('rf.navCollapsed', navCollapsed ? '1' : '0')
     set({ navCollapsed })
   },
-  openDrawer: (drawer) => set({ drawer }),
-  closeDrawer: () => set({ drawer: null }),
+  openDrawer: (drawer) => set({ drawer, drawerHistory: [] }),
+  closeDrawer: () => set({ drawer: null, drawerHistory: [] }),
+  openEntityDrawer: (ref) => {
+    const cur = get().drawer
+    if (cur?.kind === 'entity' && cur.ref.kind === ref.kind && cur.ref.id === ref.id) return
+    const drawerHistory = cur?.kind === 'entity' ? [...get().drawerHistory, cur.ref].slice(-20) : []
+    set({ drawer: { kind: 'entity', ref }, drawerHistory })
+  },
+  drawerBack: () => {
+    const history = get().drawerHistory
+    const prev = history[history.length - 1]
+    set(prev ? { drawer: { kind: 'entity', ref: prev }, drawerHistory: history.slice(0, -1) } : { drawer: null })
+  },
   toggleDice: () => set({ drawer: get().drawer?.kind === 'dice' ? null : { kind: 'dice' } }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   toast: (message, tone = 'info') => {

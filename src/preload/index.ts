@@ -55,6 +55,39 @@ const api: RealmForgeApi = {
   playerView: {
     open: () => invoke('playerView:open'),
     close: () => invoke('playerView:close')
+  },
+  wiki: {
+    list: () => invoke('wiki:list'),
+    create: (input) => invoke('wiki:create', input),
+    update: (id, patch) => invoke('wiki:update', id, patch),
+    delete: (id) => invoke('wiki:delete', id)
+  },
+  creatures: {
+    list: () => invoke('creatures:list'),
+    create: (input) => invoke('creatures:create', input),
+    update: (id, patch) => invoke('creatures:update', id, patch),
+    duplicate: (id) => invoke('creatures:duplicate', id),
+    delete: (id) => invoke('creatures:delete', id)
+  },
+  quests: {
+    list: () => invoke('quests:list'),
+    create: (input) => invoke('quests:create', input),
+    update: (id, patch) => invoke('quests:update', id, patch),
+    delete: (id) => invoke('quests:delete', id)
+  },
+  characters: {
+    list: () => invoke('characters:list'),
+    create: (input) => invoke('characters:create', input),
+    update: (id, patch) => invoke('characters:update', id, patch),
+    delete: (id) => invoke('characters:delete', id)
+  },
+  links: {
+    backlinks: (ref) => invoke('links:backlinks', ref),
+    pinsFor: (ref) => invoke('pins:forEntity', ref)
+  },
+  portrait: {
+    choose: (kind, id) => invoke('portrait:choose', kind, id),
+    clear: (kind, id) => invoke('portrait:clear', kind, id)
   }
 }
 

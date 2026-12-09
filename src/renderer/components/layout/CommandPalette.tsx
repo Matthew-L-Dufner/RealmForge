@@ -1,9 +1,27 @@
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { Dices, FolderOpen, Globe2, ImagePlus, LogOut, Map as MapIcon, MonitorPlay, PanelLeft, Play, Search, type LucideIcon } from 'lucide-react'
+import {
+  BookPlus,
+  Dices,
+  FolderOpen,
+  Globe2,
+  ImagePlus,
+  LogOut,
+  Map as MapIcon,
+  MonitorPlay,
+  PanelLeft,
+  Play,
+  ScrollText,
+  Search,
+  UserPlus,
+  UserRoundPlus,
+  type LucideIcon
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { validateDice } from '../../lib/diceEngine'
 import { cn } from '../../lib/utils'
+import { useCreatures, useParty, useQuests, useWiki } from '../../stores/codexStores'
 import { useDice } from '../../stores/diceStore'
+import { openEntity, useEntities } from '../../stores/entityIndex'
 import { useMaps } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
 import { useWorld } from '../../stores/worldStore'
@@ -15,6 +33,7 @@ interface Command {
   label: string
   group: string
   icon: LucideIcon
+  color?: string
   hint?: string
   run(): void
 }
@@ -33,6 +52,7 @@ export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, setPage, openDrawer, toggleNav } = useUi()
   const maps = useMaps((s) => s.maps)
   const session = useWorld((s) => s.session)
+  const entities = useEntities()
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -54,6 +74,46 @@ export function CommandPalette() {
         run: () => setPage(n.id)
       })),
       { id: 'dice', label: 'Open Dice Roller', group: 'Tools', icon: Dices, run: () => openDrawer({ kind: 'dice' }) },
+      {
+        id: 'new-wiki',
+        label: 'New Wiki Page',
+        group: 'Create',
+        icon: BookPlus,
+        run: async () => {
+          const p = await useWiki.getState().create({ type: 'location', title: 'New Location' })
+          if (p) openEntity({ kind: 'wiki', id: p.id })
+        }
+      },
+      {
+        id: 'new-npc',
+        label: 'New NPC',
+        group: 'Create',
+        icon: UserRoundPlus,
+        run: async () => {
+          const c = await useCreatures.getState().create({ kind: 'npc', name: 'New NPC' })
+          if (c) openEntity({ kind: 'creature', id: c.id })
+        }
+      },
+      {
+        id: 'new-quest',
+        label: 'New Quest',
+        group: 'Create',
+        icon: ScrollText,
+        run: async () => {
+          const q = await useQuests.getState().create({ title: 'New quest' })
+          if (q) openEntity({ kind: 'quest', id: q.id })
+        }
+      },
+      {
+        id: 'new-pc',
+        label: 'Add Player Character',
+        group: 'Create',
+        icon: UserPlus,
+        run: async () => {
+          const pc = await useParty.getState().create({ name: 'New character' })
+          if (pc) openEntity({ kind: 'character', id: pc.id })
+        }
+      },
       {
         id: 'import-map',
         label: 'Import Map…',
@@ -119,6 +179,22 @@ export function CommandPalette() {
   const results = useMemo(() => {
     const q = query.trim()
     const filtered = q ? commands.filter((c) => matches(c, q)) : commands
+    if (q) {
+      // Wiki pages, NPCs, quests and PCs open in the drawer (maps are already commands).
+      const hits: Command[] = entities
+        .filter((e) => e.kind !== 'map')
+        .map((e) => ({
+          id: `entity:${e.kind}:${e.id}`,
+          label: e.title,
+          group: e.typeLabel,
+          icon: e.icon,
+          color: e.color,
+          run: () => openEntity(e)
+        }))
+        .filter((c) => matches(c, q))
+        .sort((a, b) => Number(!a.label.toLowerCase().startsWith(q.toLowerCase())) - Number(!b.label.toLowerCase().startsWith(q.toLowerCase())))
+      filtered.unshift(...hits.slice(0, 12))
+    }
     // If the query is a valid dice expression, offer to roll it first.
     if (q && /\d|d/i.test(q) && validateDice(q) === null) {
       filtered.unshift({
@@ -134,7 +210,7 @@ export function CommandPalette() {
       })
     }
     return filtered.slice(0, 50)
-  }, [commands, query, openDrawer])
+  }, [commands, entities, query, openDrawer])
 
   useEffect(() => {
     setIndex(0)
@@ -177,7 +253,7 @@ export function CommandPalette() {
                   run(results[index])
                 }
               }}
-              placeholder="Type a command, map name, or dice (e.g. 2d20kh1+5)…"
+              placeholder="Search pages, NPCs, quests, maps, commands, or roll dice (2d20kh1+5)…"
               className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <Kbd>Esc</Kbd>
@@ -195,7 +271,7 @@ export function CommandPalette() {
                   i === index ? 'bg-accent text-accent-foreground' : 'text-foreground'
                 )}
               >
-                <cmd.icon className="size-4 shrink-0 text-muted-foreground" />
+                <cmd.icon className="size-4 shrink-0 text-muted-foreground" style={cmd.color ? { color: cmd.color } : undefined} />
                 <span className="flex-1 truncate">{cmd.label}</span>
                 <span className="text-xs text-muted-foreground">{cmd.group}</span>
               </button>

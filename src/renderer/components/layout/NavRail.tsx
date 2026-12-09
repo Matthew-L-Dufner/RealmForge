@@ -17,11 +17,11 @@ import { Tooltip } from '../ui/tooltip'
 
 export const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon; phase?: number }[] = [
   { id: 'maps', label: 'Maps', icon: MapIcon },
-  { id: 'wiki', label: 'World Wiki', icon: BookOpen, phase: 2 },
-  { id: 'quests', label: 'Quests', icon: ScrollText, phase: 2 },
+  { id: 'wiki', label: 'World Wiki', icon: BookOpen },
+  { id: 'quests', label: 'Quests', icon: ScrollText },
   { id: 'combat', label: 'Combat', icon: Swords, phase: 3 },
-  { id: 'npcs', label: 'NPCs & Monsters', icon: Users, phase: 2 },
-  { id: 'party', label: 'Party', icon: Shield, phase: 2 },
+  { id: 'npcs', label: 'NPCs & Monsters', icon: Users },
+  { id: 'party', label: 'Party', icon: Shield },
   { id: 'tables', label: 'Random Tables', icon: Dices, phase: 3 }
 ]
 

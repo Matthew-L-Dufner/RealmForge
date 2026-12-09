@@ -1,7 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import type {
+  Backlink,
   CampaignInfo,
+  CharacterCreate,
+  CharacterPatch,
+  CharacterRecord,
+  CreatureCreate,
+  CreaturePatch,
+  CreatureRecord,
+  PinLocation,
+  QuestCreate,
+  QuestPatch,
+  QuestRecord,
+  WikiPageCreate,
+  WikiPagePatch,
+  WikiPageRecord,
   MapPatch,
   MapRecord,
   PinCreate,
@@ -11,8 +25,21 @@ import type {
   ZonePatch,
   ZoneRecord
 } from '../../shared/domain'
+import { emptyRoleplay } from '../../shared/domain'
+import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import type { WorldDb } from './client'
-import { campaigns, mapPins, mapZones, maps, worlds } from './schema'
+import {
+  campaigns,
+  characters,
+  creatures,
+  entityLinks,
+  mapPins,
+  mapZones,
+  maps,
+  quests,
+  wikiPages,
+  worlds
+} from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
 
@@ -93,7 +120,25 @@ export function touchCampaign(db: WorldDb, id: string): CampaignInfo {
 
 /** Deletes a campaign and its campaign-only pins/zones. World content is untouched. */
 export function deleteCampaign(db: WorldDb, id: string): void {
-  db.delete(campaigns).where(eq(campaigns.id, id)).run()
+  db.transaction((tx) => {
+    // Shared pins may point at this campaign's quests/characters; unlink them first.
+    for (const [kind, table] of [
+      ['quest', quests],
+      ['character', characters]
+    ] as const) {
+      const ids = tx.select({ id: table.id }).from(table).where(eq(table.campaignId, id)).all()
+      for (const { id: entityId } of ids) {
+        tx.update(mapPins)
+          .set({ entityKind: null, entityId: null })
+          .where(and(eq(mapPins.entityKind, kind), eq(mapPins.entityId, entityId)))
+          .run()
+        tx.delete(entityLinks)
+          .where(and(eq(entityLinks.toKind, kind), eq(entityLinks.toId, entityId)))
+          .run()
+      }
+    }
+    tx.delete(campaigns).where(eq(campaigns.id, id)).run()
+  })
 }
 
 /* -------------------------------- maps ------------------------------- */
@@ -180,6 +225,8 @@ export function createPin(db: WorldDb, input: PinCreate): PinRecord {
     playerVisible: input.playerVisible ?? false,
     linkedMapId: input.linkedMapId ?? null,
     campaignId: input.campaignId ?? null,
+    entityKind: input.entityKind ?? null,
+    entityId: input.entityId ?? null,
     createdAt: now,
     updatedAt: now
   }
@@ -246,4 +293,339 @@ export function updateZone(db: WorldDb, id: string, patch: ZonePatch): ZoneRecor
 
 export function deleteZone(db: WorldDb, id: string): void {
   db.delete(mapZones).where(eq(mapZones.id, id)).run()
+}
+
+/** Pins (visible in this campaign) that mark an entity, with their map names. */
+export function listPinsForEntity(db: WorldDb, ref: EntityRef, campaignId: string | null): PinLocation[] {
+  const scope = campaignId
+    ? or(isNull(mapPins.campaignId), eq(mapPins.campaignId, campaignId))
+    : isNull(mapPins.campaignId)
+  return db
+    .select({ pin: mapPins, mapName: maps.name })
+    .from(mapPins)
+    .innerJoin(maps, eq(maps.id, mapPins.mapId))
+    .where(and(eq(mapPins.entityKind, ref.kind), eq(mapPins.entityId, ref.id), scope))
+    .orderBy(asc(maps.name), asc(mapPins.title))
+    .all()
+}
+
+/* -------------------------------- links -------------------------------- */
+
+/** Replaces the outgoing links of an entity. Self-links are ignored. */
+export function syncLinks(db: WorldDb, from: EntityRef, campaignId: string | null, targets: EntityRef[]): void {
+  db.transaction((tx) => {
+    tx.delete(entityLinks)
+      .where(and(eq(entityLinks.fromKind, from.kind), eq(entityLinks.fromId, from.id)))
+      .run()
+    const unique = new Map<string, EntityRef>()
+    for (const t of targets) if (!(t.kind === from.kind && t.id === from.id)) unique.set(`${t.kind}:${t.id}`, t)
+    if (unique.size === 0) return
+    tx.insert(entityLinks)
+      .values(
+        [...unique.values()].map((t) => ({
+          fromKind: from.kind,
+          fromId: from.id,
+          toKind: t.kind,
+          toId: t.id,
+          campaignId
+        }))
+      )
+      .run()
+  })
+}
+
+/** Entities linking to `to`: world content plus the given campaign's content. */
+export function listBacklinks(db: WorldDb, to: EntityRef, campaignId: string | null): Backlink[] {
+  const scope = campaignId
+    ? or(isNull(entityLinks.campaignId), eq(entityLinks.campaignId, campaignId))
+    : isNull(entityLinks.campaignId)
+  return db
+    .select({ kind: entityLinks.fromKind, id: entityLinks.fromId })
+    .from(entityLinks)
+    .where(and(eq(entityLinks.toKind, to.kind), eq(entityLinks.toId, to.id), scope))
+    .all()
+}
+
+/** Removes an entity's outgoing links and unlinks pins that pointed at it. */
+function forgetEntity(db: WorldDb, kind: EntityKind, id: string): void {
+  db.delete(entityLinks)
+    .where(and(eq(entityLinks.fromKind, kind), eq(entityLinks.fromId, id)))
+    .run()
+  db.update(mapPins)
+    .set({ entityKind: null, entityId: null })
+    .where(and(eq(mapPins.entityKind, kind), eq(mapPins.entityId, id)))
+    .run()
+}
+
+function requireWorldId(db: WorldDb): string {
+  const world = getWorldRow(db)
+  if (!world) throw new Error('World row missing')
+  return world.id
+}
+
+/* ------------------------------ wiki pages ------------------------------ */
+
+export function listWikiPages(db: WorldDb): WikiPageRecord[] {
+  return db.select().from(wikiPages).orderBy(asc(wikiPages.title)).all()
+}
+
+export function getWikiPage(db: WorldDb, id: string): WikiPageRecord | undefined {
+  return db.select().from(wikiPages).where(eq(wikiPages.id, id)).get()
+}
+
+export function createWikiPage(db: WorldDb, input: WikiPageCreate): WikiPageRecord {
+  const now = Date.now()
+  const row = {
+    id: randomUUID(),
+    worldId: requireWorldId(db),
+    type: input.type,
+    title: input.title.trim() || 'Untitled',
+    parentId: input.parentId ?? null,
+    content: input.content ?? null,
+    data: input.data ?? { fields: {} },
+    tags: input.tags ?? [],
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(wikiPages).values(row).run()
+  syncLinks(db, { kind: 'wiki', id: row.id }, null, extractLinks(row.content))
+  return getWikiPage(db, row.id)!
+}
+
+export function updateWikiPage(db: WorldDb, id: string, patch: WikiPagePatch): WikiPageRecord {
+  if (patch.parentId && wouldCreateCycle(db, id, patch.parentId)) throw new Error('A page cannot be nested inside itself')
+  db.update(wikiPages)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(wikiPages.id, id))
+    .run()
+  const row = getWikiPage(db, id)
+  if (!row) throw new Error(`Wiki page ${id} not found`)
+  if (patch.content !== undefined) syncLinks(db, { kind: 'wiki', id }, null, extractLinks(row.content))
+  return row
+}
+
+function wouldCreateCycle(db: WorldDb, id: string, parentId: string): boolean {
+  let cursor: string | null = parentId
+  for (let i = 0; cursor && i < 1000; i++) {
+    if (cursor === id) return true
+    cursor = getWikiPage(db, cursor)?.parentId ?? null
+  }
+  return false
+}
+
+/** Deletes a page. Child pages move up to this page's parent. */
+export function deleteWikiPage(db: WorldDb, id: string): void {
+  const row = getWikiPage(db, id)
+  if (!row) return
+  db.transaction((tx) => {
+    tx.update(wikiPages).set({ parentId: row.parentId }).where(eq(wikiPages.parentId, id)).run()
+    tx.delete(wikiPages).where(eq(wikiPages.id, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'wiki', id)
+  })
+}
+
+/* ------------------------------- creatures ------------------------------ */
+
+export function listCreatures(db: WorldDb): CreatureRecord[] {
+  return db.select().from(creatures).orderBy(asc(creatures.name)).all()
+}
+
+export function getCreature(db: WorldDb, id: string): CreatureRecord | undefined {
+  return db.select().from(creatures).where(eq(creatures.id, id)).get()
+}
+
+export function createCreature(db: WorldDb, input: CreatureCreate): CreatureRecord {
+  const now = Date.now()
+  const row = {
+    id: randomUUID(),
+    worldId: requireWorldId(db),
+    kind: input.kind,
+    name: input.name.trim() || 'Unnamed',
+    source: input.source ?? '',
+    stats: input.stats ?? null,
+    roleplay: { ...emptyRoleplay(), ...input.roleplay },
+    notes: input.notes ?? null,
+    tags: input.tags ?? [],
+    portraitPath: null,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(creatures).values(row).run()
+  syncLinks(db, { kind: 'creature', id: row.id }, null, extractLinks(row.notes))
+  return getCreature(db, row.id)!
+}
+
+export function updateCreature(db: WorldDb, id: string, patch: CreaturePatch): CreatureRecord {
+  db.update(creatures)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(creatures.id, id))
+    .run()
+  const row = getCreature(db, id)
+  if (!row) throw new Error(`Creature ${id} not found`)
+  if (patch.notes !== undefined) syncLinks(db, { kind: 'creature', id }, null, extractLinks(row.notes))
+  return row
+}
+
+/** One-click clone: copies stats, roleplay, notes and tags (not the portrait file). */
+export function duplicateCreature(db: WorldDb, id: string): CreatureRecord {
+  const src = getCreature(db, id)
+  if (!src) throw new Error(`Creature ${id} not found`)
+  return createCreature(db, {
+    kind: src.kind,
+    name: `${src.name} (copy)`,
+    source: src.source,
+    stats: src.stats ? structuredClone(src.stats) : null,
+    roleplay: structuredClone(src.roleplay),
+    notes: src.notes ? structuredClone(src.notes) : null,
+    tags: [...src.tags]
+  })
+}
+
+/** Deletes a creature; quests it gave keep their text but lose the giver link. */
+export function deleteCreature(db: WorldDb, id: string): CreatureRecord | undefined {
+  const row = getCreature(db, id)
+  if (!row) return undefined
+  db.transaction((tx) => {
+    tx.delete(creatures).where(eq(creatures.id, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'creature', id)
+  })
+  return row
+}
+
+/* -------------------------------- quests -------------------------------- */
+
+export function listQuests(db: WorldDb, campaignId: string): QuestRecord[] {
+  return db
+    .select()
+    .from(quests)
+    .where(eq(quests.campaignId, campaignId))
+    .orderBy(asc(quests.sortOrder), asc(quests.createdAt))
+    .all()
+}
+
+export function getQuest(db: WorldDb, id: string): QuestRecord | undefined {
+  return db.select().from(quests).where(eq(quests.id, id)).get()
+}
+
+function questLinks(q: { notes: RichDoc; giverId: string | null }): EntityRef[] {
+  const links = extractLinks(q.notes)
+  if (q.giverId) links.push({ kind: 'creature', id: q.giverId })
+  return links
+}
+
+export function createQuest(db: WorldDb, campaignId: string, input: QuestCreate): QuestRecord {
+  const now = Date.now()
+  const count = db.$count(quests, eq(quests.campaignId, campaignId))
+  const row = {
+    id: randomUUID(),
+    campaignId,
+    title: input.title.trim() || 'Untitled quest',
+    status: input.status ?? 'active',
+    summary: input.summary ?? '',
+    giverId: input.giverId ?? null,
+    stages: input.stages ?? [],
+    rewards: input.rewards ?? '',
+    xp: input.xp ?? null,
+    notes: input.notes ?? null,
+    sortOrder: count,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(quests).values(row).run()
+  syncLinks(db, { kind: 'quest', id: row.id }, campaignId, questLinks(row))
+  return getQuest(db, row.id)!
+}
+
+export function updateQuest(db: WorldDb, id: string, patch: QuestPatch): QuestRecord {
+  db.update(quests)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(quests.id, id))
+    .run()
+  const row = getQuest(db, id)
+  if (!row) throw new Error(`Quest ${id} not found`)
+  if (patch.notes !== undefined || patch.giverId !== undefined)
+    syncLinks(db, { kind: 'quest', id }, row.campaignId, questLinks(row))
+  return row
+}
+
+export function deleteQuest(db: WorldDb, id: string): void {
+  db.transaction((tx) => {
+    tx.delete(quests).where(eq(quests.id, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'quest', id)
+  })
+}
+
+/* ------------------------------ characters ------------------------------ */
+
+export function listCharacters(db: WorldDb, campaignId: string): CharacterRecord[] {
+  return db
+    .select()
+    .from(characters)
+    .where(eq(characters.campaignId, campaignId))
+    .orderBy(asc(characters.sortOrder), asc(characters.createdAt))
+    .all()
+}
+
+export function getCharacter(db: WorldDb, id: string): CharacterRecord | undefined {
+  return db.select().from(characters).where(eq(characters.id, id)).get()
+}
+
+export function createCharacter(db: WorldDb, campaignId: string, input: CharacterCreate): CharacterRecord {
+  const now = Date.now()
+  const count = db.$count(characters, eq(characters.campaignId, campaignId))
+  const hpMax = input.hpMax ?? 10
+  const row = {
+    player: '',
+    species: '',
+    classes: '',
+    level: 1,
+    ac: 10,
+    hpCurrent: input.hpCurrent ?? hpMax,
+    hpTemp: 0,
+    speed: 30,
+    initiativeBonus: 0,
+    passivePerception: 10,
+    passiveInsight: 10,
+    passiveInvestigation: 10,
+    spellSaveDc: null,
+    senses: '',
+    abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+    inspiration: false,
+    exhaustion: 0,
+    conditions: [],
+    notes: null,
+    portraitPath: null,
+    ...input,
+    hpMax,
+    name: input.name.trim() || 'New character',
+    id: randomUUID(),
+    campaignId,
+    sortOrder: count,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(characters).values(row).run()
+  syncLinks(db, { kind: 'character', id: row.id }, campaignId, extractLinks(row.notes))
+  return getCharacter(db, row.id)!
+}
+
+export function updateCharacter(db: WorldDb, id: string, patch: CharacterPatch): CharacterRecord {
+  db.update(characters)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(characters.id, id))
+    .run()
+  const row = getCharacter(db, id)
+  if (!row) throw new Error(`Character ${id} not found`)
+  if (patch.notes !== undefined) syncLinks(db, { kind: 'character', id }, row.campaignId, extractLinks(row.notes))
+  return row
+}
+
+export function deleteCharacter(db: WorldDb, id: string): CharacterRecord | undefined {
+  const row = getCharacter(db, id)
+  if (!row) return undefined
+  db.transaction((tx) => {
+    tx.delete(characters).where(eq(characters.id, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'character', id)
+  })
+  return row
 }
