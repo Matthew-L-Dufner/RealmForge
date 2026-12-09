@@ -44,7 +44,7 @@ Run `npm run typecheck` and `npm test` after every major feature.
 
 ```text
 realmforge/
-├── CLAUDE.md, PRD.md, README.md
+├── CLAUDE.md, PRD.md, README.md, SECURITY.md
 ├── electron.vite.config.ts      # main / preload / renderer (2 HTML entries) builds
 ├── electron-builder.yml         # NSIS packaging
 ├── drizzle.config.ts            # drizzle-kit → src/main/db/migrations
@@ -71,6 +71,7 @@ realmforge/
 │   │       ├── assetStore.ts       # copy files into campaign; safe path resolution
 │   │       ├── mapImporter.ts      # images + UVTT → maps rows
 │   │       ├── vttParser.ts        # .dd2vtt / .uvtt / .df2vtt parser
+│       ├── urlGuard.ts         # "is this one of our own pages?" (navigation + IPC sender checks)
 │   │       └── imageInfo.ts        # PNG/JPEG/WebP/GIF/SVG dimension sniffing
 │   ├── preload/
 │   │   ├── index.ts             # contextBridge → window.api
@@ -95,7 +96,10 @@ realmforge/
 ## 5. Architecture & Conventions
 
 ### Security & IPC
-* Every window: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`. Navigation and `window.open` are blocked.
+* Every window: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`. Navigation and `window.open` are blocked for every web contents (`app.on('web-contents-created')`); navigation is only allowed to the app's own pages (`services/urlGuard.ts`). All browser permission requests are denied.
+* `handle()` rejects IPC calls whose sender frame isn't one of the app's own pages — always register channels through it, never with raw `ipcMain`.
+* Packaged builds set Electron fuses in `electron-builder.yml` (no `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` or `--inspect`). Playwright's `_electron.launch` needs `--inspect`, so drive packaged builds over `--remote-debugging-port` + `chromium.connectOverCDP` instead.
+* Never commit secrets or world data; see `.gitignore` and `SECURITY.md`.
 * **Typed IPC, one contract:** add the channel signature to `IpcContract` in `src/preload/types.ts`, implement it with `handle('<domain>:<method>', ...)` in `src/main/ipc/`, then expose it in `src/preload/index.ts` as `window.api.<domain>.<method>()`. The renderer never touches `ipcRenderer` directly.
 * Native dialogs (open/save) are shown from Main inside the handler, not the renderer.
 * **Asset protocol:** world files are served as `rforge-asset://world/<relative path>` (build URLs with `assetUrl()` from `@preload/types`). The handler resolves paths against the *open* world folder via `resolveAssetPath()`, which rejects traversal/absolute paths. The CSP in each `index.html` allows `rforge-asset:` for images.

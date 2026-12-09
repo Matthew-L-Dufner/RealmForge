@@ -2,6 +2,16 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import type { Plugin } from 'vite'
+
+/** The dev server needs `ws://localhost:*` for hot reload; production pages must not allow it. */
+function stripDevCsp(): Plugin {
+  return {
+    name: 'realmforge:strip-dev-csp',
+    apply: 'build',
+    transformIndexHtml: (html) => html.replace(/ ws:\/\/localhost:\*/g, '')
+  }
+}
 
 const alias = {
   '@shared': resolve(__dirname, 'src/shared'),
@@ -28,7 +38,7 @@ export default defineConfig({
     // Two windows (DM main window + Player View) share one renderer build.
     root: resolve(__dirname, 'src'),
     resolve: { alias },
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), stripDevCsp()],
     build: {
       rollupOptions: {
         input: {

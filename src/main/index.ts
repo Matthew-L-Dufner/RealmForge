@@ -1,10 +1,12 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, net, protocol, session, shell } from 'electron'
 import { ASSET_SCHEME } from '../preload/types'
 import { connection } from './db/client'
 import { registerIpc } from './ipc'
+import { setIpcSenderGuard } from './ipc/handle'
 import { resolveAssetPath } from './services/assetStore'
+import { createUrlGuard } from './services/urlGuard'
 import { WorldManager } from './services/worldManager'
 
 // Must run before `app.ready`: lets the renderer load local world assets through
@@ -31,16 +33,35 @@ function loadPage(win: BrowserWindow, page: 'renderer' | 'player-view'): void {
   }
 }
 
-function hardenWebContents(win: BrowserWindow): void {
-  // Never open new windows or navigate away from the bundled app; RealmForge is offline-only.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
-    return { action: 'deny' }
+// Only RealmForge's own pages may be navigated to or call IPC.
+const isAppUrl = createUrlGuard({
+  devUrl: isDev ? process.env['ELECTRON_RENDERER_URL'] : undefined,
+  rendererDir: path.join(__dirname, '..', 'renderer')
+})
+
+/** Applied to every web contents the app ever creates (windows, devtools, anything else). */
+function hardenAllWebContents(): void {
+  app.on('web-contents-created', (_event, contents) => {
+    // Never open new windows; plain https links go to the system browser instead.
+    contents.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith('https://')) void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    const blockForeign = (event: Electron.Event, url: string): void => {
+      if (!isAppUrl(url)) event.preventDefault()
+    }
+    contents.on('will-navigate', blockForeign)
+    contents.on('will-redirect', blockForeign)
+    // No <webview> tags are used; refuse any attempt to attach one.
+    contents.on('will-attach-webview', (event) => event.preventDefault())
   })
-  win.webContents.on('will-navigate', (event, url) => {
-    const allowed = isDev ? url.startsWith(process.env['ELECTRON_RENDERER_URL'] ?? '') : url.startsWith('file:')
-    if (!allowed) event.preventDefault()
-  })
+}
+
+/** RealmForge needs no browser permissions (camera, mic, location, notifications, ...). */
+function denyAllPermissions(): void {
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  session.defaultSession.setPermissionCheckHandler(() => false)
+  session.defaultSession.setDevicePermissionHandler(() => false)
 }
 
 function secureWebPreferences(): Electron.WebPreferences {
@@ -66,7 +87,6 @@ function createMainWindow(): void {
     autoHideMenuBar: true,
     webPreferences: secureWebPreferences()
   })
-  hardenWebContents(mainWindow)
   mainWindow.once('ready-to-show', () => mainWindow?.show())
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -89,7 +109,6 @@ function openPlayerView(): void {
     autoHideMenuBar: true,
     webPreferences: secureWebPreferences()
   })
-  hardenWebContents(playerWindow)
   playerWindow.on('closed', () => {
     playerWindow = null
   })
@@ -115,6 +134,9 @@ function registerAssetProtocol(): void {
   })
 }
 
+hardenAllWebContents()
+setIpcSenderGuard(isAppUrl)
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -128,6 +150,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.realmforge.app')
+    denyAllPermissions()
     worlds = new WorldManager(app.getPath('userData'))
     registerAssetProtocol()
     registerIpc({
