@@ -16,6 +16,15 @@ asar: true
 npmRebuild: false
 asarUnpack:
   - '**/*.node'
+# Electron fuses: switch off ways to turn the packaged app into a generic Node runtime
+# or debugger, and only load the app code from the asar archive.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: true
 win:
   target:
     - target: nsis
