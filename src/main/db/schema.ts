@@ -1,6 +1,18 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import type { GridType, PinCategory, VttData } from '../../shared/domain'
+import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type {
+  CreatureKind,
+  GridType,
+  PinCategory,
+  QuestStage,
+  QuestStatus,
+  Roleplay,
+  VttData,
+  WikiData,
+  WikiType
+} from '../../shared/domain'
+import type { EntityKind, RichDoc } from '../../shared/richtext'
+import type { AbilityKey, StatBlock } from '../../shared/statblock'
 
 const timestamps = {
   createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
@@ -75,9 +87,16 @@ export const mapPins = sqliteTable(
     linkedMapId: text('linked_map_id').references(() => maps.id, { onDelete: 'set null' }),
     /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
     campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
+    /** Polymorphic link to a wiki page / creature / quest (cleared when that entity is deleted). */
+    entityKind: text('entity_kind').$type<EntityKind>(),
+    entityId: text('entity_id'),
     ...timestamps
   },
-  (t) => [index('map_pins_map_idx').on(t.mapId), index('map_pins_campaign_idx').on(t.campaignId)]
+  (t) => [
+    index('map_pins_map_idx').on(t.mapId),
+    index('map_pins_campaign_idx').on(t.campaignId),
+    index('map_pins_entity_idx').on(t.entityKind, t.entityId)
+  ]
 )
 
 export const mapZones = sqliteTable(
@@ -98,4 +117,124 @@ export const mapZones = sqliteTable(
     ...timestamps
   },
   (t) => [index('map_zones_map_idx').on(t.mapId), index('map_zones_campaign_idx').on(t.campaignId)]
+)
+
+/* ---------------------------- World content ---------------------------- */
+
+export const wikiPages = sqliteTable(
+  'wiki_pages',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    type: text('type').$type<WikiType>().notNull(),
+    title: text('title').notNull(),
+    parentId: text('parent_id'),
+    content: text('content', { mode: 'json' }).$type<RichDoc>(),
+    data: text('data', { mode: 'json' }).$type<WikiData>().notNull(),
+    tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
+    ...timestamps
+  },
+  (t) => [index('wiki_pages_world_idx').on(t.worldId), index('wiki_pages_parent_idx').on(t.parentId)]
+)
+
+export const creatures = sqliteTable(
+  'creatures',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<CreatureKind>().notNull(),
+    name: text('name').notNull(),
+    source: text('source').notNull().default(''),
+    stats: text('stats', { mode: 'json' }).$type<StatBlock>(),
+    roleplay: text('roleplay', { mode: 'json' }).$type<Roleplay>().notNull(),
+    notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
+    tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
+    portraitPath: text('portrait_path'),
+    ...timestamps
+  },
+  (t) => [index('creatures_world_idx').on(t.worldId)]
+)
+
+/* --------------------------- Campaign content --------------------------- */
+
+export const quests = sqliteTable(
+  'quests',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    status: text('status').$type<QuestStatus>().notNull().default('active'),
+    summary: text('summary').notNull().default(''),
+    giverId: text('giver_id').references(() => creatures.id, { onDelete: 'set null' }),
+    stages: text('stages', { mode: 'json' }).$type<QuestStage[]>().notNull(),
+    rewards: text('rewards').notNull().default(''),
+    xp: integer('xp'),
+    notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('quests_campaign_idx').on(t.campaignId)]
+)
+
+export const characters = sqliteTable(
+  'characters',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    player: text('player').notNull().default(''),
+    species: text('species').notNull().default(''),
+    classes: text('classes').notNull().default(''),
+    level: integer('level').notNull().default(1),
+    ac: integer('ac').notNull().default(10),
+    hpMax: integer('hp_max').notNull().default(10),
+    hpCurrent: integer('hp_current').notNull().default(10),
+    hpTemp: integer('hp_temp').notNull().default(0),
+    speed: integer('speed').notNull().default(30),
+    initiativeBonus: integer('initiative_bonus').notNull().default(0),
+    passivePerception: integer('passive_perception').notNull().default(10),
+    passiveInsight: integer('passive_insight').notNull().default(10),
+    passiveInvestigation: integer('passive_investigation').notNull().default(10),
+    spellSaveDc: integer('spell_save_dc'),
+    senses: text('senses').notNull().default(''),
+    abilities: text('abilities', { mode: 'json' }).$type<Record<AbilityKey, number>>().notNull(),
+    inspiration: integer('inspiration', { mode: 'boolean' }).notNull().default(false),
+    exhaustion: integer('exhaustion').notNull().default(0),
+    conditions: text('conditions', { mode: 'json' }).$type<string[]>().notNull(),
+    notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
+    portraitPath: text('portrait_path'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('characters_campaign_idx').on(t.campaignId)]
+)
+
+/* -------------------------------- Links -------------------------------- */
+
+/**
+ * `[[wiki links]]` found in an entity's rich text, rebuilt whenever it saves. Powers the
+ * "Linked from" backlinks panel. `campaign_id` is the scope of the *source* entity
+ * (null for world content) so other campaigns' quests don't show up as backlinks.
+ */
+export const entityLinks = sqliteTable(
+  'entity_links',
+  {
+    fromKind: text('from_kind').$type<EntityKind>().notNull(),
+    fromId: text('from_id').notNull(),
+    toKind: text('to_kind').$type<EntityKind>().notNull(),
+    toId: text('to_id').notNull(),
+    campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' })
+  },
+  (t) => [
+    primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId] }),
+    index('entity_links_to_idx').on(t.toKind, t.toId)
+  ]
 )

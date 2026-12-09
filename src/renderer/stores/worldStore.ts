@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { CampaignInfo, RecentWorld, WorldSession } from '@shared/domain'
 import { errorMessage } from '../lib/utils'
+import { flushCodex, loadCodex, resetCodex } from './codexStores'
 import { useMaps } from './mapStore'
 import { useUi } from './uiStore'
 
@@ -46,14 +47,16 @@ export const useWorld = create<WorldState>((set, get) => {
     useUi.getState().closeDrawer()
     if (session?.activeCampaignId) {
       useUi.getState().setPage('maps')
-      await useMaps.getState().load()
+      resetCodex()
+      await Promise.all([useMaps.getState().load(), loadCodex()])
     } else {
       useMaps.getState().reset()
+      resetCodex()
     }
   }
 
   const leaveCurrent = async () => {
-    await useMaps.getState().flushAll()
+    await Promise.all([useMaps.getState().flushAll(), flushCodex()])
   }
 
   const refreshRecent = async () => set({ recent: await window.api.world.recent() })

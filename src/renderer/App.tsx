@@ -4,10 +4,16 @@ import { CommandPalette } from './components/layout/CommandPalette'
 import { NavRail } from './components/layout/NavRail'
 import { Toaster } from './components/layout/Toaster'
 import { TopBar } from './components/layout/TopBar'
+import { EntityDrawer } from './components/codex/EntityDrawer'
+import { LinkSuggestMenu } from './components/editor/LinkSuggestMenu'
 import { PinDetailDrawer } from './components/map/PinDetailDrawer'
 import { TooltipProvider } from './components/ui/tooltip'
 import { MapsPage } from './pages/MapsPage'
+import { NpcsPage } from './pages/NpcsPage'
+import { PartyPage } from './pages/PartyPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
+import { QuestsPage } from './pages/QuestsPage'
+import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WelcomePage } from './pages/WelcomePage'
 import { WorldHubPage } from './pages/WorldHubPage'
@@ -48,13 +54,19 @@ function Shell() {
             <MapsPage />
           </div>
           {page === 'settings' && <SettingsPage />}
-          {page !== 'maps' && page !== 'settings' && <PlaceholderPage page={page} />}
+          {page === 'wiki' && <WikiPage />}
+          {page === 'quests' && <QuestsPage />}
+          {page === 'npcs' && <NpcsPage />}
+          {page === 'party' && <PartyPage />}
+          {(page === 'combat' || page === 'tables') && <PlaceholderPage page={page} />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}
+          {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>
       </div>
       <CommandPalette />
+      <LinkSuggestMenu />
     </div>
   )
 }

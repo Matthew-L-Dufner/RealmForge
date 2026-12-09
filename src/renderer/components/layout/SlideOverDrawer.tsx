@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { ArrowLeft, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -13,11 +13,14 @@ export function SlideOverDrawer({
   onClose,
   children,
   footer,
-  className
+  className,
+  onBack
 }: {
   title: ReactNode
   icon?: ReactNode
   onClose(): void
+  /** Shows a Back button (e.g. after following a [[link]] inside the drawer). */
+  onBack?: () => void
   children: ReactNode
   footer?: ReactNode
   className?: string
@@ -31,6 +34,11 @@ export function SlideOverDrawer({
       role="complementary"
     >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+        {onBack && (
+          <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back" className="-ml-2">
+            <ArrowLeft />
+          </Button>
+        )}
         {icon}
         <h2 className="flex-1 truncate font-display text-sm font-semibold">{title}</h2>
         <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close drawer (Esc)">

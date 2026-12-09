@@ -23,6 +23,6 @@ Offline-first Windows desktop app for D&D 5e / 2024 Dungeon Masters.
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Project foundation, world & campaign management (multiple campaigns per world, World Hub, quick start), app shell, dice roller, map canvas (images + UVTT, grid, calibration, ruler, world/campaign-scoped pins, sub-map links) | ✅ Done |
-| 2 | World Wiki, Quests, NPCs/Monsters, Party Dashboard | Next |
-| 3 | Combat (encounter builder + initiative), Random Tables, Loot/XP, encounter zones UI | Planned |
+| 2 | World Wiki (locations, factions, lore, shops with inventory, magic items; `[[links]]` with autocomplete, backlinks, read-aloud boxes, DM secrets, nesting), Quests (statuses, stages incl. hidden DM stages, givers, XP/rewards, linked pins), NPCs & Monsters (stat block builder, roleplay profiles, SRD 5.1 + 5.2 compendium, clickable rolls, 1-click clone), Party Dashboard (HP math, AC, passives, spell DC, inspiration, exhaustion, conditions, long rest), map pins linked to entries | ✅ Done |
+| 3 | Combat (encounter builder + initiative), Random Tables, Loot/XP, encounter zones UI | Next |
 | 4 | Player View sync (map, fog of war, handouts, initiative), Calendar, Session logger, Quick-reference | Planned |

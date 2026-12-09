@@ -1,0 +1,41 @@
+import type { EntityRef } from '@shared/richtext'
+import { ENTITY_META } from '../../lib/entities'
+import { useCreatures, useParty, useQuests, useWiki } from '../../stores/codexStores'
+import { findEntity, useEntities } from '../../stores/entityIndex'
+import { useUi } from '../../stores/uiStore'
+import { CreatureEditor } from '../creatures/CreatureEditor'
+import { SlideOverDrawer } from '../layout/SlideOverDrawer'
+import { CharacterEditor } from '../party/CharacterEditor'
+import { QuestEditor } from '../quests/QuestEditor'
+import { WikiEditor } from '../wiki/WikiEditor'
+
+/** Slide-over for any wiki page / NPC / quest / PC, opened from links, pins and the palette. */
+export function EntityDrawer({ entity }: { entity: EntityRef }) {
+  const closeDrawer = useUi((s) => s.closeDrawer)
+  const drawerBack = useUi((s) => s.drawerBack)
+  const canGoBack = useUi((s) => s.drawerHistory.length > 0)
+  const entry = findEntity(useEntities(), entity)
+  const page = useWiki((s) => (entity.kind === 'wiki' ? s.items.find((i) => i.id === entity.id) : undefined))
+  const creature = useCreatures((s) => (entity.kind === 'creature' ? s.items.find((i) => i.id === entity.id) : undefined))
+  const quest = useQuests((s) => (entity.kind === 'quest' ? s.items.find((i) => i.id === entity.id) : undefined))
+  const pc = useParty((s) => (entity.kind === 'character' ? s.items.find((i) => i.id === entity.id) : undefined))
+  const Icon = entry?.icon ?? ENTITY_META[entity.kind].icon
+
+  return (
+    <SlideOverDrawer
+      title={entry?.title || 'Missing entry'}
+      icon={<Icon className="size-4" style={{ color: entry?.color }} />}
+      onClose={closeDrawer}
+      onBack={canGoBack ? drawerBack : undefined}
+      className="w-[480px]"
+    >
+      {page && <WikiEditor key={page.id} page={page} compact />}
+      {creature && <CreatureEditor key={creature.id} creature={creature} compact />}
+      {quest && <QuestEditor key={quest.id} quest={quest} compact />}
+      {pc && <CharacterEditor key={pc.id} character={pc} compact />}
+      {!page && !creature && !quest && !pc && (
+        <p className="text-sm text-muted-foreground">This entry was deleted, or it belongs to a different campaign.</p>
+      )}
+    </SlideOverDrawer>
+  )
+}

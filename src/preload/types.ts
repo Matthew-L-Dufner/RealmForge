@@ -7,7 +7,22 @@
  *   3. Expose it on the matching domain in `src/preload/index.ts`.
  */
 import type {
+  Backlink,
   CampaignInfo,
+  CharacterCreate,
+  CharacterPatch,
+  CharacterRecord,
+  CreatureCreate,
+  CreaturePatch,
+  CreatureRecord,
+  EntityRef,
+  PinLocation,
+  QuestCreate,
+  QuestPatch,
+  QuestRecord,
+  WikiPageCreate,
+  WikiPagePatch,
+  WikiPageRecord,
   MapPatch,
   MapRecord,
   PinCreate,
@@ -75,7 +90,41 @@ export interface IpcContract {
 
   'playerView:open': () => void
   'playerView:close': () => void
+
+  'wiki:list': () => WikiPageRecord[]
+  'wiki:create': (input: WikiPageCreate) => WikiPageRecord
+  'wiki:update': (id: string, patch: WikiPagePatch) => WikiPageRecord
+  'wiki:delete': (id: string) => void
+
+  'creatures:list': () => CreatureRecord[]
+  'creatures:create': (input: CreatureCreate) => CreatureRecord
+  'creatures:update': (id: string, patch: CreaturePatch) => CreatureRecord
+  'creatures:duplicate': (id: string) => CreatureRecord
+  'creatures:delete': (id: string) => void
+
+  /** Quests of the active campaign. */
+  'quests:list': () => QuestRecord[]
+  'quests:create': (input: QuestCreate) => QuestRecord
+  'quests:update': (id: string, patch: QuestPatch) => QuestRecord
+  'quests:delete': (id: string) => void
+
+  /** Player characters of the active campaign. */
+  'characters:list': () => CharacterRecord[]
+  'characters:create': (input: CharacterCreate) => CharacterRecord
+  'characters:update': (id: string, patch: CharacterPatch) => CharacterRecord
+  'characters:delete': (id: string) => void
+
+  /** Entities whose rich text links to `ref` (world content + the active campaign's). */
+  'links:backlinks': (ref: EntityRef) => Backlink[]
+  /** Pins (visible in the active campaign) linked to `ref`. */
+  'pins:forEntity': (ref: EntityRef) => PinLocation[]
+
+  /** Opens an image picker, copies the file into tokens/, and sets it as the portrait. */
+  'portrait:choose': (kind: PortraitOwner, id: string) => string | null
+  'portrait:clear': (kind: PortraitOwner, id: string) => void
 }
+
+export type PortraitOwner = 'creature' | 'character'
 
 export type IpcChannel = keyof IpcContract
 export type IpcArgs<C extends IpcChannel> = Parameters<IpcContract[C]>
@@ -134,6 +183,28 @@ export interface RealmForgeApi {
     open(): Promise<void>
     close(): Promise<void>
   }
+  wiki: Crud<WikiPageRecord, WikiPageCreate, WikiPagePatch>
+  creatures: Crud<CreatureRecord, CreatureCreate, CreaturePatch> & {
+    duplicate(id: string): Promise<CreatureRecord>
+  }
+  quests: Crud<QuestRecord, QuestCreate, QuestPatch>
+  characters: Crud<CharacterRecord, CharacterCreate, CharacterPatch>
+  links: {
+    backlinks(ref: EntityRef): Promise<Backlink[]>
+    pinsFor(ref: EntityRef): Promise<PinLocation[]>
+  }
+  portrait: {
+    choose(kind: PortraitOwner, id: string): Promise<string | null>
+    clear(kind: PortraitOwner, id: string): Promise<void>
+  }
+}
+
+/** list/create/update/delete over IPC. */
+export interface Crud<R, C, P> {
+  list(): Promise<R[]>
+  create(input: C): Promise<R>
+  update(id: string, patch: P): Promise<R>
+  delete(id: string): Promise<void>
 }
 
 /** Builds the `rforge-asset://` URL for a portable world-relative path. */

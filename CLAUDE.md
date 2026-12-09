@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phase 1 (MVP foundation + map engine) is complete. Next is Phase 2 (World Wiki, Quests, NPCs/Monsters, Party Dashboard).
+**Current status:** Phase 1 (foundation + map engine) and Phase 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks) are complete. Next is Phase 3 (Combat, Random Tables, Loot/XP).
 
 ---
 
@@ -51,12 +51,17 @@ realmforge/
 ├── vitest.config.mts
 ├── tsconfig.{base,node,web}.json
 ├── src/
-│   ├── shared/domain.ts         # Domain types used by every process (no Node/DOM imports)
+│   ├── shared/                  # Used by every process (no Node/DOM imports)
+│   │   ├── domain.ts            # Domain types (worlds, maps, pins, wiki, creatures, quests, characters)
+│   │   ├── statblock.ts         # 5e StatBlock shape + SrdMonster
+│   │   └── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
 │   ├── main/                    # Electron Main (Node.js)
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
-│   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView)
+│   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
+│   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait)
 │   │   ├── db/
-│   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones)
+│   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
+│   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links)
 │   │   │   ├── client.ts        # Single active connection (ConnectionManager)
 │   │   │   ├── migrate.ts       # Bundled-SQL migration runner
 │   │   │   ├── repo.ts          # All queries; take `db` as a parameter (unit-testable)
@@ -73,11 +78,15 @@ realmforge/
 │   │   └── env.d.ts             # `window.api` typing for the renderer
 │   ├── renderer/                # DM window (React)
 │   │   ├── index.html, main.tsx, App.tsx, index.css (theme tokens)
-│   │   ├── stores/              # zustand: uiStore, worldStore, mapStore, diceStore
-│   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, utils
-│   │   ├── components/{ui,layout,map,dice}/
-│   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, SettingsPage, PlaceholderPage
+│   │   ├── stores/              # zustand: uiStore, worldStore, mapStore, diceStore, srdStore,
+│   │   │                        #   collection.ts (factory) → codexStores (useWiki/useCreatures/useQuests/useParty),
+│   │   │                        #   entityIndex.ts (search/open any linkable entity)
+│   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities, utils
+│   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party}/
+│   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage, SettingsPage, PlaceholderPage
 │   └── player-view/             # Second window (stub until the Player View phase)
+├── scripts/build-srd.mjs        # Regenerates src/renderer/data/srd-*.json from 5e-bits/5e-database
 └── tests/                       # Vitest
 ```
 
@@ -104,6 +113,15 @@ realmforge/
 * **Migrations:** edit `schema.ts` → `npm run db:generate` → commit the new SQL + `meta/`. SQL files are bundled with `import.meta.glob(..., '?raw')` and applied by `runMigrations()` (tracked in `__rf_migrations`), so packaged builds need no migration files on disk. `runMigrations()` turns foreign keys off around each migration (so SQLite table rebuilds work) and runs `foreign_key_check` before committing. Data migrations may be hand-written (e.g. `0001_worlds.sql`) as long as the matching `meta/*_snapshot.json` reflects `schema.ts`, so later `db:generate` runs diff correctly. Add a test that upgrades a database from the previous migration.
 * **Repo functions** in `db/repo.ts` take the drizzle `db` as their first argument so tests can use an in-memory database.
 * **`better-sqlite3` v13 ships N-API prebuilds** that load in both Node (Vitest) and Electron — no `electron-rebuild` and no Visual Studio build tools needed. `electron-builder.yml` sets `npmRebuild: false` and unpacks `*.node` from the asar.
+
+### Rich text, links & entities
+* Every long-form text field (wiki content, creature/quest/character notes) is a TipTap document stored as JSON (`RichDoc`) and edited with `components/editor/RichEditor` (mount it with `key={entityId}`; it reads `value` only on mount).
+* **Entities** are anything linkable: `EntityRef = { kind: 'wiki' | 'creature' | 'quest' | 'character' | 'map', id }`. Typing `[[` opens autocomplete (and can create a location/NPC/lore page on the fly); links are `wikiLink` nodes that render the target's *live* title.
+* Links are indexed in `entity_links` by the repo's create/update functions (`syncLinks` + `extractLinks`), never by the renderer. `campaign_id` on a link is the scope of the *source*, so backlinks from another campaign's quests stay hidden. A quest's giver counts as a link. Deleting an entity removes its outgoing links and unlinks pins that pointed at it.
+* Map pins can point at an entity (`map_pins.entity_kind/entity_id`); entries list those pins under "On the map".
+* Open entities with `openEntity(ref)` (drawer, keeps the current page) or `openEntityPage(ref)` (navigates). New linkable kinds must be added to `ENTITY_KINDS`, `entityIndex.build()`, `EntityDrawer` and `openEntityPage`.
+* Collections loaded over IPC use `createCollectionStore()` (optimistic update + debounced save). `worldStore` loads/resets/flushes them via `loadCodex`/`resetCodex`/`flushCodex`.
+* **SRD data** is bundled JSON (lazy-loaded chunk, never fetched at runtime). Keep the CC-BY-4.0 attribution in `data/SRD-NOTICE.md` and the Settings › Licenses section.
 
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.
