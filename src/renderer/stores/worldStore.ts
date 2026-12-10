@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { CampaignInfo, RecentWorld, WorldSession } from '@shared/domain'
+import type { CampaignInfo, CampaignPatch, RecentWorld, WorldSession } from '@shared/domain'
+import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { flushCodex, loadCodex, resetCodex } from './codexStores'
 import { useMaps } from './mapStore'
@@ -22,11 +23,18 @@ interface WorldState {
   createCampaign(name: string, description?: string): Promise<CampaignInfo | null>
   openCampaign(id: string): Promise<void>
   leaveCampaign(): Promise<void>
-  updateCampaign(id: string, patch: { name?: string; description?: string }): Promise<void>
+  updateCampaign(id: string, patch: CampaignPatch): Promise<void>
+  /** Optimistic, debounced campaign edit (coins, XP mode). */
+  patchCampaign(id: string, patch: CampaignPatch): void
   deleteCampaign(id: string): Promise<void>
 }
 
 const toast = (err: unknown) => useUi.getState().toast(errorMessage(err), 'error')
+
+const campaignSaver = createDebouncedSaver<CampaignPatch>((id, patch) => window.api.campaign.update(id, patch), 400, (err) =>
+  useUi.getState().toast(`Auto-save failed: ${errorMessage(err)}`, 'error')
+)
+window.addEventListener('beforeunload', () => void campaignSaver.flush())
 
 function setTitle(session: WorldSession | null) {
   const campaign = session?.campaigns.find((c) => c.id === session.activeCampaignId)
@@ -56,7 +64,7 @@ export const useWorld = create<WorldState>((set, get) => {
   }
 
   const leaveCurrent = async () => {
-    await Promise.all([useMaps.getState().flushAll(), flushCodex()])
+    await Promise.all([useMaps.getState().flushAll(), flushCodex(), campaignSaver.flush()])
   }
 
   const refreshRecent = async () => set({ recent: await window.api.world.recent() })
@@ -193,7 +201,15 @@ export const useWorld = create<WorldState>((set, get) => {
       }
     },
 
+    patchCampaign: (id, patch) => {
+      const session = get().session
+      if (!session) return
+      set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
+      campaignSaver.schedule(id, patch)
+    },
+
     deleteCampaign: async (id) => {
+      campaignSaver.cancel(id)
       try {
         await apply(await window.api.campaign.delete(id))
         await refreshRecent()

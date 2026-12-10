@@ -1,7 +1,13 @@
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type {
+  Coins,
+  Combatant,
   CreatureKind,
+  EncounterRules,
+  EncounterStatus,
+  TableEntry,
+  XpMode,
   GridType,
   PinCategory,
   QuestStage,
@@ -37,6 +43,11 @@ export const campaigns = sqliteTable(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     lastOpenedAt: integer('last_opened_at'),
+    xpMode: text('xp_mode').$type<XpMode>().notNull().default('xp'),
+    stashCoins: text('stash_coins', { mode: 'json' })
+      .$type<Coins>()
+      .notNull()
+      .default(sql`'{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}'`),
     ...timestamps
   },
   (t) => [index('campaigns_world_idx').on(t.worldId)]
@@ -206,6 +217,11 @@ export const characters = sqliteTable(
     spellSaveDc: integer('spell_save_dc'),
     senses: text('senses').notNull().default(''),
     abilities: text('abilities', { mode: 'json' }).$type<Record<AbilityKey, number>>().notNull(),
+    xp: integer('xp').notNull().default(0),
+    coins: text('coins', { mode: 'json' })
+      .$type<Coins>()
+      .notNull()
+      .default(sql`'{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}'`),
     inspiration: integer('inspiration', { mode: 'boolean' }).notNull().default(false),
     exhaustion: integer('exhaustion').notNull().default(0),
     conditions: text('conditions', { mode: 'json' }).$type<string[]>().notNull(),
@@ -215,6 +231,85 @@ export const characters = sqliteTable(
     ...timestamps
   },
   (t) => [index('characters_campaign_idx').on(t.campaignId)]
+)
+
+export const encounters = sqliteTable(
+  'encounters',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    status: text('status').$type<EncounterStatus>().notNull().default('planned'),
+    rules: text('rules').$type<EncounterRules>().notNull().default('2024'),
+    round: integer('round').notNull().default(0),
+    turnId: text('turn_id'),
+    combatants: text('combatants', { mode: 'json' }).$type<Combatant[]>().notNull(),
+    notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
+    xpAwarded: integer('xp_awarded', { mode: 'boolean' }).notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('encounters_campaign_idx').on(t.campaignId)]
+)
+
+export const lootItems = sqliteTable(
+  'loot_items',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    qty: integer('qty').notNull().default(1),
+    valueGp: real('value_gp').notNull().default(0),
+    /** null = party stash. */
+    ownerId: text('owner_id').references(() => characters.id, { onDelete: 'set null' }),
+    requiresAttunement: integer('requires_attunement', { mode: 'boolean' }).notNull().default(false),
+    attuned: integer('attuned', { mode: 'boolean' }).notNull().default(false),
+    wikiId: text('wiki_id').references(() => wikiPages.id, { onDelete: 'set null' }),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('loot_items_campaign_idx').on(t.campaignId)]
+)
+
+export const xpAwards = sqliteTable(
+  'xp_awards',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    amount: integer('amount').notNull(),
+    each: integer('each').notNull(),
+    reason: text('reason').notNull().default(''),
+    recipientIds: text('recipient_ids', { mode: 'json' }).$type<string[]>().notNull(),
+    encounterId: text('encounter_id').references(() => encounters.id, { onDelete: 'set null' }),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('xp_awards_campaign_idx').on(t.campaignId)]
+)
+
+/* ---------------------------- Random tables ---------------------------- */
+
+export const randomTables = sqliteTable(
+  'random_tables',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    folder: text('folder').notNull().default(''),
+    description: text('description').notNull().default(''),
+    dice: text('dice').notNull().default(''),
+    entries: text('entries', { mode: 'json' }).$type<TableEntry[]>().notNull(),
+    ...timestamps
+  },
+  (t) => [index('random_tables_world_idx').on(t.worldId)]
 )
 
 /* -------------------------------- Links -------------------------------- */

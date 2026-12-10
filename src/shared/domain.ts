@@ -35,10 +35,16 @@ export interface CampaignInfo {
   worldId: string
   name: string
   description: string
+  /** How the party advances: experience points or milestones. */
+  xpMode: XpMode
+  /** Coins in the party's shared stash. */
+  stashCoins: Coins
   lastOpenedAt: number | null
   createdAt: number
   updatedAt: number
 }
+
+export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins'>>
 
 /** Everything the renderer needs about the open world. */
 export interface WorldSession {
@@ -361,6 +367,10 @@ export interface CharacterRecord {
   spellSaveDc: number | null
   senses: string
   abilities: Record<AbilityKey, number>
+  /** Experience points (ignored in milestone campaigns). */
+  xp: number
+  /** Coins the character carries. */
+  coins: Coins
   inspiration: boolean
   /** 0–6 */
   exhaustion: number
@@ -380,3 +390,164 @@ export type CharacterPatch = Partial<Pick<CharacterRecord, CharacterEditable>>
 
 /** An entity whose rich text links to another entity ("Linked from"). */
 export type Backlink = EntityRef
+
+/* ---------------------------- Loot, coins & XP --------------------------- */
+
+export const COIN_KINDS = ['pp', 'gp', 'ep', 'sp', 'cp'] as const
+export type CoinKind = (typeof COIN_KINDS)[number]
+export type Coins = Record<CoinKind, number>
+
+export function emptyCoins(): Coins {
+  return { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 }
+}
+
+export const XP_MODES = ['xp', 'milestone'] as const
+export type XpMode = (typeof XP_MODES)[number]
+
+/** Campaign content: an item the party found. `ownerId` null = shared stash. */
+export interface LootItemRecord {
+  id: string
+  campaignId: string
+  name: string
+  qty: number
+  /** Value of one item in gp. */
+  valueGp: number
+  /** Character carrying it; null = party stash. */
+  ownerId: string | null
+  requiresAttunement: boolean
+  attuned: boolean
+  /** Magic item page in the wiki, if any. */
+  wikiId: string | null
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type LootEditable = 'name' | 'qty' | 'valueGp' | 'ownerId' | 'requiresAttunement' | 'attuned' | 'wikiId' | 'notes' | 'sortOrder'
+export type LootItemCreate = Pick<LootItemRecord, 'name'> & Partial<Pick<LootItemRecord, LootEditable>>
+export type LootItemPatch = Partial<Pick<LootItemRecord, LootEditable>>
+
+/** One XP award: `amount` split evenly between `recipientIds`. */
+export interface XpAwardRecord {
+  id: string
+  campaignId: string
+  amount: number
+  /** XP each recipient received (amount / recipients, rounded down). */
+  each: number
+  reason: string
+  recipientIds: string[]
+  encounterId: string | null
+  createdAt: number
+}
+
+export type XpAwardCreate = Pick<XpAwardRecord, 'amount' | 'reason' | 'recipientIds'> & { encounterId?: string | null }
+
+export interface XpAwardResult {
+  award: XpAwardRecord
+  /** Characters whose XP changed. */
+  characters: CharacterRecord[]
+}
+
+/* -------------------------------- Combat -------------------------------- */
+
+export const ENCOUNTER_STATUSES = ['planned', 'running', 'finished'] as const
+export type EncounterStatus = (typeof ENCOUNTER_STATUSES)[number]
+
+/** 2024 DMG (Low / Moderate / High budgets) or 2014 DMG (Easy…Deadly with multipliers). */
+export const ENCOUNTER_RULES = ['2024', '2014'] as const
+export type EncounterRules = (typeof ENCOUNTER_RULES)[number]
+
+export interface CombatCondition {
+  name: string
+  /** Rounds left; counts down at the end of the combatant's turn. null = until removed. */
+  rounds: number | null
+}
+
+export const COMBATANT_KINDS = ['pc', 'creature', 'custom'] as const
+export type CombatantKind = (typeof COMBATANT_KINDS)[number]
+
+export interface Combatant {
+  id: string
+  kind: CombatantKind
+  /** Character id (pc) or world creature id (creature); null for SRD copies and custom entries. */
+  refId: string | null
+  name: string
+  /** null until rolled / entered. */
+  initiative: number | null
+  initiativeBonus: number
+  /** For PCs, AC and HP are read live from the party and these are ignored. */
+  ac: number
+  hpMax: number
+  hpCurrent: number
+  hpTemp: number
+  /** XP for defeating it (0 for PCs and allies). */
+  xp: number
+  cr: string | null
+  /** Allies fight with the party: they don't count towards difficulty or XP. */
+  ally: boolean
+  conditions: CombatCondition[]
+  /** Spell being concentrated on ('' = concentrating, unnamed); null = not concentrating. */
+  concentration: string | null
+  legendaryMax: number
+  legendaryUsed: number
+  /** Hidden from players (Player View). */
+  hidden: boolean
+  defeated: boolean
+  /** Stat block snapshot for the inline stat block (SRD copies, custom monsters). */
+  stats: StatBlock | null
+  notes: string
+}
+
+/** Campaign content: an encounter, planned in the builder and run in the initiative tracker. */
+export interface EncounterRecord {
+  id: string
+  campaignId: string
+  name: string
+  status: EncounterStatus
+  rules: EncounterRules
+  /** 0 = combat not started. */
+  round: number
+  /** Combatant whose turn it is. */
+  turnId: string | null
+  combatants: Combatant[]
+  notes: RichDoc
+  /** Set once XP for this encounter has been awarded. */
+  xpAwarded: boolean
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type EncounterEditable = 'name' | 'status' | 'rules' | 'round' | 'turnId' | 'combatants' | 'notes' | 'xpAwarded' | 'sortOrder'
+export type EncounterCreate = Pick<EncounterRecord, 'name'> & Partial<Pick<EncounterRecord, EncounterEditable>>
+export type EncounterPatch = Partial<Pick<EncounterRecord, EncounterEditable>>
+
+/* ----------------------------- Random tables ----------------------------- */
+
+export interface TableEntry {
+  id: string
+  /** Relative chance (also the width of its range on the die). */
+  weight: number
+  /** May contain inline rolls `{2d6}` and nested tables `{@Table name}`. */
+  text: string
+}
+
+/** World content: a random table. */
+export interface RandomTableRecord {
+  id: string
+  worldId: string
+  name: string
+  /** Folder / category, e.g. "Encounters", "Names". */
+  folder: string
+  description: string
+  /** Die to roll, e.g. "1d100"; '' = 1d(total weight). */
+  dice: string
+  entries: TableEntry[]
+  createdAt: number
+  updatedAt: number
+}
+
+type TableEditable = 'name' | 'folder' | 'description' | 'dice' | 'entries'
+export type RandomTableCreate = Pick<RandomTableRecord, 'name'> & Partial<Pick<RandomTableRecord, TableEditable>>
+export type RandomTablePatch = Partial<Pick<RandomTableRecord, TableEditable>>

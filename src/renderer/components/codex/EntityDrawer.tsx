@@ -1,12 +1,14 @@
 import type { EntityRef } from '@shared/richtext'
 import { ENTITY_META } from '../../lib/entities'
-import { useCreatures, useParty, useQuests, useWiki } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from '../../stores/codexStores'
 import { findEntity, useEntities } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
+import { EncounterView } from '../combat/EncounterView'
 import { CreatureEditor } from '../creatures/CreatureEditor'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { CharacterEditor } from '../party/CharacterEditor'
 import { QuestEditor } from '../quests/QuestEditor'
+import { TableEditor } from '../tables/TableEditor'
 import { WikiEditor } from '../wiki/WikiEditor'
 
 /** Slide-over for any wiki page / NPC / quest / PC, opened from links, pins and the palette. */
@@ -19,6 +21,8 @@ export function EntityDrawer({ entity }: { entity: EntityRef }) {
   const creature = useCreatures((s) => (entity.kind === 'creature' ? s.items.find((i) => i.id === entity.id) : undefined))
   const quest = useQuests((s) => (entity.kind === 'quest' ? s.items.find((i) => i.id === entity.id) : undefined))
   const pc = useParty((s) => (entity.kind === 'character' ? s.items.find((i) => i.id === entity.id) : undefined))
+  const encounter = useEncounters((s) => (entity.kind === 'encounter' ? s.items.find((i) => i.id === entity.id) : undefined))
+  const table = useTables((s) => (entity.kind === 'table' ? s.items.find((i) => i.id === entity.id) : undefined))
   const Icon = entry?.icon ?? ENTITY_META[entity.kind].icon
 
   return (
@@ -27,13 +31,15 @@ export function EntityDrawer({ entity }: { entity: EntityRef }) {
       icon={<Icon className="size-4" style={{ color: entry?.color }} />}
       onClose={closeDrawer}
       onBack={canGoBack ? drawerBack : undefined}
-      className="w-[480px]"
+      className={encounter ? 'w-[720px]' : 'w-[480px]'}
     >
       {page && <WikiEditor key={page.id} page={page} compact />}
       {creature && <CreatureEditor key={creature.id} creature={creature} compact />}
       {quest && <QuestEditor key={quest.id} quest={quest} compact />}
       {pc && <CharacterEditor key={pc.id} character={pc} compact />}
-      {!page && !creature && !quest && !pc && (
+      {encounter && <EncounterView key={encounter.id} encounter={encounter} compact />}
+      {table && <TableEditor key={table.id} table={table} compact />}
+      {!page && !creature && !quest && !pc && !encounter && !table && (
         <p className="text-sm text-muted-foreground">This entry was deleted, or it belongs to a different campaign.</p>
       )}
     </SlideOverDrawer>

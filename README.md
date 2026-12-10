@@ -25,7 +25,7 @@ npm ci --ignore-scripts
 node node_modules/electron/install.js
 ```
 
-## Phase 1 features
+## Features
 
 - Start screen: **Create a World** or **Jump into a Campaign**; recent worlds with one-click resume
 - Worlds hold any number of campaigns. Each world is one folder (`world.db`, `maps/`, `tokens/`, `handouts/`), and the World Hub lets you create, rename and delete campaigns. You can back up the world database.
@@ -36,7 +36,11 @@ node node_modules/electron/install.js
 - **NPCs & Monsters**: roleplay profiles (voice, wants, secrets), portraits, and a full 5e stat block builder. Browse the bundled SRD 5.1 (2014) and SRD 5.2 (2024) monsters, add them to your world with one click, and duplicate anything. Attack and damage rolls in stat blocks are clickable.
 - **Quests**: rumor, active, on hold, completed or failed. Each quest has stages (DM-only stages are marked), a quest giver, XP and rewards, notes, and the map pins that mark it.
 - **Party dashboard**: AC, HP with quick math (`-14` damage, `+8` heal, `t5` temp HP, `=30` set), passives, spell save DC, Heroic Inspiration, exhaustion (2024 rules), conditions and a party-wide long rest.
-- Map pins can link to a wiki page, NPC or quest. `Ctrl+K` searches all of them.
+- Map pins can link to a wiki page, NPC, quest, encounter or table. `Ctrl+K` searches all of them.
+- **Combat**: build encounters from the party, your NPCs and the SRD, with live 2024 or 2014 difficulty. The initiative tracker has quick HP math, AC, concentration-save DCs on damage, conditions with round timers, legendary action pips, hidden combatants and inline stat blocks (`N` next turn, `B` back). Ending a fight offers to award its XP.
+- **Random Tables**: weighted entries on any die, paste import from books or CSV, nested rolls (`{2d6} goblins`, `{@Weather}`), and a table roller drawer reachable from anywhere.
+- **Loot & XP**: a party stash with an even coin splitter, per-character coins, items with owners, value and attunement (3 slots), and XP or milestone levelling. Every XP award is logged and can be undone.
+- **Encounter zones**: draw polygons on a map (`Z`), colour them, link a random table and roll it from the zone.
 
 ## Licenses
 

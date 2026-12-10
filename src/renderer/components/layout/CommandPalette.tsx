@@ -12,6 +12,8 @@ import {
   Play,
   ScrollText,
   Search,
+  Swords,
+  Table2,
   UserPlus,
   UserRoundPlus,
   type LucideIcon
@@ -19,10 +21,11 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { validateDice } from '../../lib/diceEngine'
 import { cn } from '../../lib/utils'
-import { useCreatures, useParty, useQuests, useWiki } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from '../../stores/codexStores'
 import { useDice } from '../../stores/diceStore'
 import { openEntity, useEntities } from '../../stores/entityIndex'
 import { useMaps } from '../../stores/mapStore'
+import { useTableRolls } from '../../stores/tableRollStore'
 import { useUi } from '../../stores/uiStore'
 import { useWorld } from '../../stores/worldStore'
 import { Kbd } from '../ui/input'
@@ -53,6 +56,7 @@ export function CommandPalette() {
   const maps = useMaps((s) => s.maps)
   const session = useWorld((s) => s.session)
   const entities = useEntities()
+  const tables = useTables((s) => s.items)
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -74,6 +78,40 @@ export function CommandPalette() {
         run: () => setPage(n.id)
       })),
       { id: 'dice', label: 'Open Dice Roller', group: 'Tools', icon: Dices, run: () => openDrawer({ kind: 'dice' }) },
+      { id: 'table-roller', label: 'Open Table Roller', group: 'Tools', icon: Table2, run: () => openDrawer({ kind: 'tables' }) },
+      ...tables.map((t) => ({
+        id: `roll-table:${t.id}`,
+        label: `Roll on ${t.name}`,
+        group: 'Random Table',
+        icon: Dices,
+        run: () => void useTableRolls.getState().roll(t.id)
+      })),
+      {
+        id: 'new-encounter',
+        label: 'New Encounter',
+        group: 'Create',
+        icon: Swords,
+        run: async () => {
+          const e = await useEncounters.getState().create({ name: 'New encounter' })
+          if (e) {
+            useEncounters.getState().select(e.id)
+            setPage('combat')
+          }
+        }
+      },
+      {
+        id: 'new-table',
+        label: 'New Random Table',
+        group: 'Create',
+        icon: Table2,
+        run: async () => {
+          const t = await useTables.getState().create({ name: 'New table' })
+          if (t) {
+            useTables.getState().select(t.id)
+            setPage('tables')
+          }
+        }
+      },
       {
         id: 'new-wiki',
         label: 'New Wiki Page',
@@ -174,7 +212,7 @@ export function CommandPalette() {
       }
     ]
     return list
-  }, [maps, session, setPage, openDrawer, toggleNav])
+  }, [maps, tables, session, setPage, openDrawer, toggleNav])
 
   const results = useMemo(() => {
     const q = query.trim()
@@ -253,7 +291,7 @@ export function CommandPalette() {
                   run(results[index])
                 }
               }}
-              placeholder="Search pages, NPCs, quests, maps, commands, or roll dice (2d20kh1+5)…"
+              placeholder="Search pages, NPCs, quests, encounters, tables, commands, or roll dice (2d20kh1+5)…"
               className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <Kbd>Esc</Kbd>

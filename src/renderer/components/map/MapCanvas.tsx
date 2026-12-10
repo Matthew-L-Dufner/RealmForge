@@ -3,7 +3,7 @@ import { Loader2, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
-import type { MapRecord, PinRecord } from '@shared/domain'
+import type { MapRecord, PinRecord, ZoneRecord } from '@shared/domain'
 import {
   fitToView,
   formatDistance,
@@ -22,8 +22,10 @@ import { GridOverlay } from './GridLayer'
 import { GridSettingsPanel } from './GridSettingsPanel'
 import { MapToolbar } from './MapToolbar'
 import { PinLayer } from './PinLayer'
+import { translatePolygon } from '../../lib/zones'
 import { useHtmlImage } from './useHtmlImage'
 import { VttOverlay } from './VttOverlay'
+import { ZoneLayer } from './ZoneLayer'
 
 const WHEEL_STEP = 1.12
 
@@ -39,6 +41,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const [image, imageStatus] = useHtmlImage(assetUrl(map.imagePath))
 
   const pins = useMaps((s) => s.pins)
+  const zones = useMaps((s) => s.zones)
+  const createZone = useMaps((s) => s.createZone)
+  const updateZone = useMaps((s) => s.updateZone)
   const tool = useMaps((s) => s.tool)
   const setTool = useMaps((s) => s.setTool)
   const showWalls = useMaps((s) => s.showWalls)
@@ -60,6 +65,13 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const [calStart, setCalStart] = useState<Vec | null>(null)
   const [calLine, setCalLine] = useState<[Vec, Vec] | null>(null)
   const [hover, setHover] = useState<Vec | null>(null)
+  const [zoneDraft, setZoneDraftState] = useState<Vec[]>([])
+  // Mirror of the draft that updates immediately: a click and the dblclick that follows it fire in the same tick.
+  const zoneDraftRef = useRef<Vec[]>([])
+  const setZoneDraft = useCallback((next: Vec[] | ((d: Vec[]) => Vec[])) => {
+    zoneDraftRef.current = typeof next === 'function' ? next(zoneDraftRef.current) : next
+    setZoneDraftState(zoneDraftRef.current)
+  }, [])
 
   /* ------------------------------ sizing ------------------------------ */
 
@@ -94,6 +106,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   useEffect(() => {
     setRuler({ points: [], done: false })
     setCalStart(null)
+    setZoneDraft([])
     setHover(null)
     const container = stageRef.current?.container()
     if (container) container.style.cursor = ''
@@ -117,10 +130,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       if (useUi.getState().page !== 'maps' || document.querySelector('[role="dialog"]')) return
       if (e.key === 'Escape') {
         // Consume Esc for in-progress map gestures before the global handler closes drawers.
-        if (ruler.points.length > 0 || calStart) {
+        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0) {
           e.stopImmediatePropagation()
           setRuler({ points: [], done: false })
           setCalStart(null)
+          setZoneDraft([])
         } else if (gridOpen) {
           e.stopImmediatePropagation()
           setGridOpen(false)
@@ -131,11 +145,16 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         setRuler((r) => ({ ...r, done: true }))
         return
       }
+      if (e.key === 'Enter' && tool === 'zone') {
+        void finishZone()
+        return
+      }
       const k = e.key.toLowerCase()
       if (k === 'v') setTool('select')
       else if (k === 'p') setTool('pin')
       else if (k === 'r') setTool('ruler')
       else if (k === 'c') setTool('calibrate')
+      else if (k === 'z') setTool('zone')
       else if (k === 'g') setGridOpen((o) => !o)
       else if (k === 'w' && map.vtt) toggleWalls()
       else if (k === 'f') fit()
@@ -144,7 +163,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [ruler.points.length, calStart, gridOpen, tool, setTool, toggleWalls, map.vtt, fit, zoomBy])
+  })
 
   /* ------------------------------ events ------------------------------ */
 
@@ -178,6 +197,12 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       if (pin) openDrawer({ kind: 'pin', pinId: pin.id })
     } else if (tool === 'ruler') {
       setRuler((r) => (r.done ? { points: [w], done: false } : { points: [...r.points, w], done: false }))
+    } else if (tool === 'zone') {
+      const draft = zoneDraftRef.current
+      const first = draft[0]
+      // Clicking the first point again closes the shape.
+      if (first && draft.length >= 3 && Math.hypot(first.x - w.x, first.y - w.y) * scale < 12) void finishZone()
+      else setZoneDraft((d) => [...d, w])
     } else if (tool === 'calibrate') {
       if (!calStart) setCalStart(w)
       else {
@@ -187,30 +212,59 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     }
   }
 
+  const finishZone = async () => {
+    // A double-click adds the same point twice; drop near-duplicates.
+    const draft = zoneDraftRef.current
+    const pts = draft.filter((p, i) => i === 0 || Math.hypot(p.x - draft[i - 1]!.x, p.y - draft[i - 1]!.y) * scale > 4)
+    if (pts.length < 3) return
+    setZoneDraft([])
+    const zone = await createZone(pts.flatMap((p) => [p.x, p.y]))
+    if (zone) {
+      setTool('select')
+      openDrawer({ kind: 'zone', zoneId: zone.id })
+    }
+  }
+
   const onStageDblClick = () => {
+    if (tool === 'zone') {
+      // Two quick clicks in different places are two points, not "finish".
+      const d = zoneDraftRef.current
+      const a = d[d.length - 1]
+      const b = d[d.length - 2]
+      if (a && b && Math.hypot(a.x - b.x, a.y - b.y) * scale <= 4) void finishZone()
+      return
+    }
     if (tool !== 'ruler') return
     setRuler((r) => {
-      // The double-click's second click added a duplicate waypoint — drop it.
+      // The double-click's second click added a duplicate waypoint — drop it and finish.
+      // Two quick clicks in different places are just two waypoints.
       const pts = r.points.slice()
       const a = pts[pts.length - 1]
       const b = pts[pts.length - 2]
-      if (a && b && Math.hypot(a.x - b.x, a.y - b.y) < 1) pts.pop()
+      if (!a || !b || Math.hypot(a.x - b.x, a.y - b.y) * scale > 4) return r
+      pts.pop()
       return { points: pts, done: true }
     })
   }
 
   const onMouseMove = () => {
-    if (tool === 'ruler' || tool === 'calibrate') setHover(worldPointer())
+    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone') setHover(worldPointer())
   }
 
   const onContextMenu = (e: Konva.KonvaEventObject<PointerEvent>) => {
     e.evt.preventDefault()
     if (tool === 'ruler') setRuler({ points: [], done: false })
     if (tool === 'calibrate') setCalStart(null)
+    if (tool === 'zone') setZoneDraft((d) => d.slice(0, -1))
   }
 
   const onPinSelect = useCallback((pin: PinRecord) => openDrawer({ kind: 'pin', pinId: pin.id }), [openDrawer])
   const onPinMove = useCallback((pin: PinRecord, x: number, y: number) => updatePin(pin.id, { x, y }, true), [updatePin])
+  const onZoneSelect = useCallback((zone: ZoneRecord) => openDrawer({ kind: 'zone', zoneId: zone.id }), [openDrawer])
+  const onZoneMove = useCallback(
+    (zone: ZoneRecord, dx: number, dy: number) => updateZone(zone.id, { points: translatePolygon(zone.points, dx, dy) }, true),
+    [updateZone]
+  )
   const onOpenLinked = useCallback(
     (pin: PinRecord) => {
       if (pin.linkedMapId) void selectMap(pin.linkedMapId)
@@ -240,6 +294,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   })
 
   const selectedPinId = drawer?.kind === 'pin' ? drawer.pinId : null
+  const selectedZoneId = drawer?.kind === 'zone' ? drawer.zoneId : null
   const crosshair = tool !== 'select'
 
   const hint =
@@ -283,6 +338,18 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             <GridOverlay map={map} scale={scale} />
             {showWalls && map.vtt && <VttOverlay vtt={map.vtt} scale={scale} />}
           </Layer>
+
+          <ZoneLayer
+            zones={zones}
+            scale={scale}
+            selectedId={selectedZoneId}
+            draggable={tool === 'select'}
+            listening={tool === 'select'}
+            draft={tool === 'zone' ? zoneDraft : []}
+            hover={tool === 'zone' ? hover : null}
+            onSelect={onZoneSelect}
+            onMove={onZoneMove}
+          />
 
           <PinLayer
             pins={pins}

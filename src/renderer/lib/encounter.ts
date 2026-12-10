@@ -1,0 +1,290 @@
+/** Pure combat helpers (no DOM/React): encounter difficulty, initiative order and turn timers. */
+import type { Combatant, CombatCondition, EncounterRules } from '@shared/domain'
+import type { StatBlock } from '@shared/statblock'
+import { roll, type Rng } from './diceEngine'
+import { abilityMod, crInfo } from './dnd'
+
+/* ------------------------------ Difficulty ------------------------------ */
+
+/** 2024 DMG: XP budget per character by level — [low, moderate, high]. */
+export const XP_BUDGET_2024: readonly (readonly [number, number, number])[] = [
+  [50, 75, 100],
+  [100, 150, 200],
+  [150, 225, 400],
+  [250, 375, 500],
+  [500, 750, 1100],
+  [600, 1000, 1400],
+  [750, 1300, 1700],
+  [1000, 1700, 2100],
+  [1300, 2000, 2600],
+  [1600, 2300, 3100],
+  [1900, 2900, 4100],
+  [2200, 3700, 4700],
+  [2600, 4200, 5400],
+  [2900, 4900, 6200],
+  [3300, 5400, 7800],
+  [3800, 6100, 9800],
+  [4500, 7200, 11700],
+  [5000, 8700, 14200],
+  [5500, 10700, 17200],
+  [6400, 13200, 22000]
+]
+
+/** 2014 DMG: XP thresholds per character by level — [easy, medium, hard, deadly]. */
+export const XP_THRESHOLDS_2014: readonly (readonly [number, number, number, number])[] = [
+  [25, 50, 75, 100],
+  [50, 100, 150, 200],
+  [75, 150, 225, 400],
+  [125, 250, 375, 500],
+  [250, 500, 750, 1100],
+  [300, 600, 900, 1400],
+  [350, 750, 1100, 1700],
+  [450, 900, 1400, 2100],
+  [550, 1100, 1600, 2400],
+  [600, 1200, 1900, 2800],
+  [800, 1600, 2400, 3600],
+  [1000, 2000, 3000, 4500],
+  [1100, 2200, 3400, 5100],
+  [1250, 2500, 3800, 5700],
+  [1400, 2800, 4300, 6400],
+  [1600, 3200, 4800, 7200],
+  [2000, 3900, 5900, 8800],
+  [2100, 4200, 6300, 9500],
+  [2400, 4900, 7300, 10900],
+  [2800, 5700, 8500, 12700]
+]
+
+const MULTIPLIER_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5] as const
+
+/** 2014 DMG encounter multiplier for the number of monsters, adjusted for party size. */
+export function encounterMultiplier(monsters: number, partySize: number): number {
+  if (monsters <= 0) return 1
+  let step = monsters === 1 ? 1 : monsters === 2 ? 2 : monsters <= 6 ? 3 : monsters <= 10 ? 4 : monsters <= 14 ? 5 : 6
+  if (partySize > 0 && partySize < 3) step += 1
+  else if (partySize >= 6) step -= 1
+  return MULTIPLIER_STEPS[Math.max(0, Math.min(MULTIPLIER_STEPS.length - 1, step))]!
+}
+
+const clampLevel = (level: number) => Math.max(1, Math.min(20, Math.round(level) || 1))
+
+export interface Difficulty {
+  rules: EncounterRules
+  /** Sum of the monsters' XP. */
+  baseXp: number
+  /** XP compared with the thresholds (2014: × multiplier). */
+  adjustedXp: number
+  multiplier: number
+  thresholds: { label: string; xp: number }[]
+  /** Highest threshold reached ('Trivial' below the first). */
+  rating: string
+  /** −1 = below the first threshold; thresholds.length − 1 = top tier. */
+  tier: number
+  /** Adjusted XP goes past the top threshold. */
+  overBudget: boolean
+}
+
+/** Difficulty of fighting `monsterXp` (one entry per enemy) with a party of the given levels. */
+export function encounterDifficulty(rules: EncounterRules, partyLevels: number[], monsterXp: number[]): Difficulty {
+  const baseXp = monsterXp.reduce((a, b) => a + b, 0)
+  let thresholds: { label: string; xp: number }[]
+  let multiplier = 1
+  if (rules === '2014') {
+    const sums = [0, 0, 0, 0]
+    for (const lvl of partyLevels) XP_THRESHOLDS_2014[clampLevel(lvl) - 1]!.forEach((v, i) => (sums[i]! += v))
+    thresholds = ['Easy', 'Medium', 'Hard', 'Deadly'].map((label, i) => ({ label, xp: sums[i]! }))
+    multiplier = encounterMultiplier(monsterXp.filter((x) => x > 0).length || monsterXp.length, partyLevels.length)
+  } else {
+    const sums = [0, 0, 0]
+    for (const lvl of partyLevels) XP_BUDGET_2024[clampLevel(lvl) - 1]!.forEach((v, i) => (sums[i]! += v))
+    thresholds = ['Low', 'Moderate', 'High'].map((label, i) => ({ label, xp: sums[i]! }))
+  }
+  const adjustedXp = Math.round(baseXp * multiplier)
+  let tier = -1
+  if (partyLevels.length > 0) thresholds.forEach((t, i) => adjustedXp >= t.xp && (tier = i))
+  const top = thresholds[thresholds.length - 1]!
+  const overBudget = partyLevels.length > 0 && rules === '2024' && adjustedXp > top.xp
+  const rating = partyLevels.length === 0 ? 'No party' : tier < 0 ? 'Trivial' : thresholds[tier]!.label
+  return { rules, baseXp, adjustedXp, multiplier, thresholds, rating, tier, overBudget }
+}
+
+/* ------------------------------- Combatants ------------------------------ */
+
+export function newId(): string {
+  return globalThis.crypto.randomUUID()
+}
+
+export function blankCombatant(patch: Partial<Combatant> & Pick<Combatant, 'name' | 'kind'>): Combatant {
+  return {
+    id: newId(),
+    refId: null,
+    initiative: null,
+    initiativeBonus: 0,
+    ac: 10,
+    hpMax: 10,
+    hpCurrent: 10,
+    hpTemp: 0,
+    xp: 0,
+    cr: null,
+    ally: false,
+    conditions: [],
+    concentration: null,
+    legendaryMax: 0,
+    legendaryUsed: 0,
+    hidden: false,
+    defeated: false,
+    stats: null,
+    notes: '',
+    ...patch
+  }
+}
+
+/** A monster combatant from a stat block. `rollHp` rolls the hit dice instead of using the average. */
+export function combatantFromStats(
+  name: string,
+  stats: StatBlock,
+  opts: { refId?: string | null; rollHp?: boolean; rng?: Rng } = {}
+): Combatant {
+  let hp = stats.hp
+  if (opts.rollHp && stats.hpFormula.trim()) {
+    try {
+      hp = Math.max(1, roll(stats.hpFormula.replace(/\s+/g, '').replace('−', '-'), { rng: opts.rng }).total)
+    } catch {
+      hp = stats.hp
+    }
+  }
+  return blankCombatant({
+    kind: opts.refId ? 'creature' : 'custom',
+    refId: opts.refId ?? null,
+    name,
+    initiativeBonus: abilityMod(stats.abilities.dex),
+    ac: stats.ac,
+    hpMax: hp,
+    hpCurrent: hp,
+    xp: crInfo(stats.cr)?.xp ?? 0,
+    cr: stats.cr,
+    legendaryMax: stats.legendaryActions.length > 0 ? stats.legendaryCount || 3 : 0,
+    stats: structuredClone(stats)
+  })
+}
+
+/** Names for `count` new copies of `base`: "Goblin" stays as is for one, else "Goblin 1", "Goblin 2"… after existing ones. */
+export function copyNames(base: string, count: number, existing: string[]): string[] {
+  if (count === 1 && !existing.some((n) => n === base || n.startsWith(`${base} `))) return [base]
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`)
+  let n = existing.reduce((max, name) => Math.max(max, Number(re.exec(name)?.[1] ?? 0)), 0)
+  // An unnumbered existing copy counts as #1.
+  if (n === 0 && existing.includes(base)) n = 1
+  return Array.from({ length: count }, () => `${base} ${++n}`)
+}
+
+/* ------------------------------- Initiative ------------------------------ */
+
+/** Highest initiative first; ties go to the higher bonus, then PCs, then name. Unrolled entries go last. */
+export function sortByInitiative(list: Combatant[]): Combatant[] {
+  return [...list].sort((a, b) => {
+    if (a.initiative === null || b.initiative === null) {
+      if (a.initiative === b.initiative) return a.name.localeCompare(b.name, undefined, { numeric: true })
+      return a.initiative === null ? 1 : -1
+    }
+    return (
+      b.initiative - a.initiative ||
+      b.initiativeBonus - a.initiativeBonus ||
+      Number(b.kind === 'pc') - Number(a.kind === 'pc') ||
+      a.name.localeCompare(b.name, undefined, { numeric: true })
+    )
+  })
+}
+
+export function rollInitiative(bonus: number, rng?: Rng): number {
+  return roll(`1d20${bonus >= 0 ? '+' : ''}${bonus}`, { rng }).total
+}
+
+export interface TurnState {
+  round: number
+  turnId: string | null
+  combatants: Combatant[]
+}
+
+export interface ExpiredCondition {
+  combatant: string
+  condition: string
+}
+
+const active = (c: Combatant) => !c.defeated
+
+/** Starts combat at round 1 with the highest initiative. Unrolled combatants keep their place at the end. */
+export function startCombat(combatants: Combatant[]): TurnState {
+  const sorted = sortByInitiative(combatants).map((c) => ({ ...c, legendaryUsed: 0 }))
+  const first = sorted.find(active) ?? null
+  return { round: 1, turnId: first?.id ?? null, combatants: sorted }
+}
+
+/** Counts down the combatant's timed conditions at the end of its turn. */
+export function tickConditions(conditions: CombatCondition[]): { kept: CombatCondition[]; expired: string[] } {
+  const kept: CombatCondition[] = []
+  const expired: string[] = []
+  for (const c of conditions) {
+    if (c.rounds === null) kept.push(c)
+    else if (c.rounds <= 1) expired.push(c.name)
+    else kept.push({ ...c, rounds: c.rounds - 1 })
+  }
+  return { kept, expired }
+}
+
+/**
+ * Ends the current turn and moves to the next combatant still in the fight.
+ * The ending combatant's condition timers tick down; the next one regains its legendary actions.
+ */
+export function nextTurn(state: TurnState): TurnState & { expired: ExpiredCondition[] } {
+  const order = sortByInitiative(state.combatants)
+  const expired: ExpiredCondition[] = []
+  let combatants = order.map((c) => {
+    if (c.id !== state.turnId) return c
+    const { kept, expired: gone } = tickConditions(c.conditions)
+    for (const name of gone) expired.push({ combatant: c.name, condition: name })
+    return { ...c, conditions: kept }
+  })
+  const idx = order.findIndex((c) => c.id === state.turnId)
+  let round = Math.max(1, state.round)
+  let next: Combatant | undefined
+  for (let step = 1; step <= order.length; step++) {
+    const i = (Math.max(idx, -1) + step) % order.length
+    if (idx >= 0 && i <= idx) round = Math.max(1, state.round) + 1
+    const candidate = combatants[i]
+    if (candidate && active(candidate)) {
+      next = candidate
+      break
+    }
+  }
+  if (!next) return { round, turnId: null, combatants, expired }
+  combatants = combatants.map((c) => (c.id === next!.id ? { ...c, legendaryUsed: 0 } : c))
+  return { round, turnId: next.id, combatants, expired }
+}
+
+/** Steps back one turn (timers are not restored). */
+export function previousTurn(state: TurnState): TurnState {
+  const order = sortByInitiative(state.combatants)
+  const idx = order.findIndex((c) => c.id === state.turnId)
+  if (idx < 0) return state
+  let round = state.round
+  for (let step = 1; step <= order.length; step++) {
+    const i = (idx - step + order.length * 2) % order.length
+    if (i >= idx) round = state.round - 1
+    if (round < 1) return { ...state, round: 1, combatants: order }
+    const candidate = order[i]
+    if (candidate && active(candidate)) return { round, turnId: candidate.id, combatants: order }
+  }
+  return state
+}
+
+/** Constitution save DC to keep concentration after taking damage (2024: max 30). */
+export function concentrationDc(damage: number): number {
+  return Math.min(30, Math.max(10, Math.floor(damage / 2)))
+}
+
+/** XP from the enemies (not allies or PCs); `defeatedOnly` counts only those marked defeated. */
+export function encounterXp(combatants: Combatant[], defeatedOnly = false): number {
+  return combatants
+    .filter((c) => c.kind !== 'pc' && !c.ally && (!defeatedOnly || c.defeated))
+    .reduce((sum, c) => sum + c.xp, 0)
+}

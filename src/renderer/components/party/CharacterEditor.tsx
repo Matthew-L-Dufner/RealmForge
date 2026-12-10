@@ -80,7 +80,7 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_6rem] gap-3">
+      <div className="grid grid-cols-[1fr_5rem_6rem] gap-3">
         <Field label="Class(es)" htmlFor="pc-classes">
           <Input id="pc-classes" value={pc.classes} placeholder="Wizard 5  ·  Fighter 3 / Rogue 2" onChange={(e) => {
               const level = levelFromClasses(e.target.value)
@@ -89,6 +89,7 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
           />
         </Field>
         {num('level', 'Level', { min: 1 })}
+        {num('xp', 'XP', { min: 0 })}
       </div>
 
       <div className={cn('grid gap-3', compact ? 'grid-cols-3' : 'grid-cols-6')}>

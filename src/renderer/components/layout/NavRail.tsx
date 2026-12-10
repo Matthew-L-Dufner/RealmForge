@@ -2,12 +2,13 @@ import {
   BookOpen,
   ChevronsLeft,
   ChevronsRight,
-  Dices,
+  Gem,
   Map as MapIcon,
   ScrollText,
   Settings,
   Shield,
   Swords,
+  Table2,
   Users,
   type LucideIcon
 } from 'lucide-react'
@@ -19,10 +20,11 @@ export const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon; phase?: n
   { id: 'maps', label: 'Maps', icon: MapIcon },
   { id: 'wiki', label: 'World Wiki', icon: BookOpen },
   { id: 'quests', label: 'Quests', icon: ScrollText },
-  { id: 'combat', label: 'Combat', icon: Swords, phase: 3 },
+  { id: 'combat', label: 'Combat', icon: Swords },
   { id: 'npcs', label: 'NPCs & Monsters', icon: Users },
   { id: 'party', label: 'Party', icon: Shield },
-  { id: 'tables', label: 'Random Tables', icon: Dices, phase: 3 }
+  { id: 'loot', label: 'Loot & XP', icon: Gem },
+  { id: 'tables', label: 'Random Tables', icon: Table2 }
 ]
 
 export function NavRail() {

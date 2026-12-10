@@ -4,7 +4,7 @@ import type { EntityKind, EntityRef } from '@shared/richtext'
 import { CREATURE_META, ENTITY_META, matchesQuery } from '../lib/entities'
 import { QUEST_META } from '../lib/quests'
 import { WIKI_META, wikiSubtitle } from '../lib/wiki'
-import { useCreatures, useParty, useQuests, useWiki } from './codexStores'
+import { useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
 import { useUi } from './uiStore'
 
@@ -24,7 +24,11 @@ type Sources = {
   quests: ReturnType<typeof useQuests.getState>['items']
   party: ReturnType<typeof useParty.getState>['items']
   maps: ReturnType<typeof useMaps.getState>['maps']
+  encounters: ReturnType<typeof useEncounters.getState>['items']
+  tables: ReturnType<typeof useTables.getState>['items']
 }
+
+const ENCOUNTER_STATUS_LABEL = { planned: 'Planned', running: 'In progress', finished: 'Finished' } as const
 
 function build(src: Sources): EntityEntry[] {
   const out: EntityEntry[] = []
@@ -60,6 +64,29 @@ function build(src: Sources): EntityEntry[] {
       color: '#3fb27f'
     })
   }
+  for (const e of src.encounters) {
+    const n = e.combatants.filter((c) => c.kind !== 'pc').length
+    out.push({
+      kind: 'encounter',
+      id: e.id,
+      title: e.name,
+      subtitle: `${ENCOUNTER_STATUS_LABEL[e.status]} · ${n} creature${n === 1 ? '' : 's'}`,
+      typeLabel: 'Encounter',
+      icon: ENTITY_META.encounter.icon,
+      color: '#ef4444'
+    })
+  }
+  for (const t of src.tables) {
+    out.push({
+      kind: 'table',
+      id: t.id,
+      title: t.name,
+      subtitle: [t.folder, `${t.entries.length} entries`].filter(Boolean).join(' · '),
+      typeLabel: 'Random Table',
+      icon: ENTITY_META.table.icon,
+      color: '#22d3ee'
+    })
+  }
   for (const map of src.maps) {
     out.push({ kind: 'map', id: map.id, title: map.name, subtitle: '', typeLabel: 'Map', icon: ENTITY_META.map.icon, color: '#8b92a8' })
   }
@@ -73,7 +100,9 @@ export function listEntities(): EntityEntry[] {
     creatures: useCreatures.getState().items,
     quests: useQuests.getState().items,
     party: useParty.getState().items,
-    maps: useMaps.getState().maps
+    maps: useMaps.getState().maps,
+    encounters: useEncounters.getState().items,
+    tables: useTables.getState().items
   })
 }
 
@@ -84,7 +113,12 @@ export function useEntities(): EntityEntry[] {
   const quests = useQuests((s) => s.items)
   const party = useParty((s) => s.items)
   const maps = useMaps((s) => s.maps)
-  return useMemo(() => build({ wiki, creatures, quests, party, maps }), [wiki, creatures, quests, party, maps])
+  const encounters = useEncounters((s) => s.items)
+  const tables = useTables((s) => s.items)
+  return useMemo(
+    () => build({ wiki, creatures, quests, party, maps, encounters, tables }),
+    [wiki, creatures, quests, party, maps, encounters, tables]
+  )
 }
 
 /** Ranks prefix matches first, then other token matches, then alphabetical. */
@@ -108,7 +142,9 @@ export function useEntityTitle(ref: EntityRef): string | null {
   const quest = useQuests((s) => (ref.kind === 'quest' ? s.items.find((i) => i.id === ref.id)?.title : undefined))
   const pc = useParty((s) => (ref.kind === 'character' ? s.items.find((i) => i.id === ref.id)?.name : undefined))
   const map = useMaps((s) => (ref.kind === 'map' ? s.maps.find((i) => i.id === ref.id)?.name : undefined))
-  return wiki ?? creature ?? quest ?? pc ?? map ?? null
+  const encounter = useEncounters((s) => (ref.kind === 'encounter' ? s.items.find((i) => i.id === ref.id)?.name : undefined))
+  const table = useTables((s) => (ref.kind === 'table' ? s.items.find((i) => i.id === ref.id)?.name : undefined))
+  return wiki ?? creature ?? quest ?? pc ?? map ?? encounter ?? table ?? null
 }
 
 /** Opens an entity without leaving the current page: maps navigate, everything else opens in the drawer. */
@@ -143,6 +179,14 @@ export function openEntityPage(ref: EntityRef): void {
     case 'character':
       useParty.getState().select(ref.id)
       ui.setPage('party')
+      break
+    case 'encounter':
+      useEncounters.getState().select(ref.id)
+      ui.setPage('combat')
+      break
+    case 'table':
+      useTables.getState().select(ref.id)
+      ui.setPage('tables')
       break
     case 'map':
       openEntity(ref)

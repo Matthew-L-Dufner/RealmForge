@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { CampaignInfo, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
+import type { CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import { ASSET_FOLDERS } from './assetStore'
@@ -162,7 +162,7 @@ export class WorldManager {
     return this.session()!
   }
 
-  updateCampaign(id: string, patch: { name?: string; description?: string }): CampaignInfo {
+  updateCampaign(id: string, patch: CampaignPatch): CampaignInfo {
     this.requireDir()
     const row = repo.updateCampaign(connection.db, id, patch)
     if (id === this.activeCampaign) this.touchRecent(this.session()!)

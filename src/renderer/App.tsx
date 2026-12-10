@@ -7,12 +7,16 @@ import { TopBar } from './components/layout/TopBar'
 import { EntityDrawer } from './components/codex/EntityDrawer'
 import { LinkSuggestMenu } from './components/editor/LinkSuggestMenu'
 import { PinDetailDrawer } from './components/map/PinDetailDrawer'
+import { ZoneDrawer } from './components/map/ZoneDrawer'
+import { TableRollerDrawer } from './components/tables/TableRollerDrawer'
 import { TooltipProvider } from './components/ui/tooltip'
+import { CombatPage } from './pages/CombatPage'
+import { LootPage } from './pages/LootPage'
 import { MapsPage } from './pages/MapsPage'
 import { NpcsPage } from './pages/NpcsPage'
 import { PartyPage } from './pages/PartyPage'
-import { PlaceholderPage } from './pages/PlaceholderPage'
 import { QuestsPage } from './pages/QuestsPage'
+import { TablesPage } from './pages/TablesPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WelcomePage } from './pages/WelcomePage'
@@ -58,10 +62,14 @@ function Shell() {
           {page === 'quests' && <QuestsPage />}
           {page === 'npcs' && <NpcsPage />}
           {page === 'party' && <PartyPage />}
-          {(page === 'combat' || page === 'tables') && <PlaceholderPage page={page} />}
+          {page === 'combat' && <CombatPage />}
+          {page === 'loot' && <LootPage />}
+          {page === 'tables' && <TablesPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}
+          {drawer?.kind === 'zone' && <ZoneDrawer key={drawer.zoneId} zoneId={drawer.zoneId} />}
+          {drawer?.kind === 'tables' && <TableRollerDrawer />}
           {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>
       </div>

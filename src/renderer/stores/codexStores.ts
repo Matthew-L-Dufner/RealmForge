@@ -1,4 +1,16 @@
+import { create } from 'zustand'
 import type {
+  EncounterCreate,
+  EncounterPatch,
+  EncounterRecord,
+  LootItemCreate,
+  LootItemPatch,
+  LootItemRecord,
+  RandomTableCreate,
+  RandomTablePatch,
+  RandomTableRecord,
+  XpAwardCreate,
+  XpAwardRecord,
   CharacterCreate,
   CharacterPatch,
   CharacterRecord,
@@ -12,8 +24,10 @@ import type {
   WikiPagePatch,
   WikiPageRecord
 } from '@shared/domain'
+import { errorMessage } from '../lib/utils'
 import { createCollectionStore } from './collection'
 import { useMaps } from './mapStore'
+import { useUi } from './uiStore'
 
 const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title)
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
@@ -58,17 +72,98 @@ export const useQuests = createCollectionStore<QuestRecord, QuestCreate, QuestPa
 export const useParty = createCollectionStore<CharacterRecord, CharacterCreate, CharacterPatch>({
   api: () => window.api.characters,
   sort: bySortOrder,
+  onRemoved: (id) => {
+    unlinkPins(id)
+    // Main returns a deleted character's items to the party stash.
+    useLoot.setState((s) => ({ items: s.items.map((i) => (i.ownerId === id ? { ...i, ownerId: null, attuned: false } : i)) }))
+  }
+})
+
+/** Encounters of the active campaign (builder + initiative tracker). */
+export const useEncounters = createCollectionStore<EncounterRecord, EncounterCreate, EncounterPatch>({
+  api: () => window.api.encounters,
+  sort: bySortOrder,
   onRemoved: unlinkPins
 })
 
-const ALL = [useWiki, useCreatures, useQuests, useParty] as const
+/** Random tables (world content). */
+export const useTables = createCollectionStore<RandomTableRecord, RandomTableCreate, RandomTablePatch>({
+  api: () => window.api.tables,
+  sort: (a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name),
+  onRemoved: (id) => {
+    unlinkPins(id)
+    useMaps.setState((s) => ({ zones: s.zones.map((z) => (z.randomTableId === id ? { ...z, randomTableId: null } : z)) }))
+  }
+})
+
+/** Items the party found: the shared stash and what each character carries. */
+export const useLoot = createCollectionStore<LootItemRecord, LootItemCreate, LootItemPatch>({
+  api: () => window.api.loot,
+  sort: bySortOrder
+})
+
+interface XpLogState {
+  awards: XpAwardRecord[]
+  load(): Promise<void>
+  reset(): void
+  award(input: XpAwardCreate): Promise<XpAwardRecord | null>
+  undo(id: string): Promise<void>
+}
+
+const toastError = (err: unknown) => useUi.getState().toast(errorMessage(err), 'error')
+
+/** XP awards of the active campaign, newest first. Awarding updates the party's XP. */
+export const useXpLog = create<XpLogState>((set, get) => ({
+  awards: [],
+  load: async () => {
+    try {
+      set({ awards: await window.api.xp.list() })
+    } catch (err) {
+      toastError(err)
+    }
+  },
+  reset: () => set({ awards: [] }),
+  award: async (input) => {
+    try {
+      // Make sure pending edits to the characters land before Main adds XP to them.
+      await useParty.getState().flush()
+      const res = await window.api.xp.award(input)
+      for (const c of res.characters) useParty.getState().upsert(c)
+      if (res.award.encounterId) {
+        useEncounters.setState((s) => ({ items: s.items.map((e) => (e.id === res.award.encounterId ? { ...e, xpAwarded: true } : e)) }))
+      }
+      set({ awards: [res.award, ...get().awards] })
+      return res.award
+    } catch (err) {
+      toastError(err)
+      return null
+    }
+  },
+  undo: async (id) => {
+    try {
+      await useParty.getState().flush()
+      const award = get().awards.find((a) => a.id === id)
+      const chars = await window.api.xp.undo(id)
+      for (const c of chars) useParty.getState().upsert(c)
+      if (award?.encounterId) {
+        useEncounters.setState((s) => ({ items: s.items.map((e) => (e.id === award.encounterId ? { ...e, xpAwarded: false } : e)) }))
+      }
+      set({ awards: get().awards.filter((a) => a.id !== id) })
+    } catch (err) {
+      toastError(err)
+    }
+  }
+}))
+
+const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot] as const
 
 export async function loadCodex(): Promise<void> {
-  await Promise.all(ALL.map((s) => s.getState().load()))
+  await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load()])
 }
 
 export function resetCodex(): void {
   for (const s of ALL) s.getState().reset()
+  useXpLog.getState().reset()
 }
 
 export async function flushCodex(): Promise<void> {
