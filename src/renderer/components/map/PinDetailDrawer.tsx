@@ -4,7 +4,7 @@ import { PIN_CATEGORIES } from '@shared/domain'
 import type { PinCategory, WikiType } from '@shared/domain'
 import type { EntityRef } from '@shared/richtext'
 import { PIN_META } from '../../lib/pins'
-import { useCreatures, useQuests, useWiki } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useQuests, useWiki } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
 import { EntityPicker } from '../codex/EntityPicker'
 import { cn } from '../../lib/utils'
@@ -18,8 +18,12 @@ import { Switch } from '../ui/switch'
 
 /** What "Create …" in the pin's link picker makes, based on the pin category. */
 async function createForPin(category: PinCategory, name: string): Promise<EntityRef | null> {
-  if (category === 'npc' || category === 'encounter') {
-    const c = await useCreatures.getState().create({ kind: category === 'npc' ? 'npc' : 'monster', name })
+  if (category === 'encounter') {
+    const e = await useEncounters.getState().create({ name })
+    return e ? { kind: 'encounter', id: e.id } : null
+  }
+  if (category === 'npc') {
+    const c = await useCreatures.getState().create({ kind: 'npc', name })
     return c ? { kind: 'creature', id: c.id } : null
   }
   if (category === 'quest') {
@@ -35,7 +39,7 @@ const CREATE_LABEL: Record<PinCategory, string> = {
   location: 'location page',
   shop: 'shop page',
   npc: 'NPC',
-  encounter: 'monster',
+  encounter: 'encounter',
   quest: 'quest',
   trap: 'lore page'
 }
@@ -94,9 +98,9 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
             <div className="min-w-0 flex-1">
               <EntityPicker
                 id="pin-entity"
-                kinds={['wiki', 'creature', 'quest']}
+                kinds={['wiki', 'creature', 'quest', 'encounter', 'table']}
                 value={pin.entityKind && pin.entityId ? { kind: pin.entityKind, id: pin.entityId } : null}
-                placeholder="Wiki page, NPC or quest…"
+                placeholder="Wiki page, NPC, quest, encounter or table…"
                 onCreate={(name) => createForPin(pin.category, name)}
                 createLabel={(n) => `New ${CREATE_LABEL[pin.category]} “${n}”`}
                 onChange={(ref, entry) => {
@@ -105,8 +109,8 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
                     entityKind: ref?.kind ?? null,
                     entityId: ref?.id ?? null,
                     ...(ref && untitled && entry ? { title: entry.title } : {}),
-                    // Quests are campaign content, so a pin marking one is too.
-                    ...(ref?.kind === 'quest' ? { campaignId: campaign?.id ?? null } : {})
+                    // Quests and encounters are campaign content, so a pin marking one is too.
+                    ...(ref?.kind === 'quest' || ref?.kind === 'encounter' ? { campaignId: campaign?.id ?? null } : {})
                   })
                 }}
               />

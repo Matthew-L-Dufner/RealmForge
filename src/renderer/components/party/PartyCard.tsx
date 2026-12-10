@@ -1,10 +1,13 @@
-import { Eye, Footprints, Plus, Search, Shield, Sparkles, Star, X, Zap } from 'lucide-react'
+import { ArrowUpCircle, Eye, Footprints, Plus, Search, Shield, Sparkles, Star, X, Zap } from 'lucide-react'
 import { assetUrl } from '@preload/types'
 import type { CharacterRecord } from '@shared/domain'
 import { CONDITIONS, exhaustionEffect, fmtMod, MAX_EXHAUSTION } from '../../lib/dnd'
+import { levelForXp } from '../../lib/loot'
 import { cn } from '../../lib/utils'
 import { useParty } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
+import { useUi } from '../../stores/uiStore'
+import { useActiveCampaign } from '../../stores/worldStore'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip } from '../ui/tooltip'
 import { HpBar, HpInput } from './HpControl'
@@ -27,6 +30,8 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
   const set = (patch: Partial<CharacterRecord>) => update(pc.id, patch, true)
   const down = pc.hpCurrent <= 0
   const open = () => openEntity({ kind: 'character', id: pc.id })
+  const xpMode = useActiveCampaign()?.xpMode === 'xp'
+  const earned = levelForXp(pc.xp)
 
   return (
     <article
@@ -49,6 +54,15 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
             {[pc.species, pc.classes || `Level ${pc.level}`].filter(Boolean).join(' · ')}
             {pc.player && <span className="text-muted-foreground/70"> · {pc.player}</span>}
           </p>
+          {xpMode && earned > pc.level && (
+            <button
+              onClick={() => useUi.getState().setPage('loot')}
+              className="mt-1 flex cursor-pointer items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary"
+              title={`${pc.xp.toLocaleString()} XP: enough for level ${earned}`}
+            >
+              <ArrowUpCircle className="size-3" /> Ready for level {earned}
+            </button>
+          )}
         </div>
         <Tooltip content={pc.inspiration ? 'Has Heroic Inspiration (click to spend)' : 'Give Heroic Inspiration'}>
           <button

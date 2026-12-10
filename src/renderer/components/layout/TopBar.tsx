@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Dices, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Dices, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Table2 } from 'lucide-react'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { useUi } from '../../stores/uiStore'
 import { Button } from '../ui/button'
@@ -17,7 +17,7 @@ export function TopBar() {
   const session = useWorld((s) => s.session)
   const { openCampaign, leaveCampaign, closeWorld } = useWorld()
   const campaign = useActiveCampaign()
-  const { setPaletteOpen, toggleDice, drawer } = useUi()
+  const { setPaletteOpen, toggleDice, toggleTables, drawer } = useUi()
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card/40 px-4">
@@ -74,6 +74,11 @@ export function TopBar() {
         <Tooltip content="Dice roller">
           <Button variant={drawer?.kind === 'dice' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleDice} aria-label="Dice roller">
             <Dices />
+          </Button>
+        </Tooltip>
+        <Tooltip content="Random table roller">
+          <Button variant={drawer?.kind === 'tables' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleTables} aria-label="Table roller">
+            <Table2 />
           </Button>
         </Tooltip>
         <Tooltip content="Open Player View window">

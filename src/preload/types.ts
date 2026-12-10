@@ -9,6 +9,19 @@
 import type {
   Backlink,
   CampaignInfo,
+  CampaignPatch,
+  EncounterCreate,
+  EncounterPatch,
+  EncounterRecord,
+  LootItemCreate,
+  LootItemPatch,
+  LootItemRecord,
+  RandomTableCreate,
+  RandomTablePatch,
+  RandomTableRecord,
+  XpAwardCreate,
+  XpAwardRecord,
+  XpAwardResult,
   CharacterCreate,
   CharacterPatch,
   CharacterRecord,
@@ -66,7 +79,7 @@ export interface IpcContract {
   'campaign:open': (id: string) => WorldSession
   /** Returns to the World Hub. */
   'campaign:leave': () => WorldSession
-  'campaign:update': (id: string, patch: { name?: string; description?: string }) => CampaignInfo
+  'campaign:update': (id: string, patch: CampaignPatch) => CampaignInfo
   'campaign:delete': (id: string) => WorldSession
 
   'maps:list': () => MapRecord[]
@@ -114,6 +127,31 @@ export interface IpcContract {
   'characters:update': (id: string, patch: CharacterPatch) => CharacterRecord
   'characters:delete': (id: string) => void
 
+  /** Encounters of the active campaign. */
+  'encounters:list': () => EncounterRecord[]
+  'encounters:create': (input: EncounterCreate) => EncounterRecord
+  'encounters:update': (id: string, patch: EncounterPatch) => EncounterRecord
+  'encounters:delete': (id: string) => void
+
+  /** Random tables (world content). */
+  'tables:list': () => RandomTableRecord[]
+  'tables:create': (input: RandomTableCreate) => RandomTableRecord
+  'tables:update': (id: string, patch: RandomTablePatch) => RandomTableRecord
+  'tables:delete': (id: string) => void
+
+  /** Loot of the active campaign (party stash + carried items). */
+  'loot:list': () => LootItemRecord[]
+  'loot:create': (input: LootItemCreate) => LootItemRecord
+  'loot:update': (id: string, patch: LootItemPatch) => LootItemRecord
+  'loot:delete': (id: string) => void
+
+  /** XP log of the active campaign, newest first. */
+  'xp:list': () => XpAwardRecord[]
+  /** Splits XP between characters and logs it. */
+  'xp:award': (input: XpAwardCreate) => XpAwardResult
+  /** Removes an award and takes the XP back; returns the updated characters. */
+  'xp:undo': (id: string) => CharacterRecord[]
+
   /** Entities whose rich text links to `ref` (world content + the active campaign's). */
   'links:backlinks': (ref: EntityRef) => Backlink[]
   /** Pins (visible in the active campaign) linked to `ref`. */
@@ -156,7 +194,7 @@ export interface RealmForgeApi {
     create(args: { name: string; description?: string }): Promise<CampaignInfo>
     open(id: string): Promise<WorldSession>
     leave(): Promise<WorldSession>
-    update(id: string, patch: { name?: string; description?: string }): Promise<CampaignInfo>
+    update(id: string, patch: CampaignPatch): Promise<CampaignInfo>
     delete(id: string): Promise<WorldSession>
   }
   maps: {
@@ -189,6 +227,14 @@ export interface RealmForgeApi {
   }
   quests: Crud<QuestRecord, QuestCreate, QuestPatch>
   characters: Crud<CharacterRecord, CharacterCreate, CharacterPatch>
+  encounters: Crud<EncounterRecord, EncounterCreate, EncounterPatch>
+  tables: Crud<RandomTableRecord, RandomTableCreate, RandomTablePatch>
+  loot: Crud<LootItemRecord, LootItemCreate, LootItemPatch>
+  xp: {
+    list(): Promise<XpAwardRecord[]>
+    award(input: XpAwardCreate): Promise<XpAwardResult>
+    undo(id: string): Promise<CharacterRecord[]>
+  }
   links: {
     backlinks(ref: EntityRef): Promise<Backlink[]>
     pinsFor(ref: EntityRef): Promise<PinLocation[]>

@@ -3,6 +3,19 @@ import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import type {
   Backlink,
   CampaignInfo,
+  CampaignPatch,
+  EncounterCreate,
+  EncounterPatch,
+  EncounterRecord,
+  LootItemCreate,
+  LootItemPatch,
+  LootItemRecord,
+  RandomTableCreate,
+  RandomTablePatch,
+  RandomTableRecord,
+  XpAwardCreate,
+  XpAwardRecord,
+  XpAwardResult,
   CharacterCreate,
   CharacterPatch,
   CharacterRecord,
@@ -25,14 +38,18 @@ import type {
   ZonePatch,
   ZoneRecord
 } from '../../shared/domain'
-import { emptyRoleplay } from '../../shared/domain'
+import { emptyCoins, emptyRoleplay } from '../../shared/domain'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import type { WorldDb } from './client'
 import {
   campaigns,
   characters,
   creatures,
+  encounters,
   entityLinks,
+  lootItems,
+  randomTables,
+  xpAwards,
   mapPins,
   mapZones,
   maps,
@@ -100,7 +117,7 @@ export function createCampaign(db: WorldDb, input: { name: string; description?:
   return getCampaign(db, row.id)!
 }
 
-export function updateCampaign(db: WorldDb, id: string, patch: { name?: string; description?: string }): CampaignInfo {
+export function updateCampaign(db: WorldDb, id: string, patch: CampaignPatch): CampaignInfo {
   if (patch.name !== undefined && !patch.name.trim()) throw new Error('Campaign name is required')
   db.update(campaigns)
     .set({ ...patch, updatedAt: Date.now() })
@@ -124,7 +141,8 @@ export function deleteCampaign(db: WorldDb, id: string): void {
     // Shared pins may point at this campaign's quests/characters; unlink them first.
     for (const [kind, table] of [
       ['quest', quests],
-      ['character', characters]
+      ['character', characters],
+      ['encounter', encounters]
     ] as const) {
       const ids = tx.select({ id: table.id }).from(table).where(eq(table.campaignId, id)).all()
       for (const { id: entityId } of ids) {
@@ -590,6 +608,8 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
     spellSaveDc: null,
     senses: '',
     abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+    xp: 0,
+    coins: emptyCoins(),
     inspiration: false,
     exhaustion: 0,
     conditions: [],
@@ -628,4 +648,227 @@ export function deleteCharacter(db: WorldDb, id: string): CharacterRecord | unde
     forgetEntity(tx as unknown as WorldDb, 'character', id)
   })
   return row
+}
+
+/* ------------------------------ encounters ------------------------------ */
+
+export function listEncounters(db: WorldDb, campaignId: string): EncounterRecord[] {
+  return db
+    .select()
+    .from(encounters)
+    .where(eq(encounters.campaignId, campaignId))
+    .orderBy(asc(encounters.sortOrder), asc(encounters.createdAt))
+    .all()
+}
+
+export function getEncounter(db: WorldDb, id: string): EncounterRecord | undefined {
+  return db.select().from(encounters).where(eq(encounters.id, id)).get()
+}
+
+export function createEncounter(db: WorldDb, campaignId: string, input: EncounterCreate): EncounterRecord {
+  const now = Date.now()
+  const count = db.$count(encounters, eq(encounters.campaignId, campaignId))
+  const row = {
+    status: 'planned' as const,
+    rules: '2024' as const,
+    round: 0,
+    turnId: null,
+    combatants: [],
+    notes: null,
+    xpAwarded: false,
+    ...input,
+    name: input.name.trim() || 'New encounter',
+    id: randomUUID(),
+    campaignId,
+    sortOrder: count,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(encounters).values(row).run()
+  syncLinks(db, { kind: 'encounter', id: row.id }, campaignId, encounterLinks(row))
+  return getEncounter(db, row.id)!
+}
+
+/** Notes links plus the world creatures and PCs taking part. */
+function encounterLinks(e: Pick<EncounterRecord, 'notes' | 'combatants'>): EntityRef[] {
+  const links = extractLinks(e.notes)
+  for (const c of e.combatants) {
+    if (c.refId && c.kind === 'creature') links.push({ kind: 'creature', id: c.refId })
+  }
+  return links
+}
+
+export function updateEncounter(db: WorldDb, id: string, patch: EncounterPatch): EncounterRecord {
+  db.update(encounters)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(encounters.id, id))
+    .run()
+  const row = getEncounter(db, id)
+  if (!row) throw new Error(`Encounter ${id} not found`)
+  if (patch.notes !== undefined || patch.combatants !== undefined)
+    syncLinks(db, { kind: 'encounter', id }, row.campaignId, encounterLinks(row))
+  return row
+}
+
+export function deleteEncounter(db: WorldDb, id: string): void {
+  db.transaction((tx) => {
+    tx.delete(encounters).where(eq(encounters.id, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'encounter', id)
+  })
+}
+
+/* ----------------------------- random tables ----------------------------- */
+
+export function listRandomTables(db: WorldDb): RandomTableRecord[] {
+  return db.select().from(randomTables).orderBy(asc(randomTables.folder), asc(randomTables.name)).all()
+}
+
+export function getRandomTable(db: WorldDb, id: string): RandomTableRecord | undefined {
+  return db.select().from(randomTables).where(eq(randomTables.id, id)).get()
+}
+
+export function createRandomTable(db: WorldDb, input: RandomTableCreate): RandomTableRecord {
+  const now = Date.now()
+  const row = {
+    folder: '',
+    description: '',
+    dice: '',
+    entries: [],
+    ...input,
+    name: input.name.trim() || 'New table',
+    id: randomUUID(),
+    worldId: requireWorldId(db),
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(randomTables).values(row).run()
+  return getRandomTable(db, row.id)!
+}
+
+export function updateRandomTable(db: WorldDb, id: string, patch: RandomTablePatch): RandomTableRecord {
+  db.update(randomTables)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(randomTables.id, id))
+    .run()
+  const row = getRandomTable(db, id)
+  if (!row) throw new Error(`Random table ${id} not found`)
+  return row
+}
+
+/** Deletes a table; encounter zones that rolled on it are unlinked. */
+export function deleteRandomTable(db: WorldDb, id: string): void {
+  db.transaction((tx) => {
+    tx.delete(randomTables).where(eq(randomTables.id, id)).run()
+    tx.update(mapZones).set({ randomTableId: null }).where(eq(mapZones.randomTableId, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'table', id)
+  })
+}
+
+/* ---------------------------------- loot --------------------------------- */
+
+export function listLootItems(db: WorldDb, campaignId: string): LootItemRecord[] {
+  return db
+    .select()
+    .from(lootItems)
+    .where(eq(lootItems.campaignId, campaignId))
+    .orderBy(asc(lootItems.sortOrder), asc(lootItems.createdAt))
+    .all()
+}
+
+export function getLootItem(db: WorldDb, id: string): LootItemRecord | undefined {
+  return db.select().from(lootItems).where(eq(lootItems.id, id)).get()
+}
+
+export function createLootItem(db: WorldDb, campaignId: string, input: LootItemCreate): LootItemRecord {
+  const now = Date.now()
+  const count = db.$count(lootItems, eq(lootItems.campaignId, campaignId))
+  const row = {
+    qty: 1,
+    valueGp: 0,
+    ownerId: null,
+    requiresAttunement: false,
+    attuned: false,
+    wikiId: null,
+    notes: '',
+    ...input,
+    name: input.name.trim() || 'Item',
+    id: randomUUID(),
+    campaignId,
+    sortOrder: input.sortOrder ?? count,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(lootItems).values(row).run()
+  return getLootItem(db, row.id)!
+}
+
+export function updateLootItem(db: WorldDb, id: string, patch: LootItemPatch): LootItemRecord {
+  db.update(lootItems)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(lootItems.id, id))
+    .run()
+  const row = getLootItem(db, id)
+  if (!row) throw new Error(`Item ${id} not found`)
+  return row
+}
+
+export function deleteLootItem(db: WorldDb, id: string): void {
+  db.delete(lootItems).where(eq(lootItems.id, id)).run()
+}
+
+/* ----------------------------------- XP ---------------------------------- */
+
+export function listXpAwards(db: WorldDb, campaignId: string): XpAwardRecord[] {
+  return db
+    .select()
+    .from(xpAwards)
+    .where(eq(xpAwards.campaignId, campaignId))
+    .orderBy(desc(xpAwards.createdAt))
+    .all()
+}
+
+/** Splits `amount` evenly (rounded down) between the recipients and logs the award. */
+export function awardXp(db: WorldDb, campaignId: string, input: XpAwardCreate): XpAwardResult {
+  const recipients = [...new Set(input.recipientIds)].filter((id) => getCharacter(db, id)?.campaignId === campaignId)
+  if (recipients.length === 0) throw new Error('Choose at least one character to receive XP')
+  const amount = Math.max(0, Math.round(input.amount))
+  const each = Math.floor(amount / recipients.length)
+  const award: XpAwardRecord = {
+    id: randomUUID(),
+    campaignId,
+    amount,
+    each,
+    reason: input.reason.trim(),
+    recipientIds: recipients,
+    encounterId: input.encounterId ?? null,
+    createdAt: Date.now()
+  }
+  db.transaction((tx) => {
+    tx.insert(xpAwards).values(award).run()
+    for (const id of recipients) {
+      tx.update(characters)
+        .set({ xp: sql`${characters.xp} + ${each}`, updatedAt: Date.now() })
+        .where(eq(characters.id, id))
+        .run()
+    }
+    if (award.encounterId) tx.update(encounters).set({ xpAwarded: true }).where(eq(encounters.id, award.encounterId)).run()
+  })
+  return { award, characters: recipients.map((id) => getCharacter(db, id)!) }
+}
+
+/** Removes an award and takes its XP back from the characters that still exist. */
+export function undoXpAward(db: WorldDb, id: string): CharacterRecord[] {
+  const award = db.select().from(xpAwards).where(eq(xpAwards.id, id)).get()
+  if (!award) return []
+  db.transaction((tx) => {
+    for (const cid of award.recipientIds) {
+      tx.update(characters)
+        .set({ xp: sql`max(0, ${characters.xp} - ${award.each})`, updatedAt: Date.now() })
+        .where(eq(characters.id, cid))
+        .run()
+    }
+    tx.delete(xpAwards).where(eq(xpAwards.id, id)).run()
+    if (award.encounterId) tx.update(encounters).set({ xpAwarded: false }).where(eq(encounters.id, award.encounterId)).run()
+  })
+  return award.recipientIds.map((cid) => getCharacter(db, cid)).filter((c): c is CharacterRecord => !!c)
 }

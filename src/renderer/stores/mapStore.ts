@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { MapPatch, MapRecord, PinCategory, PinPatch, PinRecord } from '@shared/domain'
+import type { MapPatch, MapRecord, PinCategory, PinPatch, PinRecord, ZonePatch, ZoneRecord } from '@shared/domain'
 import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
@@ -8,7 +8,7 @@ import { errorMessage } from '../lib/utils'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
-export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate'
+export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone'
 
 export interface ViewState {
   scale: number
@@ -20,11 +20,14 @@ const reportError = (err: unknown) => useUi.getState().toast(`Auto-save failed: 
 /** Debounced auto-savers (CLAUDE.md: 300–500 ms). */
 const mapSaver = createDebouncedSaver<MapPatch>((id, patch) => window.api.maps.update(id, patch), 400, reportError)
 const pinSaver = createDebouncedSaver<PinPatch>((id, patch) => window.api.pins.update(id, patch), 400, reportError)
+const zoneSaver = createDebouncedSaver<ZonePatch>((id, patch) => window.api.zones.update(id, patch), 400, reportError)
 
 interface MapState {
   maps: MapRecord[]
   activeMapId: string | null
   pins: PinRecord[]
+  /** Encounter zones on the active map. */
+  zones: ZoneRecord[]
   tool: MapTool
   newPinCategory: PinCategory
   showWalls: boolean
@@ -48,6 +51,11 @@ interface MapState {
   /** Optimistic update; `immediate` bypasses the debounce (e.g. drag end). */
   updatePin(id: string, patch: PinPatch, immediate?: boolean): void
   deletePin(id: string): Promise<void>
+
+  /** Creates a zone from a polygon (flat [x1, y1, x2, y2, …] in map pixels). */
+  createZone(points: number[]): Promise<ZoneRecord | null>
+  updateZone(id: string, patch: ZonePatch, immediate?: boolean): void
+  deleteZone(id: string): Promise<void>
 }
 
 export const useMaps = create<MapState>((set, get) => {
@@ -64,6 +72,7 @@ export const useMaps = create<MapState>((set, get) => {
     maps: [],
     activeMapId: null,
     pins: [],
+    zones: [],
     tool: 'select',
     newPinCategory: 'location',
     showWalls: false,
@@ -73,27 +82,27 @@ export const useMaps = create<MapState>((set, get) => {
       const maps = await window.api.maps.list()
       const lastId = localStorage.getItem('rf.lastMap')
       const first = maps.find((m) => m.id === lastId) ?? maps.find((m) => !m.parentMapId) ?? maps[0]
-      set({ maps, views: {}, pins: [], activeMapId: null })
+      set({ maps, views: {}, pins: [], zones: [], activeMapId: null })
       if (first) await get().selectMap(first.id)
     },
 
-    reset: () => set({ maps: [], activeMapId: null, pins: [], tool: 'select', views: {} }),
+    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', views: {} }),
 
     flushAll: async () => {
-      await Promise.all([mapSaver.flush(), pinSaver.flush()])
+      await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
     },
 
     selectMap: async (id) => {
-      await pinSaver.flush()
+      await Promise.all([pinSaver.flush(), zoneSaver.flush()])
       if (!id) {
-        set({ activeMapId: null, pins: [] })
+        set({ activeMapId: null, pins: [], zones: [] })
         return
       }
-      const pins = await window.api.pins.list(id)
+      const [pins, zones] = await Promise.all([window.api.pins.list(id), window.api.zones.list(id)])
       localStorage.setItem('rf.lastMap', id)
       const drawer = useUi.getState().drawer
-      if (drawer?.kind === 'pin') useUi.getState().closeDrawer()
-      set({ activeMapId: id, pins })
+      if (drawer?.kind === 'pin' || drawer?.kind === 'zone') useUi.getState().closeDrawer()
+      set({ activeMapId: id, pins, zones })
     },
 
     importDialog: async (parentMapId = null) => {
@@ -159,6 +168,40 @@ export const useMaps = create<MapState>((set, get) => {
       set({ pins: get().pins.map((p) => (p.id === id ? { ...p, ...patch } : p)) })
       pinSaver.schedule(id, patch)
       if (immediate) void pinSaver.flush(id)
+    },
+
+    createZone: async (points) => {
+      const mapId = get().activeMapId
+      if (!mapId || points.length < 6) return null
+      try {
+        // Encounter zones belong to the campaign being played (toggle in the zone drawer).
+        const campaignId = useWorld.getState().session?.activeCampaignId ?? null
+        const n = get().zones.length + 1
+        const zone = await window.api.zones.create({ mapId, points, campaignId, name: `Zone ${n}` })
+        set({ zones: [...get().zones, zone] })
+        return zone
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+        return null
+      }
+    },
+
+    updateZone: (id, patch, immediate = false) => {
+      set({ zones: get().zones.map((z) => (z.id === id ? { ...z, ...patch } : z)) })
+      zoneSaver.schedule(id, patch)
+      if (immediate) void zoneSaver.flush(id)
+    },
+
+    deleteZone: async (id) => {
+      zoneSaver.cancel(id)
+      set({ zones: get().zones.filter((z) => z.id !== id) })
+      const drawer = useUi.getState().drawer
+      if (drawer?.kind === 'zone' && drawer.zoneId === id) useUi.getState().closeDrawer()
+      try {
+        await window.api.zones.delete(id)
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+      }
     },
 
     deletePin: async (id) => {

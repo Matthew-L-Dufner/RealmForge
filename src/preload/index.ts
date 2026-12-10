@@ -81,6 +81,29 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('characters:update', id, patch),
     delete: (id) => invoke('characters:delete', id)
   },
+  encounters: {
+    list: () => invoke('encounters:list'),
+    create: (input) => invoke('encounters:create', input),
+    update: (id, patch) => invoke('encounters:update', id, patch),
+    delete: (id) => invoke('encounters:delete', id)
+  },
+  tables: {
+    list: () => invoke('tables:list'),
+    create: (input) => invoke('tables:create', input),
+    update: (id, patch) => invoke('tables:update', id, patch),
+    delete: (id) => invoke('tables:delete', id)
+  },
+  loot: {
+    list: () => invoke('loot:list'),
+    create: (input) => invoke('loot:create', input),
+    update: (id, patch) => invoke('loot:update', id, patch),
+    delete: (id) => invoke('loot:delete', id)
+  },
+  xp: {
+    list: () => invoke('xp:list'),
+    award: (input) => invoke('xp:award', input),
+    undo: (id) => invoke('xp:undo', id)
+  },
   links: {
     backlinks: (ref) => invoke('links:backlinks', ref),
     pinsFor: (ref) => invoke('pins:forEntity', ref)

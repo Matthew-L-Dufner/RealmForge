@@ -13,7 +13,7 @@ export interface RichNode {
 /** A document is the root `doc` node, or null when empty. */
 export type RichDoc = RichNode | null
 
-export const ENTITY_KINDS = ['wiki', 'creature', 'quest', 'character', 'map'] as const
+export const ENTITY_KINDS = ['wiki', 'creature', 'quest', 'character', 'map', 'encounter', 'table'] as const
 export type EntityKind = (typeof ENTITY_KINDS)[number]
 
 export interface EntityRef {

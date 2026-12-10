@@ -1,11 +1,14 @@
 import { create } from 'zustand'
 import type { EntityRef } from '@shared/richtext'
 
-export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'tables' | 'settings'
+export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'settings'
 
 export type DrawerState =
   | { kind: 'pin'; pinId: string }
   | { kind: 'dice' }
+  | { kind: 'zone'; zoneId: string }
+  /** Global random-table roller. */
+  | { kind: 'tables' }
   /** A wiki page / NPC / quest / PC opened over the current page (e.g. from a [[link]]). */
   | { kind: 'entity'; ref: EntityRef }
   | null
@@ -32,6 +35,7 @@ interface UiState {
   openEntityDrawer(ref: EntityRef): void
   drawerBack(): void
   toggleDice(): void
+  toggleTables(): void
   setPaletteOpen(open: boolean): void
   toast(message: string, tone?: Toast['tone']): void
   dismissToast(id: number): void
@@ -66,6 +70,7 @@ export const useUi = create<UiState>((set, get) => ({
     set(prev ? { drawer: { kind: 'entity', ref: prev }, drawerHistory: history.slice(0, -1) } : { drawer: null })
   },
   toggleDice: () => set({ drawer: get().drawer?.kind === 'dice' ? null : { kind: 'dice' } }),
+  toggleTables: () => set({ drawer: get().drawer?.kind === 'tables' ? null : { kind: 'tables' } }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   toast: (message, tone = 'info') => {
     const id = ++toastId
