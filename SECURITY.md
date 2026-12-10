@@ -1,7 +1,8 @@
 # Security
 
-RealmForge is an offline desktop app. It makes no network requests at runtime and stores
-everything in local world folders. This file describes how the app is hardened and how to
+RealmForge is an offline desktop app. It stores everything in local world folders and makes no
+network requests at runtime, with one opt-in exception: *Analyze with Claude* in the import
+dialog (see below). This file describes how the app is hardened and how to
 report a problem.
 
 ## Reporting a vulnerability
@@ -38,6 +39,28 @@ to reproduce and the affected version. You should get a reply within a week.
 - Only `better-sqlite3` and `drizzle-orm` ship as runtime dependencies; everything else is bundled
   at build time.
 
+**Imports** (`src/main/ipc/importer.ts`, `src/main/services/bundleImporter.ts`)
+- Imported files are parsed as data only. PDFs are read by pdf.js in the sandboxed renderer:
+  - fonts are not loaded;
+  - its worker is a bundled same-origin script;
+  - `eval` stays blocked by the CSP.
+- Word files are read with a small ZIP/XML reader in Main, with a 200 MB size limit.
+- Bundle map SVGs have `<script>` and `on…=` attributes removed before they are saved. SVGs are
+  only ever shown as images, which never run scripts.
+- Every bundle is re-validated in Main (`normalizeBundle()`) before anything is written, and the
+  import is one database transaction.
+
+**Optional Claude API analysis** (`src/main/services/claudeAnalyzer.ts`, `secretStore.ts`)
+- This is the app's only network access. It is off until the DM saves their own Anthropic API key
+  in Settings › Import, and it runs only when they click *Analyze with Claude* on a document.
+- Only the extracted text of that one document goes to `api.anthropic.com`. The call is made from
+  Main with the official SDK; the renderer can't make network requests.
+- The key is encrypted with Electron `safeStorage` (DPAPI on Windows) in the app's user-data
+  folder (`claude-api-key.bin`), never in a world folder or the database, and is never sent back to
+  the renderer. Without OS encryption it is kept in memory for the session only.
+- Claude's answer is treated as untrusted input and goes through the same validation and review
+  screen as any file.
+
 ## For contributors
 
 - Never commit secrets: `.env*`, signing certificates (`*.pfx`, `*.p12`), keys and `.npmrc`
@@ -45,7 +68,8 @@ to reproduce and the affected version. You should get a reply within a week.
   (`CSC_LINK`, `CSC_KEY_PASSWORD`), never in `electron-builder.yml`.
 - Never commit world data (`*.db`, world folders); it may contain a player's personal notes.
 - Keep new windows on `secureWebPreferences()` and new IPC channels on `handle()`.
-- Don't add runtime network requests, `dangerouslySetInnerHTML`, or `shell.openExternal` with
+- Don't add runtime network requests (the opt-in Claude analysis above is the only one),
+  `dangerouslySetInnerHTML`, or `shell.openExternal` with
   user-controlled URLs that aren't `https://`.
 - Run `npm audit --omit=dev` before a release: it should report 0 vulnerabilities. Advisories that
   only affect build tools (electron-builder, drizzle-kit) don't ship in the installer.

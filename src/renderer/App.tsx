@@ -8,6 +8,7 @@ import { EntityDrawer } from './components/codex/EntityDrawer'
 import { LinkSuggestMenu } from './components/editor/LinkSuggestMenu'
 import { PinDetailDrawer } from './components/map/PinDetailDrawer'
 import { ZoneDrawer } from './components/map/ZoneDrawer'
+import { ImportDialog } from './components/import/ImportDialog'
 import { TableRollerDrawer } from './components/tables/TableRollerDrawer'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
@@ -74,6 +75,7 @@ function Shell() {
         </main>
       </div>
       <CommandPalette />
+      <ImportDialog />
       <LinkSuggestMenu />
     </div>
   )

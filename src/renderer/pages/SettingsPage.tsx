@@ -1,9 +1,12 @@
-import { Archive, FolderOpen, Globe2, LogOut, Swords } from 'lucide-react'
+import { Archive, ClipboardCopy, FileUp, FolderOpen, Globe2, KeyRound, LogOut, Sparkles, Swords } from 'lucide-react'
+import type { AiStatus } from '@preload/types'
+import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '../components/ui/button'
 import { Input, Label, Textarea } from '../components/ui/input'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
+import { useImport } from '../stores/importStore'
 import { useUi } from '../stores/uiStore'
 import { useActiveCampaign, useWorld } from '../stores/worldStore'
 
@@ -56,6 +59,102 @@ function NameDescription({
   )
 }
 
+/** Import tools and the optional Claude API key (stored encrypted in the app's user data, never in the world). */
+function ImportSettings() {
+  const toast = useUi((s) => s.toast)
+  const [status, setStatus] = useState<AiStatus | null>(null)
+  const [key, setKey] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    void window.api.ai.status().then(setStatus)
+  }, [])
+  const save = async (value: string | null) => {
+    try {
+      const next = await window.api.ai.setKey(value)
+      setStatus(next)
+      setKey('')
+      setError(null)
+      void useImport.getState().refreshAiStatus()
+      toast(value ? 'API key saved' : 'API key removed', 'success')
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+  return (
+    <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5" aria-labelledby="ai-import">
+      <h2 id="ai-import" className="flex items-center gap-2 text-sm font-semibold">
+        <FileUp className="size-4 text-primary" /> Import
+      </h2>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Import NPCs, stat blocks, quests, locations, shops, items and random tables from PDF and Word documents, or maps and
+        content you built with Claude chat as a <span className="font-mono">.rforge.json</span> bundle.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={() => useImport.getState().openDialog()}>
+          <FileUp /> Import…
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={async () => {
+            await window.api.app.copyText(CLAUDE_CHAT_PROMPT)
+            toast('Prompt copied. Paste it into a Claude chat.', 'success')
+          }}
+        >
+          <ClipboardCopy /> Copy Claude chat prompt
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-border pt-4">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <Sparkles className="size-4 text-primary" /> Analyze with Claude (optional)
+        </h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Documents are always analyzed offline first. With your own Anthropic API key, the review screen also offers
+          “Analyze with Claude”, which sends that document’s text to the Claude API ({status?.model ?? 'Claude'}) and uses your
+          API credits. Nothing is sent unless you click it. The key is stored encrypted on this PC, outside your worlds.
+        </p>
+        <p className="text-xs" data-testid="ai-key-status">
+          {status?.hasKey ? (
+            <span className="text-success">
+              Key saved{status.persisted ? '' : ' for this session only (Windows encryption is unavailable)'}.
+            </span>
+          ) : (
+            <span className="text-muted-foreground">No key saved.</span>
+          )}
+        </p>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (key.trim()) void save(key)
+          }}
+        >
+          <Input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder={status?.hasKey ? 'Replace key: sk-ant-…' : 'sk-ant-…'}
+            aria-label="Anthropic API key"
+            className="flex-1 font-mono text-xs"
+          />
+          <Button type="submit" size="sm" disabled={!key.trim()}>
+            <KeyRound /> Save key
+          </Button>
+          {status?.hasKey && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => void save(null)}>
+              Remove
+            </Button>
+          )}
+        </form>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </div>
+    </section>
+  )
+}
+
 export function SettingsPage() {
   const world = useWorld((s) => s.session!.world)
   const campaign = useActiveCampaign()!
@@ -96,6 +195,8 @@ export function SettingsPage() {
           />
           <p className="text-[11px] text-muted-foreground">Changes save automatically.</p>
         </section>
+
+        <ImportSettings />
 
         <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
           <h2 className="text-sm font-semibold">Storage</h2>

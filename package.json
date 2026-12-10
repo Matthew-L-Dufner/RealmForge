@@ -25,6 +25,7 @@
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extensions": "^3.35.2",
@@ -46,6 +47,7 @@
     "electron-vite": "^6.0.0",
     "konva": "^10.13.0",
     "lucide-react": "^1.89.0",
+    "pdfjs-dist": "^6.5.438",
     "radix-ui": "^1.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -1,5 +1,6 @@
-import { Check, ChevronDown, ChevronRight, Dices, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Table2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Table2 } from 'lucide-react'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
+import { useImport } from '../../stores/importStore'
 import { useUi } from '../../stores/uiStore'
 import { Button } from '../ui/button'
 import {
@@ -71,6 +72,11 @@ export function TopBar() {
       </button>
 
       <div className="flex items-center gap-1">
+        <Tooltip content="Import NPCs, quests, stat blocks & maps from a PDF, Word file or bundle">
+          <Button variant="ghost" size="icon-sm" onClick={() => useImport.getState().openDialog()} aria-label="Import">
+            <FileUp />
+          </Button>
+        </Tooltip>
         <Tooltip content="Dice roller">
           <Button variant={drawer?.kind === 'dice' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleDice} aria-label="Dice roller">
             <Dices />
