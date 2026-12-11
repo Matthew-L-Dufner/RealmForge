@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ImportFile } from '../../preload/types'
 import { BUNDLE_EXTENSION, normalizeBundle, type DocBlock, type ImportBundle } from '../../shared/importBundle'
+import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
 import { connection } from '../db/client'
 import * as timeline from '../db/timeline'
 import { applyBundle } from '../services/bundleImporter'
@@ -37,9 +38,54 @@ export function textToBlocks(text: string): DocBlock[] {
     })
 }
 
+const MAX_NOTES = 5000
+const MAX_NOTES_BYTES = 50 * 1024 * 1024
+const NOTE_EXTENSIONS = new Set(['.md', '.markdown'])
+/** Guards against dropping a whole drive: folders deeper than this, or more entries, are not read. */
+const MAX_NOTES_DEPTH = 12
+const MAX_NOTES_ENTRIES = 50_000
+
+/**
+ * Reads every markdown note under a folder (an Obsidian vault or any notes folder). Hidden
+ * folders (`.obsidian`, `.trash`, `.git`), `node_modules` and symbolic links are skipped.
+ */
+export function readNotesFolder(dir: string): ImportFile {
+  const fileName = path.basename(dir)
+  const notes: { path: string; text: string }[] = []
+  const skipped: string[] = []
+  let bytes = 0
+  let seen = 0
+  const walk = (abs: string, rel: string[]) => {
+    if (rel.length > MAX_NOTES_DEPTH) return void skipped.push(rel.join('/') + '/')
+    const entries = fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+    for (const ent of entries) {
+      if (++seen > MAX_NOTES_ENTRIES) throw new Error(`${fileName} has too many files to be a notes folder. Choose the vault or notes folder itself.`)
+      if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.isSymbolicLink()) continue
+      const full = path.join(abs, ent.name)
+      if (ent.isDirectory()) {
+        walk(full, [...rel, ent.name])
+        continue
+      }
+      if (!ent.isFile() || !NOTE_EXTENSIONS.has(path.extname(ent.name).toLowerCase())) continue
+      const relPath = [...rel, ent.name].join('/')
+      const size = fs.statSync(full).size
+      if (notes.length >= MAX_NOTES || bytes + size > MAX_NOTES_BYTES) {
+        skipped.push(relPath)
+        continue
+      }
+      bytes += size
+      notes.push({ path: relPath, text: fs.readFileSync(full, 'utf8') })
+    }
+  }
+  walk(dir, [])
+  if (notes.length === 0) throw new Error(`${fileName} has no markdown (.md) notes.`)
+  return { kind: 'notes', fileName, notes, skipped }
+}
+
 /** Reads a file chosen for import. Throws user-facing errors. */
 export function readImportFile(file: string): ImportFile {
   const fileName = path.basename(file)
+  if (fs.statSync(file).isDirectory()) return readNotesFolder(file)
   const ext = path.extname(file).slice(1).toLowerCase()
   const size = fs.statSync(file).size
   if (size > MAX_IMPORT_BYTES) throw new Error(`${fileName} is larger than 200 MB.`)
@@ -53,8 +99,15 @@ export function readImportFile(file: string): ImportFile {
     } catch {
       throw new Error(`${fileName} is not valid JSON.`)
     }
+    const name = fileName.replace(/\.rforge\.json$|\.json$/i, '')
+    // Monster files from other tools first; anything else is read as a RealmForge bundle.
+    const foreign = convertMonsterFile(raw, name)
+    if (foreign) {
+      if (foreign.bundle.creatures.length === 0) throw new Error(`${fileName} looks like a ${MONSTER_FORMAT_LABEL[foreign.format]} file, but no creatures could be read from it.`)
+      return { kind: 'bundle', fileName, bundle: foreign.bundle, warnings: [`Read as a ${MONSTER_FORMAT_LABEL[foreign.format]} file.`, ...foreign.warnings] }
+    }
     const { bundle, warnings } = normalizeBundle(raw)
-    if (!bundle.name) bundle.name = fileName.replace(/\.rforge\.json$|\.json$/i, '')
+    if (!bundle.name) bundle.name = name
     return { kind: 'bundle', fileName, bundle, warnings }
   }
   if (ext === 'pdf') {
@@ -62,7 +115,8 @@ export function readImportFile(file: string): ImportFile {
     return { kind: 'pdf', fileName, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
   }
   if (ext === 'docx') return { kind: 'document', fileName, blocks: extractDocx(data) }
-  return { kind: 'document', fileName, blocks: textToBlocks(data.toString('utf8').replace(/^﻿/, '')) }
+  const text = data.toString('utf8').replace(/^﻿/, '')
+  return { kind: 'document', fileName, blocks: textToBlocks(looksLikeHomebrewery(text) ? homebreweryToText(text) : text) }
 }
 
 /** Import from documents and bundles, and the optional Claude API analysis. */
@@ -91,6 +145,15 @@ export function registerImportIpc(ctx: MainContext): void {
     const file = res.filePaths[0]
     if (res.canceled || !file) return null
     return readImportFile(file)
+  })
+
+  handle('import:openFolder', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
+    const opts: Electron.OpenDialogOptions = { title: 'Import a notes folder (Obsidian vault or .md files)', properties: ['openDirectory'] }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    const dir = res.filePaths[0]
+    if (res.canceled || !dir) return null
+    return readNotesFolder(dir)
   })
 
   handle('import:readPath', (_e, file) => {

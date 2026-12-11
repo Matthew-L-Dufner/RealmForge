@@ -1,11 +1,16 @@
 import {
   BookMarked,
+  CalendarDays,
+  FileImage,
+  Shield,
+  Swords,
   Castle,
   CheckCircle2,
   ClipboardCopy,
   Dices,
   ExternalLink,
   FileUp,
+  FolderOpen,
   Gem,
   Landmark,
   Loader2,
@@ -23,7 +28,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState, type DragEvent } from 'react'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
-import { BUNDLE_EXTENSION } from '@shared/importBundle'
+import { BUNDLE_EXTENSION, type BundleApplyResult } from '@shared/importBundle'
 import { kindOptions, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, type ReviewItem, type ReviewKind } from '../../lib/importReview'
 import { cn } from '../../lib/utils'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
@@ -44,7 +49,11 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   monster: Skull,
   quest: ScrollText,
   table: Dices,
-  map: MapIcon
+  map: MapIcon,
+  pc: Shield,
+  encounter: Swords,
+  event: CalendarDays,
+  handout: FileImage
 }
 
 /** Import from PDF/Word documents and RealmForge bundles, with a review step before anything is saved. */
@@ -117,13 +126,20 @@ function PickStage() {
         >
           <FileUp className="size-10 text-primary" />
           <div>
-            <p className="font-medium">Drop a PDF, Word document or RealmForge bundle here</p>
+            <p className="font-medium">Drop a PDF, Word document, notes folder or bundle here</p>
             <p className="mt-1 text-sm text-muted-foreground">
               NPCs, stat blocks, quests, locations, shops, magic items and random tables are found automatically. You review everything before it’s added.
             </p>
           </div>
-          <Button onClick={() => void useImport.getState().pickFile()}>Choose file…</Button>
-          <p className="text-xs text-muted-foreground">.pdf · .docx · .txt · .md · {BUNDLE_EXTENSION}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={() => void useImport.getState().pickFile()}>Choose file…</Button>
+            <Button variant="outline" onClick={() => void useImport.getState().pickFolder()}>
+              <FolderOpen /> Notes folder…
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            .pdf · .docx · .txt · .md · {BUNDLE_EXTENSION} · 5etools / Foundry / Improved Initiative monster .json · Obsidian vaults and .md folders
+          </p>
         </div>
         <ErrorLine />
 
@@ -437,7 +453,7 @@ function Detail({ it }: { it: ReviewItem }) {
   )
 }
 
-function CreatedLink({ entry }: { entry: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map'; id: string } }) {
+function CreatedLink({ entry }: { entry: BundleApplyResult['created'][number] }) {
   const title = useEntityTitle(entry)
   return (
     <button
@@ -465,7 +481,11 @@ function DoneStage() {
     [c.tables, 'random table'],
     [c.maps, 'map'],
     [c.pins, 'pin'],
-    [c.zones, 'zone']
+    [c.zones, 'zone'],
+    [c.characters, 'player character'],
+    [c.encounters, 'encounter'],
+    [c.events, 'calendar event'],
+    [c.handouts, 'handout']
   ] as const
   return (
     <>

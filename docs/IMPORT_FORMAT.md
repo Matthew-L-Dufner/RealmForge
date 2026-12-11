@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
-A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables and
-interactive maps to the open world in a single step. You can get one in three ways:
+A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
+interactive maps, player characters, encounters, calendar events and handouts in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -17,7 +17,8 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 
 ```json
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
-  "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [] }
+  "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
+  "characters": [], "encounters": [], "events": [], "handouts": [] }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
@@ -26,6 +27,53 @@ common alternatives:
 - `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays.
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
+- `pcs` or `party` for `characters`, `calendarEvents` for `events`.
+
+## Campaign sections
+
+```json
+{ "characters": [{ "name": "Mira", "player": "Sam", "species": "High Elf", "classes": "Wizard 5",
+                   "ac": 12, "hpMax": 27, "speed": 30, "abilities": { "str": 8, "int": 18 },
+                   "coins": { "gp": 120 }, "notes": "…" }],
+  "encounters": [{ "name": "Cragmaw ambush", "creatures": ["4 goblins", { "name": "Bugbear", "count": 1 }],
+                   "notes": "…" }],
+  "events":     [{ "title": "Greengrass", "month": "Tarsakh", "day": 30, "year": null, "yearly": true }],
+  "handouts":   [{ "title": "Letter from Gundren", "text": "…" },
+                 { "title": "Wanted poster", "image": { "dataUrl": "data:image/png;base64,…" }, "campaignOnly": true }] }
+```
+
+- **Characters** take `level` from `classes` when it is missing; initiative defaults to the Dex
+  modifier and passive scores to 10 + the Wisdom/Intelligence modifier.
+- **Encounter creatures** are `"4 goblins"`-style strings (digits or number words, plurals fine)
+  or `{ name, count, stats }`. A name matches an NPC/monster in the bundle or the world (singular
+  or plural); otherwise the creature's `stats` are used, else it becomes a blank custom combatant.
+  The DM's import dialog also fills in SRD stat blocks for the campaign's rules edition.
+- **Events** use the campaign's calendar: `month` is a month name (a unique prefix is enough) or
+  its number. Without `year` the event goes in the current year.
+- **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image`. They are world handouts unless
+  `campaignOnly` is true.
+
+## Other formats
+
+The import dialog also reads these and turns them into a bundle for review:
+
+- **Monster files:** 5etools JSON (`{ "monster": [...] }`, including homebrew), Foundry VTT dnd5e
+  actor exports (one actor or a list) and Improved Initiative exports or stat block lists
+  (`src/shared/monsterFormats.ts`).
+- **Homebrewery** markdown (`{{monster,frame …}}` or the legacy `> ## Name` layout) in `.md`/`.txt`
+  files is rewritten into the printed stat block layout and read by the offline analyzer.
+- **Notes folders / Obsidian vaults** (*Notes folder…* or drop a folder): each note becomes an
+  entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
+  embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
+  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`; anything else is
+  lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
+  there. NPC/monster notes with a stat block get it parsed; quest notes take their `- [ ]` tasks as
+  stages and `giver:`/`status:` from front matter (`src/renderer/lib/notesImport.ts`).
+- **Character sheets:** fillable PDF character sheets (D&D Beyond's *Export to PDF* and the
+  official fillable sheet) are read from their form fields with pdf.js, offline
+  (`src/renderer/lib/characterSheet.ts`).
+- **Adventure text:** documents are searched for encounters ("4 goblins and a bugbear attack")
+  in each section, matched against the world's creatures and the SRD.
 
 ## Cross-references
 
@@ -68,8 +116,9 @@ plain text.
 
 ## Scope
 
-World content goes to the world: wiki pages, creatures, tables and maps. Quests go to the
-**active campaign**. If no campaign is open, quests are skipped with a warning.
+World content goes to the world: wiki pages, creatures, tables, maps and (unless
+`campaignOnly`) handouts. Quests, characters, encounters and calendar events go to the **active
+campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
 
 A map whose image can't be read (wrong type, too big, no size) is skipped with a warning. The
 rest of the import runs in one database transaction: if anything fails, nothing is added and the

@@ -9,12 +9,13 @@ import type { WorldDb } from '../src/main/db/client'
 import { runMigrations } from '../src/main/db/migrate'
 import * as repo from '../src/main/db/repo'
 import * as schema from '../src/main/db/schema'
-import { applyBundle } from '../src/main/services/bundleImporter'
+import { applyBundle, resolveMonth } from '../src/main/services/bundleImporter'
+import { harptos, gregorian, dayToDate, dateToMinutes } from '../src/shared/calendar'
 import { extractDocx, readZipEntry } from '../src/main/services/docxText'
-import { normalizeBundle, mergeBundles, type DocBlock } from '../src/shared/importBundle'
+import { normalizeBundle, mergeBundles, parseEncounterGroup, type DocBlock } from '../src/shared/importBundle'
 import { markdownToDoc } from '../src/shared/markdown'
 import { docToPlainText, extractLinks } from '../src/shared/richtext'
-import { analyzeDocument, autoLink, chunkDocument, questTitle } from '../src/renderer/lib/docAnalyzer'
+import { analyzeDocument, autoLink, chunkDocument, fillEncounterStats, findEncounterGroups, questTitle } from '../src/renderer/lib/docAnalyzer'
 import { pdfToBlocks, type PdfTextItem } from '../src/renderer/lib/pdfLayout'
 import { entryStart, parseStatBlock } from '../src/renderer/lib/statblockText'
 
@@ -429,7 +430,7 @@ describe('applying a bundle', () => {
     repo.createCreature(db, { kind: 'npc', name: 'Old Friend' })
     const { bundle } = normalizeBundle(BUNDLE)
     const res = applyBundle(db, dir, campaign, bundle)
-    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1 })
+    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0 })
     expect(res.warnings).toEqual([])
 
     const coast = repo.listWikiPages(db).find((w) => w.title === 'Sword Coast')!
@@ -457,6 +458,82 @@ describe('applying a bundle', () => {
     expect(zone.randomTableId).toBe(repo.listRandomTables(db)[0]!.id)
   })
 
+  it('imports player characters, encounters, calendar events and handouts', () => {
+    repo.createCreature(db, { kind: 'monster', name: 'Goblin', stats: { ...normalizeBundle({ monsters: [{ name: 'x', stats: { ac: 15, hp: 7, dex: 14, cr: '1/4' } }] }).bundle.creatures[0]!.stats! } })
+    repo.updateCampaign(db, campaign, { gameTime: dateToMinutes(harptos(), 1492, 0, 1) })
+    // 1×1 PNG
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const { bundle, warnings } = normalizeBundle({
+      characters: [{ name: 'Tordek', race: 'Dwarf', class: 'Fighter 2 / Cleric 1', ac: '18', hp: 30, abilities: { str: 16, dex: 12, wis: 14, int: 8 }, notes: 'Friend of [[Harbin Wester]].' }],
+      npcs: [{ name: 'Harbin Wester' }],
+      encounters: [
+        { name: 'Ambush', creatures: ['4 goblins', 'a Bugbear', { name: 'Harbin Wester', count: 1 }], notes: 'At [[Tordek]]’s camp.' },
+        { name: 'Empty', creatures: [] }
+      ],
+      events: [
+        { title: 'Greengrass', month: 'greengrass', day: 1, yearly: true },
+        { title: 'Ritual', date: { year: 1493, month: 'Mirt', day: 10 } },
+        { title: 'Bad month', month: 'Smarch', day: 1 }
+      ],
+      handouts: [
+        { title: 'Letter', text: 'Meet me at the inn.', notes: 'From Sildar' },
+        { title: 'Map scrap', image: { dataUrl: png }, campaignOnly: true },
+        { title: 'Nothing' }
+      ]
+    })
+    expect(warnings).toEqual([
+      'Skipped encounter "Empty" without creatures.',
+      'Skipped handout "Nothing": it needs a title and text or an image (PNG/JPEG/WebP/GIF data URL).'
+    ])
+    const res = applyBundle(db, dir, campaign, bundle)
+    expect(res.counts).toMatchObject({ characters: 1, encounters: 1, events: 2, handouts: 2 })
+    expect(res.warnings).toEqual(['Calendar event "Bad month" was skipped: month "Smarch" is not in the Calendar of Harptos calendar.'])
+
+    const pc = repo.listCharacters(db, campaign)[0]!
+    expect(pc).toMatchObject({ species: 'Dwarf', classes: 'Fighter 2 / Cleric 1', level: 3, ac: 18, hpMax: 30, hpCurrent: 30, initiativeBonus: 1, passivePerception: 12, passiveInvestigation: 9 })
+    const harbin = repo.listCreatures(db).find((c) => c.name === 'Harbin Wester')!
+    expect(extractLinks(pc.notes)).toEqual([{ kind: 'creature', id: harbin.id }])
+
+    const enc = repo.listEncounters(db, campaign)[0]!
+    expect(enc.rules).toBe('2024')
+    expect(enc.combatants.map((c) => [c.name, c.kind, c.ac])).toEqual([
+      ['Goblin 1', 'creature', 15],
+      ['Goblin 2', 'creature', 15],
+      ['Goblin 3', 'creature', 15],
+      ['Goblin 4', 'creature', 15],
+      ['Bugbear', 'custom', 10],
+      ['Harbin Wester', 'creature', 10]
+    ])
+    expect(extractLinks(enc.notes)).toEqual([{ kind: 'character', id: pc.id }])
+
+    const cal = harptos()
+    const events = repo.listCalendarEvents(db, campaign).map((e) => [e.title, dayToDate(cal, e.day).year, cal.months[dayToDate(cal, e.day).monthIndex]!.name, dayToDate(cal, e.day).day, e.yearly])
+    expect(events).toEqual(
+      expect.arrayContaining([
+        ['Greengrass', 1492, 'Greengrass', 1, true],
+        ['Ritual', 1493, 'Mirtul', 10, false]
+      ])
+    )
+
+    const handouts = repo.listHandouts(db, campaign)
+    expect(handouts.find((h) => h.title === 'Letter')).toMatchObject({ kind: 'text', text: 'Meet me at the inn.', notes: 'From Sildar', campaignId: null })
+    const img = handouts.find((h) => h.title === 'Map scrap')!
+    expect(img).toMatchObject({ kind: 'image', campaignId: campaign })
+    expect(fs.existsSync(path.join(dir, ...img.imagePath!.split('/')))).toBe(true)
+  })
+
+  it('skips campaign content on the World Hub', () => {
+    const { bundle } = normalizeBundle({
+      characters: [{ name: 'Tordek' }],
+      encounters: [{ name: 'Ambush', creatures: ['2 wolves'] }],
+      events: [{ title: 'Feast', month: 1, day: 1 }],
+      handouts: [{ title: 'Shared', text: 'Hi' }, { title: 'Mine', text: 'Hi', campaignOnly: true }]
+    })
+    const res = applyBundle(db, dir, null, bundle)
+    expect(res.counts).toMatchObject({ characters: 0, encounters: 0, events: 0, handouts: 1 })
+    expect(res.warnings).toHaveLength(4)
+  })
+
   it('rolls back everything (and removes images) when something fails', () => {
     const { bundle } = normalizeBundle(BUNDLE)
     // A quest in a campaign that doesn't exist violates the foreign key part-way through.
@@ -473,5 +550,75 @@ describe('applying a bundle', () => {
     expect(res.counts.maps).toBe(0)
     expect(res.warnings.join(' ')).toMatch(/open a campaign/)
     expect(res.warnings.join(' ')).toMatch(/"Broken" was skipped/)
+  })
+})
+
+describe('encounter groups and months', () => {
+  it('reads counts from digits and words', () => {
+    expect(parseEncounterGroup('4 goblins')).toEqual({ name: 'goblins', count: 4, stats: null })
+    expect(parseEncounterGroup('a Bugbear')).toEqual({ name: 'Bugbear', count: 1, stats: null })
+    expect(parseEncounterGroup('two Wolves (2d4)')).toEqual({ name: 'Wolves', count: 2, stats: null })
+    expect(parseEncounterGroup('Owlbear')).toEqual({ name: 'Owlbear', count: 1, stats: null })
+  })
+  it('finds months by name, prefix or number', () => {
+    expect(resolveMonth(gregorian(), 'march')).toBe(2)
+    expect(resolveMonth(gregorian(), 'Dec')).toBe(11)
+    expect(resolveMonth(gregorian(), '2')).toBe(1)
+    expect(resolveMonth(gregorian(), 'Ju')).toBeNull()
+    expect(resolveMonth(gregorian(), '13')).toBeNull()
+    expect(resolveMonth(harptos(), 'Hammer')).toBe(0)
+  })
+})
+
+describe('encounters in adventure text', () => {
+  const goblin = { name: 'Goblin', stats: null }
+  const known = [goblin, { name: 'Bugbear', stats: null }, { name: 'Wolf', stats: null }, { name: 'Giant Spider', stats: null }, { name: 'Spider', stats: null }]
+  it('counts creatures in combat sentences', () => {
+    expect(findEncounterGroups('Four goblins and a bugbear wait in ambush behind the rocks.', known)).toEqual([
+      { name: 'Goblin', count: 4, stats: null },
+      { name: 'Bugbear', count: 1, stats: null }
+    ])
+    expect(findEncounterGroups('3 hungry wolves circle the camp. Later, a pack of wolves howls.', known)).toEqual([{ name: 'Wolf', count: 3, stats: null }])
+    expect(findEncounterGroups('A giant spider lurks in the web above.', known)).toEqual([{ name: 'Giant Spider', count: 1, stats: null }])
+  })
+  it('ignores passing mentions', () => {
+    expect(findEncounterGroups('The innkeeper once killed a goblin with a frying pan.', known)).toEqual([])
+    expect(findEncounterGroups('Goblins are common in these hills.', known)).toEqual([])
+  })
+  it('adds encounters to the analysis, with SRD stat blocks', () => {
+    const stats = normalizeBundle({ monsters: [{ name: 'x', stats: { ac: 13, hp: 11, cr: '1/4' } }] }).bundle.creatures[0]!.stats!
+    const { bundle, notes } = analyzeDocument(
+      [
+        { text: 'Cragmaw Hideout', level: 1 },
+        { text: 'A1. Cave Mouth', level: 2 },
+        { text: 'Two wolves are chained here and attack anyone who comes within reach. A goblin watches from the ledge.', level: 0 }
+      ],
+      'Lost Mine',
+      { creatures: [{ name: 'Wolf', stats }, { name: 'Goblin', stats: null }] }
+    )
+    expect(bundle.encounters).toEqual([
+      {
+        name: 'A1. Cave Mouth',
+        creatures: [
+          { name: 'Wolf', count: 2, stats },
+          { name: 'Goblin', count: 1, stats: null }
+        ],
+        notes: 'Found in [[A1. Cave Mouth]].'
+      }
+    ])
+    expect(notes.find((n) => n.kind === 'encounter')?.confidence).toBe('medium')
+  })
+})
+
+describe('encounter stat blocks from known creatures', () => {
+  it('fills SRD stats unless the bundle has the creature', () => {
+    const stats = normalizeBundle({ monsters: [{ name: 'x', stats: { ac: 13, hp: 11, cr: '1/4' } }] }).bundle.creatures[0]!.stats!
+    const { bundle } = normalizeBundle({ npcs: [{ name: 'Klarg' }], encounters: [{ name: 'Cave', creatures: ['3 wolves', 'Klarg', '2 ghouls'] }] })
+    const out = fillEncounterStats(bundle, [{ name: 'Wolf', stats }, { name: 'Klarg', stats }])
+    expect(out.encounters[0]!.creatures.map((g) => [g.name, !!g.stats])).toEqual([
+      ['wolves', true],
+      ['Klarg', false],
+      ['ghouls', false]
+    ])
   })
 })

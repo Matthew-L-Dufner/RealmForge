@@ -1,0 +1,184 @@
+/**
+ * A folder of markdown notes (an Obsidian vault, or any notes folder) → an import bundle.
+ *
+ * Each note becomes one entry named after its file, so Obsidian `[[links]]` resolve to the new
+ * entries. The kind comes from front matter (`type:` / `category:` / tags) or the folder names
+ * (`NPCs/`, `Locations/`, `Quests/`…), else it's a lore page. Notes in a folder that has a note
+ * of the same name (a "folder note") are nested under it. Stat blocks in NPC/monster notes are
+ * read with the offline stat block parser.
+ */
+import { emptyBundle, normalizeBundle, type ImportBundle } from '@shared/importBundle'
+import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
+
+export interface NoteFile {
+  /** Path inside the folder, with `/`, e.g. "World/NPCs/Toblen.md". */
+  path: string
+  text: string
+}
+
+type NoteKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest'
+
+const KIND_WORDS: [RegExp, NoteKind][] = [
+  [/^(npcs?|characters?|people|persons?|cast|nonplayer.*|non-player.*)$/, 'npc'],
+  [/^(monsters?|bestiary|creatures?|enemies|foes|stat ?blocks?)$/, 'monster'],
+  [/^(quests?|adventures?|missions?|hooks?|plot ?hooks?|jobs?)$/, 'quest'],
+  [/^(locations?|places?|regions?|settlements?|cities|city|towns?|villages?|dungeons?|geography|map ?notes?|areas?|realms?)$/, 'location'],
+  [/^(factions?|organi[sz]ations?|guilds?|groups?|religions?|deities|gods|churches|cults?|houses?)$/, 'faction'],
+  [/^(shops?|stores?|merchants?|markets?|taverns?|inns?)$/, 'shop'],
+  [/^(items?|magic ?items?|artifacts?|artefacts?|treasures?|equipment|loot|gear|weapons?|armou?r)$/, 'item'],
+  [/^(lore|history|notes?|sessions?|session ?notes?|journal|timeline|events?|legends?|myths?|world)$/, 'lore']
+]
+
+function kindOfWord(word: string): NoteKind | null {
+  const w = word.toLowerCase().replace(/^#/, '').replace(/[_-]+/g, ' ').replace(/^\d+[\s.)-]*/, '').trim()
+  for (const [re, kind] of KIND_WORDS) if (re.test(w)) return kind
+  return null
+}
+
+/** Simple YAML front matter: `key: value`, `key: [a, b]` and `key:` followed by `- item` lines. */
+export function parseFrontMatter(text: string): { data: Record<string, string | string[]>; body: string } {
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
+  if (!m) return { data: {}, body: text }
+  const data: Record<string, string | string[]> = {}
+  let listKey: string | null = null
+  const unquote = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, '$2')
+  for (const line of m[1]!.split(/\r?\n/)) {
+    const item = /^\s+-\s+(.*)$|^-\s+(.*)$/.exec(line)
+    if (item && listKey) {
+      const v = unquote(item[1] ?? item[2] ?? '')
+      const cur = data[listKey]
+      data[listKey] = Array.isArray(cur) ? [...cur, v] : [v]
+      continue
+    }
+    const kv = /^([A-Za-z0-9_ -]+):\s*(.*)$/.exec(line)
+    if (!kv) continue
+    const key = kv[1]!.trim().toLowerCase()
+    const val = kv[2]!.trim()
+    listKey = null
+    if (!val) {
+      listKey = key
+      data[key] = []
+    } else if (/^\[.*\]$/.test(val)) {
+      data[key] = val
+        .slice(1, -1)
+        .split(',')
+        .map(unquote)
+        .filter(Boolean)
+    } else data[key] = unquote(val)
+  }
+  return { data, body: text.slice(m[0].length) }
+}
+
+const list = (v: string | string[] | undefined): string[] =>
+  (Array.isArray(v) ? v : v ? v.split(/[,\s]+/) : []).map((t) => t.trim().replace(/^#/, '')).filter(Boolean)
+
+/** Obsidian markdown → the light markdown bundles use (links, quotes and lists kept). */
+export function obsidianToMarkdown(md: string): string {
+  return (
+    md
+      .replace(/\r\n?/g, '\n')
+      // Comments and embedded files/images.
+      .replace(/%%[\s\S]*?%%/g, '')
+      .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|svg|bmp|pdf|mp3|mp4|webm|ogg|wav)(?:\|[^\]]*)?\]\]/gi, '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      // Embedded notes become links.
+      .replace(/!\[\[/g, '[[')
+      // [[Folder/Note#Heading|Label]] → [[Note|Label]]; [[Note#^block]] → [[Note]].
+      .replace(/\[\[([^\]|]+?)(?:\|([^\]]*))?\]\]/g, (_m, target: string, label?: string) => {
+        const [file, heading] = target.split('#')
+        const name = (file ?? '').split('/').pop()!.replace(/\.md$/i, '').trim()
+        if (!name) return label?.trim() || heading?.replace(/^\^/, '').trim() || ''
+        return label?.trim() ? `[[${name}|${label.trim()}]]` : `[[${name}]]`
+      })
+      // [text](url) → text; callouts "> [!note] Title" → "> Title".
+      .replace(/\[([^\]]+)\]\((?:[^)\s]+)(?:\s+"[^"]*")?\)/g, '$1')
+      .replace(/^(\s*>\s*)\[![\w-]+\][+-]?\s*/gm, '$1')
+      // Tasks and highlights.
+      .replace(/^(\s*[-*])\s+\[[ xX]\]\s+/gm, '$1 ')
+      .replace(/==([^=]+)==/g, '**$1**')
+      // Inline tags (#tag) at the start of a line or after a space, not headings.
+      .replace(/(^|\s)#[A-Za-z][\w/-]*/g, '$1')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  )
+}
+
+const title = (path: string) => path.split('/').pop()!.replace(/\.(md|markdown)$/i, '').trim()
+
+export interface NotesResult {
+  bundle: ImportBundle
+  warnings: string[]
+}
+
+export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
+  const warnings: string[] = []
+  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [] }
+  const titles = new Map<string, string>()
+  for (const n of notes) {
+    const t = title(n.path)
+    if (!t) continue
+    const key = t.toLowerCase()
+    if (titles.has(key)) warnings.push(`Two notes are called “${t}”: only ${titles.get(key)} was imported.`)
+    else titles.set(key, n.path)
+  }
+  // Folder notes: "Waterdeep/Waterdeep.md" is the parent of the other notes in "Waterdeep/".
+  const folderNote = (dir: string) => {
+    const last = dir.split('/').pop()
+    return last && titles.get(last.toLowerCase())?.split('/').slice(0, -1).join('/') === dir ? last : null
+  }
+
+  for (const n of notes) {
+    const t = title(n.path)
+    if (!t || titles.get(t.toLowerCase()) !== n.path) continue
+    const { data, body } = parseFrontMatter(n.text.replace(/^﻿/, ''))
+    const tags = list(data.tags ?? data.tag)
+    const dirs = n.path.split('/').slice(0, -1)
+    const kind =
+      kindOfWord(String(data.type ?? data.category ?? data.kind ?? '')) ??
+      tags.map((tg) => kindOfWord(tg.split('/').pop()!)).find(Boolean) ??
+      [...dirs].reverse().map(kindOfWord).find(Boolean) ??
+      'lore'
+    // A leading "# Title" repeats the note's name.
+    const content = obsidianToMarkdown(body).replace(new RegExp(`^#\\s+${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\n|$)`, 'i'), '').trim()
+    // The note's own parent: a folder note of its folder (or of the folder above, for folder notes).
+    const dir = dirs.join('/')
+    let parent: string | null = folderNote(dir)
+    if (parent && parent.toLowerCase() === t.toLowerCase()) parent = folderNote(dirs.slice(0, -1).join('/'))
+
+    if (kind === 'npc' || kind === 'monster') {
+      const lines: TextLine[] = content.split('\n').map((l) => {
+        const h = /^(#{1,6})\s+(.*)$/.exec(l.trim())
+        return h ? { text: h[2]!.replace(/\*+/g, '').trim(), level: h[1]!.length } : { text: l.replace(/\*+/g, '').replace(/^>\s?/, '').trim(), level: 0 }
+      })
+      const start = findStatBlockStarts(lines.filter((l) => l.text))[0]
+      const parsed = start !== undefined ? parseStatBlock(lines.filter((l) => l.text).slice(start)) : null
+      raw.creatures!.push({
+        name: t,
+        kind,
+        stats: parsed?.stats ?? null,
+        notes: content,
+        tags,
+        roleplay: { role: String(data.role ?? data.occupation ?? ''), species: String(data.race ?? data.species ?? ''), status: String(data.status ?? '') }
+      })
+    } else if (kind === 'quest') {
+      const stages = [...body.matchAll(/^\s*[-*]\s+\[[ xX]\]\s+(.+)$/gm)].map((m) => ({ text: obsidianToMarkdown(m[1]!), hidden: false }))
+      const statusWord = String(data.status ?? '').toLowerCase()
+      const status = /complete|done|finished/.test(statusWord) ? 'completed' : /fail/.test(statusWord) ? 'failed' : /hold|paused/.test(statusWord) ? 'on-hold' : /rumou?r/.test(statusWord) ? 'rumor' : 'active'
+      const firstPara = content.split(/\n\s*\n/).find((p) => p.trim() && !/^#/.test(p.trim())) ?? ''
+      raw.quests!.push({
+        title: t,
+        status,
+        summary: firstPara.length <= 400 ? firstPara : '',
+        giver: typeof data.giver === 'string' ? data.giver.replace(/^\[\[|\]\]$/g, '') : null,
+        stages,
+        notes: content
+      })
+    } else {
+      raw.wiki!.push({ title: t, type: kind, parent, tags, content })
+    }
+  }
+
+  const { bundle, warnings: more } = normalizeBundle({ ...emptyBundle(name), ...raw })
+  if (notes.length === 0) warnings.push('The folder has no markdown notes.')
+  return { bundle, warnings: [...warnings, ...more] }
+}

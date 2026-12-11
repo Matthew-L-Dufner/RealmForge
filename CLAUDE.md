@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting) and 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) are complete. Phases 8–12 are planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) and 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles) are complete. Phases 9–12 are planned in `PRD.md`.
 
 ---
 
@@ -57,6 +57,7 @@ realmforge/
 │   │   ├── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
 │   │   ├── importBundle.ts      # .rforge.json bundle types, normalizeBundle (validation), mergeBundles
 │   │   ├── markdown.ts          # light markdown → TipTap doc (bundle content/notes, [[links]])
+│   │   ├── monsterFormats.ts    # 5etools / Foundry / Improved Initiative JSON → bundle creatures; Homebrewery markdown → plain stat block text
 │   │   ├── tracker.ts           # NPC/monster tracker simulation: stepTracker (patrol/schedule/guard/wander/follow/flee), dueSteps
 │   │   ├── economy.ts           # coins ↔ copper, price parsing, paying with change, shop pricing/haggle/stock/restock
 │   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates, formatting
@@ -108,7 +109,8 @@ realmforge/
 │   │                        #   campaignFiles (export/import/duplicate/copy-to-world)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
-│   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview,
+│   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer (+ encounters in text), importReview,
+│   │   │                        #   notesImport (notes folder / Obsidian → bundle), characterSheet (PDF form fields → PC),
 │   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
 │   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference}/
@@ -137,9 +139,12 @@ realmforge/
   * The **only** exception is the opt-in *Analyze with Claude* import step (`services/claudeAnalyzer.ts`). It runs in Main via `@anthropic-ai/sdk`, only when the DM clicks the button, and only with their own key from `SecretStore` (`safeStorage`, userData). Never store the key in a world or return it to the renderer, and never add other network calls. Model and request settings live in `claudeAnalyzer.ts`; the server-side refusal fallback is enabled there.
 * **Import pipeline:** every source becomes an `ImportBundle` (`shared/importBundle.ts`, format in `docs/IMPORT_FORMAT.md`).
   * PDF: pdf.js runs in the renderer, then `lib/pdfLayout`.
-  * DOCX, TXT and MD: `ipc/importer.ts` → `DocBlock[]`.
-  * Blocks become a bundle via `lib/docAnalyzer` (offline) or Claude.
-  * Bundle files are read directly.
+  * PDF form fields: a fillable character sheet (D&D Beyond export, official sheet) becomes one player character (`lib/characterSheet`) instead of a document.
+  * DOCX, TXT and MD: `ipc/importer.ts` → `DocBlock[]` (Homebrewery markdown is rewritten first, `homebreweryToText`).
+  * Notes folders / Obsidian vaults: Main reads the `.md` files (hidden folders and symlinks skipped, size-capped) → `lib/notesImport` builds the bundle; notes are named after their files so `[[links]]` resolve.
+  * Blocks become a bundle via `lib/docAnalyzer` (offline, incl. encounters such as "4 goblins", matched against world creatures + SRD) or Claude.
+  * Bundle files are read directly; foreign monster JSON (5etools, Foundry, Improved Initiative) is detected first by `convertMonsterFile()`.
+  * Campaign sections (characters, encounters, calendar events, campaign handouts) need an open campaign and are skipped with a warning on the World Hub. Main matches encounter creatures by name (singular/plural) against the bundle and the world; SRD stats are attached in the renderer (`fillEncounterStats`), since the SRD lives there.
   * The DM reviews the rows (`lib/importReview`), then Main re-validates with `normalizeBundle()` and writes everything with `applyBundle()` in one transaction.
   * When you add fields to an entity, update the bundle types, `normalizeBundle`, `applyBundle`, `ENTRY_SHAPES`/`ANALYSIS_JSON_SCHEMA` in `bundleGuide.ts` and the docs together.
 * **World isolation:** a world is a folder: `world.db`, `maps/`, `tokens/`, `handouts/`, `backups/`. One SQLite database per world holds a single `worlds` row and many `campaigns` rows. `WorldManager` always closes the previous connection before opening another world, and tracks the active campaign id (null on the World Hub).
