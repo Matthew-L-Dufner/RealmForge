@@ -8,7 +8,20 @@ function invoke<C extends IpcChannel>(channel: C, ...args: IpcArgs<C>): Promise<
 const api: RealmForgeApi = {
   app: {
     info: () => invoke('app:info'),
-    pathForFile: (file) => webUtils.getPathForFile(file)
+    pathForFile: (file) => webUtils.getPathForFile(file),
+    copyText: (text) => invoke('app:copyText', text)
+  },
+  importer: {
+    openFile: () => invoke('import:openFile'),
+    readPath: (path) => invoke('import:readPath', path),
+    apply: (bundle) => invoke('import:apply', bundle),
+    saveBundle: (bundle) => invoke('import:saveBundle', bundle)
+  },
+  ai: {
+    status: () => invoke('ai:status'),
+    setKey: (key) => invoke('ai:setKey', key),
+    analyze: (text, label) => invoke('ai:analyze', text, label),
+    cancel: () => invoke('ai:cancel')
   },
   world: {
     create: (args) => invoke('world:create', args),

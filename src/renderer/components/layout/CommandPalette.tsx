@@ -1,6 +1,8 @@
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import {
   BookPlus,
+  ClipboardCopy,
+  FileUp,
   Dices,
   FolderOpen,
   Globe2,
@@ -24,6 +26,8 @@ import { cn } from '../../lib/utils'
 import { useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from '../../stores/codexStores'
 import { useDice } from '../../stores/diceStore'
 import { openEntity, useEntities } from '../../stores/entityIndex'
+import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
+import { useImport } from '../../stores/importStore'
 import { useMaps } from '../../stores/mapStore'
 import { useTableRolls } from '../../stores/tableRollStore'
 import { useUi } from '../../stores/uiStore'
@@ -150,6 +154,23 @@ export function CommandPalette() {
         run: async () => {
           const pc = await useParty.getState().create({ name: 'New character' })
           if (pc) openEntity({ kind: 'character', id: pc.id })
+        }
+      },
+      {
+        id: 'import-file',
+        label: 'Import from PDF, Word or bundle…',
+        group: 'Import',
+        icon: FileUp,
+        run: () => useImport.getState().openDialog()
+      },
+      {
+        id: 'copy-claude-prompt',
+        label: 'Copy Claude prompt for maps & NPCs',
+        group: 'Import',
+        icon: ClipboardCopy,
+        run: async () => {
+          await window.api.app.copyText(CLAUDE_CHAT_PROMPT)
+          useUi.getState().toast('Prompt copied. Paste it into a Claude chat.', 'success')
         }
       },
       {

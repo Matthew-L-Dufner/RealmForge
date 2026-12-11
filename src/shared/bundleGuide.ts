@@ -1,0 +1,175 @@
+/**
+ * How Claude should write RealmForge bundles: the copy-paste prompt for Claude chat (maps,
+ * NPCs, quests made in a conversation), the system prompt for the optional API analysis of
+ * PDF/DOCX files, and the JSON schema that constrains the API's output.
+ */
+import { BUNDLE_EXTENSION } from './importBundle'
+
+const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
+- Blank lines separate paragraphs. "## Heading" / "### Heading" for headings.
+- "- item" bullet lists, "1. item" numbered lists, **bold**, *italic*.
+- "> text" is a boxed read-aloud passage for the players; ">! text" is a DM-only secret.
+- [[Exact Name]] links to another entry by its exact name/title (any kind). Link generously: NPCs to their locations, quests to their givers and places.`
+
+const ENTRY_SHAPES = `{
+  "format": "realmforge", "version": 1, "name": "<adventure or set name>",
+  "wiki": [ {
+    "title": "...", "type": "location" | "faction" | "lore" | "shop" | "item",
+    "parent": "<title of the containing page, e.g. the town a tavern is in> or null",
+    "fields": { /* optional, by type:
+       location: kind (Region|City|Town|Village|Dungeon|Wilderness|Landmark|Building|Plane), region, population, ruler
+       faction:  leader, headquarters, alignment, goals
+       lore:     category (History|Religion|Legend|Culture|Magic|Prophecy), era
+       shop:     owner, location, prices (Cheap (×0.8)|Standard|Expensive (×1.5))
+       item:     itemType (Armor|Potion|Ring|Rod|Scroll|Staff|Wand|Weapon|Wondrous Item), rarity (Common|Uncommon|Rare|Very Rare|Legendary|Artifact), attunement, value */ },
+    "tags": ["..."],
+    "content": "<markdown>",
+    "inventory": [ { "name": "Rope (50 ft)", "price": "1 gp", "qty": "", "notes": "" } ]   // shops only
+  } ],
+  "creatures": [ {
+    "name": "...", "kind": "npc" | "monster",
+    "roleplay": { "role": "", "species": "", "status": "alive|dead|missing|unknown", "appearance": "", "personality": "",
+                  "voice": "", "ideals": "", "bonds": "", "flaws": "", "motivation": "", "secrets": "" },
+    "stats": null | {
+      "size": "Medium", "type": "humanoid (elf)", "alignment": "neutral good",
+      "ac": 15, "acNote": "leather armor", "hp": 27, "hpFormula": "5d8 + 5", "speed": "30 ft.",
+      "abilities": { "str": 10, "dex": 14, "con": 12, "int": 10, "wis": 13, "cha": 11 },
+      "saves": { "dex": 4 },                     // proficient saves only
+      "skills": "Perception +3, Stealth +4", "vulnerabilities": "", "resistances": "", "immunities": "", "conditionImmunities": "",
+      "senses": "darkvision 60 ft., passive Perception 13", "languages": "Common, Elvish", "cr": "1/2",
+      "traits": [ { "name": "Keen Senses", "desc": "..." } ],
+      "actions": [ { "name": "Multiattack", "desc": "..." }, { "name": "Shortsword", "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) piercing damage." } ],
+      "bonusActions": [], "reactions": [], "legendaryActions": [], "legendaryCount": 3
+    },
+    "notes": "<markdown>", "tags": []
+  } ],
+  "quests": [ {
+    "title": "...", "status": "rumor" | "active" | "on-hold" | "completed" | "failed",
+    "summary": "<one-line hook>", "giver": "<NPC name> or null",
+    "stages": [ { "text": "...", "hidden": false } ],   // hidden = DM-only stage
+    "rewards": "50 gp each", "xp": 200, "notes": "<markdown>"
+  } ],
+  "tables": [ {
+    "name": "Road Encounters", "dice": "1d6", "folder": "Encounters", "description": "",
+    "entries": [ { "text": "{1d4} goblins", "weight": 2 }, { "text": "Roll on {@Weather}", "weight": 1 } ]   // weight = how many die faces; {2d6} rolls inline, {@Table name} rolls another table
+  } ],
+  "maps": [ {
+    "name": "Phandalin", "parent": "<name of a larger map> or null",
+    "image": { "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"1600\\" height=\\"1200\\" viewBox=\\"0 0 1600 1200\\">…</svg>" },
+    "grid": { "type": "square" | "hex" | "none", "size": 50, "visible": true, "distancePerCell": 5, "unit": "ft" } or null,
+    "pins": [ { "x": 640, "y": 410, "title": "Stonehill Inn", "category": "location|quest|encounter|npc|shop|trap",
+                "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>" } ],
+    "zones": [ { "name": "Wolf Woods", "points": [100,100, 400,80, 420,300, 90,320], "color": "#f59e0b",
+                 "notes": "", "playerVisible": false, "table": "<name of a random table>" } ]
+  } ]
+}`
+
+/** Prompt the DM pastes into a Claude chat to get an importable bundle. */
+export const CLAUDE_CHAT_PROMPT = `I use RealmForge, an offline D&D campaign manager. When I ask you for a map, location, NPCs, monsters, quests or random tables, also give me a RealmForge import bundle: one JSON file I save as something${BUNDLE_EXTENSION} and import with "Import file".
+
+Rules for the bundle:
+- Output valid JSON only inside the file (no comments, no trailing commas). Omit sections you don't need.
+- Use D&D 5e (2024 or 2014) rules; stat blocks use the "stats" shape below, with numbers as numbers.
+- Cross-reference by exact names: quest "giver", wiki "parent", pin "link", zone "table" and [[Name]] links in text.
+- For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
+- Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
+
+${CONVENTIONS}
+
+Shape (every field optional except names/titles):
+${ENTRY_SHAPES}
+
+Start by asking me what I'd like to create, or continue with what I've already described.`
+
+/** System prompt for analyzing extracted document text with the Claude API. */
+export const DOCUMENT_ANALYSIS_SYSTEM = `You convert text extracted from D&D 5e adventure documents (PDF or Word) into a structured RealmForge import bundle for a Dungeon Master.
+
+Extract every distinct, reusable entry the text describes:
+- creatures: every NPC and monster. Copy printed stat blocks faithfully into "stats" (numbers as numbers, actions verbatim). NPCs without a stat block get "stats": null. Fill "roleplay" from personality, appearance, ideals, bonds, flaws, motivations and secrets in the text; put backstory and DM guidance in "notes".
+- quests: hooks, missions, jobs and adventure objectives, with giver (exact NPC name), stages (DM-only steps "hidden": true), rewards and XP.
+- tables: every random/rollable table, with weights equal to the number of die faces each row covers.
+- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore.
+
+Rules:
+- Use exact names from the text. Do not invent entries or facts; omit what isn't there.
+- Preserve read-aloud/boxed text as "> " callouts and DM-only information as ">! " callouts.
+- Link entries to each other with [[Exact Name]] in content/notes.
+- The text may be one part of a longer document; extract what this part contains.
+
+${CONVENTIONS}`
+
+/* ------------------------------ JSON schema ------------------------------ */
+
+const S = { type: 'string' } as const
+const NS = { type: ['string', 'null'] } as const
+const I = { type: 'integer' } as const
+const NI = { type: ['integer', 'null'] } as const
+const obj = (properties: Record<string, unknown>) => ({
+  type: 'object',
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false
+})
+const list = (items: unknown) => ({ type: 'array', items })
+const enumOf = (values: string[]) => ({ type: 'string', enum: values })
+const entry = obj({ name: S, desc: S })
+
+/** Strict JSON schema for the API's structured output (maps excluded: documents have no SVG to give). */
+export const ANALYSIS_JSON_SCHEMA = obj({
+  format: enumOf(['realmforge']),
+  version: { type: 'integer', enum: [1] },
+  name: S,
+  wiki: list(
+    obj({
+      title: S,
+      type: enumOf(['location', 'faction', 'lore', 'shop', 'item']),
+      parent: NS,
+      fields: obj(
+        Object.fromEntries(
+          ['kind', 'region', 'population', 'ruler', 'leader', 'headquarters', 'alignment', 'goals', 'category', 'era', 'owner', 'location', 'prices', 'itemType', 'rarity', 'attunement', 'value'].map((k) => [k, NS])
+        )
+      ),
+      tags: list(S),
+      content: S,
+      inventory: list(obj({ name: S, price: S, qty: S, notes: S }))
+    })
+  ),
+  creatures: list(
+    obj({
+      name: S,
+      kind: enumOf(['npc', 'monster']),
+      roleplay: obj({
+        role: S, species: S, status: enumOf(['alive', 'dead', 'missing', 'unknown']), appearance: S, personality: S,
+        voice: S, ideals: S, bonds: S, flaws: S, motivation: S, secrets: S
+      }),
+      stats: {
+        anyOf: [
+          { type: 'null' },
+          obj({
+            size: S, type: S, alignment: S, ac: I, acNote: S, hp: I, hpFormula: S, speed: S,
+            abilities: obj({ str: I, dex: I, con: I, int: I, wis: I, cha: I }),
+            saves: obj({ str: NI, dex: NI, con: NI, int: NI, wis: NI, cha: NI }),
+            skills: S, vulnerabilities: S, resistances: S, immunities: S, conditionImmunities: S, senses: S, languages: S, cr: S,
+            traits: list(entry), actions: list(entry), bonusActions: list(entry), reactions: list(entry), legendaryActions: list(entry),
+            legendaryCount: I
+          })
+        ]
+      },
+      notes: S,
+      tags: list(S)
+    })
+  ),
+  quests: list(
+    obj({
+      title: S,
+      status: enumOf(['rumor', 'active', 'on-hold', 'completed', 'failed']),
+      summary: S,
+      giver: NS,
+      stages: list(obj({ text: S, hidden: { type: 'boolean' } })),
+      rewards: S,
+      xp: NI,
+      notes: S
+    })
+  ),
+  tables: list(obj({ name: S, dice: S, folder: S, description: S, entries: list(obj({ text: S, weight: I })) }))
+})

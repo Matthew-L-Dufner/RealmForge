@@ -54,12 +54,15 @@ realmforge/
 │   ├── shared/                  # Used by every process (no Node/DOM imports)
 │   │   ├── domain.ts            # Domain types (worlds, maps, pins, wiki, creatures, quests, characters)
 │   │   ├── statblock.ts         # 5e StatBlock shape + SrdMonster
-│   │   └── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
+│   │   ├── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
+│   │   ├── importBundle.ts      # .rforge.json bundle types, normalizeBundle (validation), mergeBundles
+│   │   ├── markdown.ts          # light markdown → TipTap doc (bundle content/notes, [[links]])
+│   │   └── bundleGuide.ts       # Claude chat prompt, API system prompt + JSON schema for bundles
 │   ├── main/                    # Electron Main (Node.js)
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
 │   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
 │   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait),
-│   │   │                        # play.ts (encounters/tables/loot/xp)
+│   │   │                        # play.ts (encounters/tables/loot/xp), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
 │   │   ├── db/
 │   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
 │   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links,
@@ -73,8 +76,12 @@ realmforge/
 │   │       ├── assetStore.ts       # copy files into campaign; safe path resolution
 │   │       ├── mapImporter.ts      # images + UVTT → maps rows
 │   │       ├── vttParser.ts        # .dd2vtt / .uvtt / .df2vtt parser
-│       ├── urlGuard.ts         # "is this one of our own pages?" (navigation + IPC sender checks)
-│   │       └── imageInfo.ts        # PNG/JPEG/WebP/GIF/SVG dimension sniffing
+│   │       ├── urlGuard.ts         # "is this one of our own pages?" (navigation + IPC sender checks)
+│   │       ├── imageInfo.ts        # PNG/JPEG/WebP/GIF/SVG dimension sniffing
+│   │       ├── bundleImporter.ts   # applyBundle(): bundle → rows in one transaction (name resolution, map images)
+│   │       ├── docxText.ts         # minimal ZIP + WordprocessingML reader → DocBlocks
+│   │       ├── claudeAnalyzer.ts   # opt-in Claude API document analysis (the app's only network call)
+│   │       └── secretStore.ts      # API key encrypted with safeStorage in userData
 │   ├── preload/
 │   │   ├── index.ts             # contextBridge → window.api
 │   │   ├── types.ts             # IpcContract + RealmForgeApi + assetUrl()
@@ -84,11 +91,12 @@ realmforge/
 │   │   ├── stores/              # zustand: uiStore, worldStore, mapStore, diceStore, srdStore,
 │   │   │                        #   collection.ts (factory) → codexStores (useWiki/useCreatures/useQuests/useParty/
 │   │   │                        #   useEncounters/useTables/useLoot/useXpLog), tableRollStore,
-│   │   │                        #   entityIndex.ts (search/open any linkable entity)
+│   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
-│   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils
+│   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
+│   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,import}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
 │   │                            #   CombatPage, TablesPage, LootPage, SettingsPage
 │   └── player-view/             # Second window (stub until the Player View phase)
@@ -111,6 +119,14 @@ realmforge/
 
 ### Data
 * **Offline-first:** never make HTTP requests at runtime. Bundle fonts (we use system fonts: Segoe UI / Cascadia), icons and SRD data locally.
+  * The **only** exception is the opt-in *Analyze with Claude* import step (`services/claudeAnalyzer.ts`). It runs in Main via `@anthropic-ai/sdk`, only when the DM clicks the button, and only with their own key from `SecretStore` (`safeStorage`, userData). Never store the key in a world or return it to the renderer, and never add other network calls. Model and request settings live in `claudeAnalyzer.ts`; the server-side refusal fallback is enabled there.
+* **Import pipeline:** every source becomes an `ImportBundle` (`shared/importBundle.ts`, format in `docs/IMPORT_FORMAT.md`).
+  * PDF: pdf.js runs in the renderer, then `lib/pdfLayout`.
+  * DOCX, TXT and MD: `ipc/importer.ts` → `DocBlock[]`.
+  * Blocks become a bundle via `lib/docAnalyzer` (offline) or Claude.
+  * Bundle files are read directly.
+  * The DM reviews the rows (`lib/importReview`), then Main re-validates with `normalizeBundle()` and writes everything with `applyBundle()` in one transaction.
+  * When you add fields to an entity, update the bundle types, `normalizeBundle`, `applyBundle`, `ENTRY_SHAPES`/`ANALYSIS_JSON_SCHEMA` in `bundleGuide.ts` and the docs together.
 * **World isolation:** a world is a folder: `world.db`, `maps/`, `tokens/`, `handouts/`, `backups/`. One SQLite database per world holds a single `worlds` row and many `campaigns` rows. `WorldManager` always closes the previous connection before opening another world, and tracks the active campaign id (null on the World Hub).
 * **World vs campaign scope — decide for every new table:**
   * *World content* (shared by all campaigns): maps, wiki/locations/factions/lore, NPCs & monsters, shops, items, random tables. Scope with `world_id` (or rely on the single world row).

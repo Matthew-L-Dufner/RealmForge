@@ -6,6 +6,7 @@
  *   2. Implement it with `handle('<channel>', ...)` in `src/main/ipc/<domain>.ts`.
  *   3. Expose it on the matching domain in `src/preload/index.ts`.
  */
+import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type {
   Backlink,
   CampaignInfo,
@@ -56,6 +57,22 @@ export interface MapImportResult {
 
 export interface IpcContract {
   'app:info': () => { version: string; platform: string }
+  'app:copyText': (text: string) => void
+
+  /** Opens a file picker for a bundle (.rforge.json) or a document (PDF, DOCX, TXT, MD); null when cancelled. */
+  'import:openFile': () => ImportFile | null
+  /** Reads a dropped / known file path the same way. */
+  'import:readPath': (path: string) => ImportFile
+  /** Writes a reviewed bundle into the open world (and the active campaign for quests). */
+  'import:apply': (bundle: ImportBundle) => BundleApplyResult
+  /** Saves a bundle as .rforge.json (e.g. to share an analyzed document). */
+  'import:saveBundle': (bundle: ImportBundle) => boolean
+
+  /** Optional Claude API analysis (opt-in, the DM's own key). */
+  'ai:status': () => AiStatus
+  'ai:setKey': (key: string | null) => AiStatus
+  'ai:analyze': (text: string, label: string) => AiAnalysis
+  'ai:cancel': () => void
 
   /** Creates a world folder and opens its World Hub. */
   'world:create': (args: { parentDir: string; name: string }) => WorldSession
@@ -164,6 +181,25 @@ export interface IpcContract {
 
 export type PortraitOwner = 'creature' | 'character'
 
+export type ImportFile =
+  | { kind: 'bundle'; fileName: string; bundle: ImportBundle; warnings: string[] }
+  | { kind: 'document'; fileName: string; blocks: DocBlock[] }
+  /** PDF bytes: text is extracted in the renderer with pdf.js. */
+  | { kind: 'pdf'; fileName: string; data: Uint8Array }
+
+export interface AiStatus {
+  hasKey: boolean
+  /** False when the OS can't encrypt it: the key is kept for this session only. */
+  persisted: boolean
+  model: string
+}
+
+export interface AiAnalysis {
+  bundle: ImportBundle
+  warnings: string[]
+  usage: { inputTokens: number; outputTokens: number }
+}
+
 export type IpcChannel = keyof IpcContract
 export type IpcArgs<C extends IpcChannel> = Parameters<IpcContract[C]>
 export type IpcResult<C extends IpcChannel> = Awaited<ReturnType<IpcContract[C]>>
@@ -174,6 +210,19 @@ export interface RealmForgeApi {
     info(): Promise<IpcResult<'app:info'>>
     /** Absolute path of a dropped File (Electron `webUtils.getPathForFile`). */
     pathForFile(file: File): string
+    copyText(text: string): Promise<void>
+  }
+  importer: {
+    openFile(): Promise<ImportFile | null>
+    readPath(path: string): Promise<ImportFile>
+    apply(bundle: ImportBundle): Promise<BundleApplyResult>
+    saveBundle(bundle: ImportBundle): Promise<boolean>
+  }
+  ai: {
+    status(): Promise<AiStatus>
+    setKey(key: string | null): Promise<AiStatus>
+    analyze(text: string, label: string): Promise<AiAnalysis>
+    cancel(): Promise<void>
   }
   world: {
     create(args: { parentDir: string; name: string }): Promise<WorldSession>

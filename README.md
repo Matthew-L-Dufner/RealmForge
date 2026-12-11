@@ -41,6 +41,15 @@ node node_modules/electron/install.js
 - **Random Tables**: weighted entries on any die, paste import from books or CSV, nested rolls (`{2d6} goblins`, `{@Weather}`), and a table roller drawer reachable from anywhere.
 - **Loot & XP**: a party stash with an even coin splitter, per-character coins, items with owners, value and attunement (3 slots), and XP or milestone levelling. Every XP award is logged and can be undone.
 - **Encounter zones**: draw polygons on a map (`Z`), colour them, link a random table and roll it from the zone.
+- **Import** (top bar, `Ctrl+K`, or Settings): drop in a PDF, Word (`.docx`), text or markdown file. RealmForge finds the following, and you review every entry (change its kind, rename it, edit it, untick it) before anything is added:
+  - NPCs and roleplay notes
+  - 2014 and 2024 stat blocks
+  - quests with stages, rewards and XP
+  - locations, factions, lore, shops with price lists, magic items
+  - random tables
+
+  Names you already have are unticked, and names in the text become `[[links]]`. Analysis runs offline. For loosely written notes, an optional **Analyze with Claude** button uses your own Anthropic API key, which is stored encrypted and used only when you click.
+- **Build with Claude chat**: copy the RealmForge prompt into a Claude conversation and ask for a town, a dungeon, a cast of NPCs or a quest line. Claude answers with a `.rforge.json` bundle: an SVG map with linked pins and encounter zones, plus the wiki pages, NPCs, quests and tables it refers to. Import the bundle in one step. See [docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md).
 
 ## Licenses
 
