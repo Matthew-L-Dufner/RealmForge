@@ -1,14 +1,15 @@
-import { History, Pencil, RotateCcw, Save, Trash2 } from 'lucide-react'
+import { ArrowRight, GitBranch, History, Pencil, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { formatDate, formatTime, minutesToDate, type CalendarConfig } from '@shared/calendar'
 import type { CampaignSaveInfo } from '@shared/domain'
 import { usePastLock } from '../../stores/pastLock'
 import { useTimeTravel } from '../../stores/timeTravel'
+import { useUi } from '../../stores/uiStore'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { SaveFirstDialog } from './SaveFirstDialog'
 
-const kb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
+export const kb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 
 /** Calendar page: recorded history and named saves of the campaign. */
 export function TimelinePanel({ cal, minutes }: { cal: CalendarConfig; minutes: number }) {
@@ -28,11 +29,18 @@ export function TimelinePanel({ cal, minutes }: { cal: CalendarConfig; minutes: 
   }, [minutes, past])
 
   const first = info?.checkpoints[0]
+  const saves = info?.saves.filter((s) => s.kind === 'manual') ?? []
+  const autosaves = (info?.saves.length ?? 0) - saves.length
   return (
     <section className="rounded-xl border border-border bg-card/60 p-5" data-testid="timeline-panel">
-      <h2 className="mb-1 flex items-center gap-2 font-display text-base font-semibold">
-        <History className="size-4 text-primary" /> Timeline & saved states
-      </h2>
+      <div className="mb-1 flex items-center gap-2">
+        <h2 className="flex flex-1 items-center gap-2 font-display text-base font-semibold">
+          <History className="size-4 text-primary" /> Timeline & saved states
+        </h2>
+        <Button size="sm" variant="ghost" onClick={() => useUi.getState().setPage('saves')}>
+          All saves{autosaves > 0 ? ` & ${autosaves} autosave${autosaves === 1 ? '' : 's'}` : ''} <ArrowRight />
+        </Button>
+      </div>
       <p className="mb-3 text-sm text-muted-foreground">
         Taking the clock back shows the campaign as it was then, without changing anything. From there you can return to
         the present or revert the campaign to that time.{' '}
@@ -63,9 +71,9 @@ export function TimelinePanel({ cal, minutes }: { cal: CalendarConfig; minutes: 
         </Button>
       </form>
 
-      {info && info.saves.length > 0 ? (
+      {saves.length > 0 ? (
         <ul className="divide-y divide-border rounded-lg border border-border" data-testid="saves-list">
-          {info.saves.map((s) => (
+          {saves.map((s) => (
             <SaveRow key={s.id} save={s} when={label(s.gameTime)} busy={busy} onRestore={() => setRestoring(s)} />
           ))}
         </ul>
@@ -89,7 +97,20 @@ export function TimelinePanel({ cal, minutes }: { cal: CalendarConfig; minutes: 
   )
 }
 
-function SaveRow({ save, when, busy, onRestore }: { save: CampaignSaveInfo; when: string; busy: boolean; onRestore(): void }) {
+export function SaveRow({
+  save,
+  when,
+  busy,
+  onRestore,
+  onBranch
+}: {
+  save: CampaignSaveInfo
+  when: string
+  busy: boolean
+  onRestore(): void
+  /** Starts a new campaign from this save (Saves page). */
+  onBranch?(): void
+}) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(save.name)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -110,12 +131,17 @@ function SaveRow({ save, when, busy, onRestore }: { save: CampaignSaveInfo; when
           <div className="truncate font-medium">{save.name}</div>
         )}
         <div className="text-xs text-muted-foreground">
-          {when} · saved {new Date(save.createdAt).toLocaleString()} · {kb(save.size)}
+          {save.gameTime !== null && `${when} · `}saved {new Date(save.createdAt).toLocaleString()} · {kb(save.size)}
         </div>
       </div>
       <Button size="icon-sm" variant="ghost" aria-label="Rename" onClick={() => setEditing(true)}>
         <Pencil />
       </Button>
+      {onBranch && (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onBranch} title="Start a new campaign from this saved state">
+          <GitBranch /> Branch…
+        </Button>
+      )}
       <Button size="sm" variant="secondary" disabled={busy} onClick={onRestore}>
         <RotateCcw /> Restore…
       </Button>

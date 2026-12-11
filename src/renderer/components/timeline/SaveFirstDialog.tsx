@@ -42,7 +42,7 @@ export function SaveFirstDialog({
         <div className="grid gap-1.5">
           <Label htmlFor="save-first-name">Save the current state as</Label>
           <Input id="save-first-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus />
-          <p className="text-xs text-muted-foreground">Saved states are listed on the Calendar page and can be restored later.</p>
+          <p className="text-xs text-muted-foreground">Saved states are listed on the Saves page and can be restored later.</p>
         </div>
         <DialogFooter className="flex-wrap">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>

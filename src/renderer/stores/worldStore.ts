@@ -35,6 +35,8 @@ interface WorldState {
   /** Applies a campaign change Main already saved (no save scheduled). */
   applyCampaign(id: string, patch: CampaignPatch): void
   deleteCampaign(id: string): Promise<void>
+  /** Applies a session Main returned from another action (or reloads it when none is given). */
+  applySession(session?: WorldSession | null): Promise<void>
 }
 
 const toast = (err: unknown) => useUi.getState().toast(errorMessage(err), 'error')
@@ -234,6 +236,11 @@ export const useWorld = create<WorldState>((set, get) => {
       const session = get().session
       if (!session) return
       set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
+    },
+
+    applySession: async (session) => {
+      await apply(session === undefined ? await window.api.world.session() : session)
+      await refreshRecent()
     },
 
     deleteCampaign: async (id) => {

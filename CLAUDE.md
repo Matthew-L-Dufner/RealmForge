@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) and 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting) are complete. Phases 7–12 are planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting) and 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) are complete. Phases 8–12 are planned in `PRD.md`.
 
 ---
 
@@ -87,7 +87,9 @@ realmforge/
 │   │       ├── urlGuard.ts         # "is this one of our own pages?" (navigation + IPC sender checks)
 │   │       ├── imageInfo.ts        # PNG/JPEG/WebP/GIF/SVG dimension sniffing
 │   │       ├── bundleImporter.ts   # applyBundle(): bundle → rows in one transaction (name resolution, map images)
-│   │       ├── docxText.ts         # minimal ZIP + WordprocessingML reader → DocBlocks
+│   │       ├── zip.ts              # minimal ZIP writer/reader (CRC-32, deflate/stored, no ZIP64)
+│   │       ├── docxText.ts         # WordprocessingML reader → DocBlocks (ZIP via zip.ts)
+│   │       ├── campaignPackage.ts  # .rfcampaign export/import, duplicate/branch (campaign id remapping, used-world closure)
 │   │       ├── claudeAnalyzer.ts   # opt-in Claude API document analysis (the app's only network call)
 │   │       └── secretStore.ts      # API key encrypted with safeStorage in userData
 │   ├── preload/
@@ -102,15 +104,16 @@ realmforge/
 │   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow),
 │   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession),
 │   │   │                        #   shopStore (shop counter: trades applied from Main's results), trackerStore (runTrackerTick),
-│   │   │                        #   pastLock (past view flag, blockedInPast), timeTravel (viewAt, returnToPresent, revert, saves)
+│   │   │                        #   pastLock (past view flag, blockedInPast), timeTravel (viewAt, returnToPresent, revert, saves),
+│   │                        #   campaignFiles (export/import/duplicate/copy-to-world)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview,
 │   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,import,playerView,reference}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
-│   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, TrackerPage, SettingsPage
+│   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, TrackerPage, SavesPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
 ├── scripts/build-srd.mjs        # Regenerates src/renderer/data/srd-*.json from 5e-bits/5e-database
 └── tests/                       # Vitest
@@ -185,7 +188,16 @@ realmforge/
 * Each forward clock move goes through `timeline:advance(from, to)`: Main records a **checkpoint** of the campaign at `from` (`recordCheckpoint`: deflated JSON `CampaignSnapshot` of every campaign-scoped table plus the stash; identical consecutive states are skipped, checkpoints after `from` are dropped, at most `MAX_CHECKPOINTS`), then runs the tracker tick. The renderer flushes every campaign store first (`flushCampaignData`).
 * Taking the clock back (`advanceTime` with a negative amount, `setGameTime` to an earlier time) never changes the campaign: `useTimeTravel.viewAt(t)` asks Main for `timeline:view`. Main builds the state at `t` (`snapshotAt`: latest checkpoint ≤ t, trackers stepped and operation deadlines fired up to t) and, until `timeline:present`, an **IPC interceptor** in `handle()` answers campaign reads (`quests:list`, `pins:list`, `mapState:get`, …) from it and refuses campaign writes. The renderer reloads its stores, shows the past time on the clock and `PastBanner`; edits are refused early by `blockedInPast()` (collection stores created with `campaignScoped: true`, map state, pins/zones, trades, XP, timeline fields of `patchCampaign`), map dragging is off and the Player View keeps showing the present.
 * **Revert** (`timeline:revert`) and **restore a save** (`timeline:restore`) replace the campaign's rows in one transaction (`PRAGMA defer_foreign_keys`), dropping rows whose map or shop page was deleted since and clearing references to deleted NPCs/wiki pages; both can save the current state first (`SaveFirstDialog`). Sessions, the session log and handouts are not part of snapshots. When you add a campaign table, add it to `TABLES` in `db/timeline.ts`, the snapshot type, the interceptor's reads/blocked domains and the restore sanitising.
+* **Autosaves:** `campaign_saves.kind` is `manual` or `auto`. `timeline.autoSave()` keeps the newest `MAX_AUTOSAVES`; renaming an autosave makes it manual. Main autosaves when a live session ends (`sessions:update`), before `import:apply`, and before a revert/restore without a named save (`keepCurrent`). The renderer flushes campaign stores before ending a session.
+
 * **Game rules** (`campaigns.rules`: 3.5e / 5e / 5.5e, default 5.5e) set new encounters' difficulty rules (`rulesEdition`), the quick reference edition and the SRD picker's default. 3.5e uses the 5e tools until Phase 12.
+
+### Campaign files & portability
+* A `.rfcampaign` file is a ZIP (`services/zip.ts`) written by `services/campaignPackage.ts`: `manifest.json` (format + version, campaign fields, save and checkpoint lists, asset list), `campaign.json` (current snapshot, sessions, session log, campaign handouts), `world.json`, `saves/<id>.json`, `checkpoints/<time>.json` and `files/<world-relative path>`. Bump `CAMPAIGN_FORMAT_VERSION` on incompatible changes; `readCampaignFile` refuses newer versions.
+* Export includes the world content the campaign **uses** (`usedWorld`: pins, zones, map states, trackers, quest givers, loot pages, shops, encounter creatures, operation owners, links, shared pins pointing at the campaign's rows, then parents, world pins/zones on used maps and links out of used entries until nothing new turns up) or, optionally, the whole world.
+* Import (`importCampaignPackage`) gives the campaign and every campaign row (in the current state, every save and checkpoint) fresh UUIDs with a deep string remap (`remapIds`), so a file can be imported many times. World rows keep their ids and are inserted with `onConflictDoNothing`, so copying into a world that already has them doesn't duplicate anything; world asset files are copied only if missing, campaign files (portraits, handout images) under new names. Everything is written in one transaction (`defer_foreign_keys`); copied files are removed on failure.
+* Duplicate/branch uses the same path inside one world without world content (`duplicateCampaign`; a branch starts from a save without history). Copy/move to another world (`WorldManager.copyCampaignToWorld`) opens the target's `world.db` with `openDatabase` next to the current connection, imports and closes it; a move then deletes the source campaign. Dialogs live in Main (`campaign:export`, `campaign:importFile`, `campaign:chooseWorld`); the renderer flushes the open campaign first (`useCampaignFiles`).
+* When you add a campaign table or a world reference from campaign rows, update `TABLES`/the snapshot (timeline) **and** `usedWorld`, the id list in `importCampaignPackage` and the campaign-asset list if it stores files.
 
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.

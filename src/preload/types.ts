@@ -81,6 +81,25 @@ import type {
   ZoneRecord
 } from '../shared/domain'
 
+export interface CampaignExportOptions {
+  /** Include every map, page, NPC and table in the world, not only what the campaign uses. */
+  wholeWorld: boolean
+}
+
+export interface CampaignCopyArgs {
+  targetDir: string
+  /** Delete the campaign here once the copy is written. */
+  move: boolean
+  wholeWorld: boolean
+}
+
+export interface CampaignCopyResult {
+  campaign: CampaignInfo
+  worldName: string
+  /** This world after the copy (without the campaign, for a move). */
+  session: WorldSession
+}
+
 export interface MapImportResult {
   imported: MapRecord[]
   errors: { file: string; message: string }[]
@@ -129,6 +148,16 @@ export interface IpcContract {
   'campaign:leave': () => WorldSession
   'campaign:update': (id: string, patch: CampaignPatch) => CampaignInfo
   'campaign:delete': (id: string) => WorldSession
+  /** Writes a `.rfcampaign` file (save dialog in Main). Returns its path, or null if cancelled. */
+  'campaign:export': (id: string, opts: CampaignExportOptions) => string | null
+  /** Picks a `.rfcampaign` file and adds its campaign to the open world. null if cancelled. */
+  'campaign:importFile': () => CampaignInfo | null
+  /** Copies a campaign in the open world, whole or branched from one of its saves. */
+  'campaign:duplicate': (id: string, args: { name: string; fromSaveId?: string | null }) => CampaignInfo
+  /** Folder picker for another world; null if cancelled. Throws if the folder is not a world. */
+  'campaign:chooseWorld': () => string | null
+  /** Copies or moves a campaign (and the world content it uses) into another world folder. */
+  'campaign:copyToWorld': (id: string, args: CampaignCopyArgs) => CampaignCopyResult
 
   'maps:list': () => MapRecord[]
   'maps:get': (id: string) => MapRecord | null
@@ -349,6 +378,11 @@ export interface RealmForgeApi {
     leave(): Promise<WorldSession>
     update(id: string, patch: CampaignPatch): Promise<CampaignInfo>
     delete(id: string): Promise<WorldSession>
+    export(id: string, opts: CampaignExportOptions): Promise<string | null>
+    importFile(): Promise<CampaignInfo | null>
+    duplicate(id: string, args: { name: string; fromSaveId?: string | null }): Promise<CampaignInfo>
+    chooseWorld(): Promise<string | null>
+    copyToWorld(id: string, args: CampaignCopyArgs): Promise<CampaignCopyResult>
   }
   maps: {
     list(): Promise<MapRecord[]>

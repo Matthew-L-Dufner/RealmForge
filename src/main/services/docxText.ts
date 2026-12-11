@@ -3,45 +3,14 @@
  * (stored + deflate entries, via Node's zlib) and a WordprocessingML paragraph walker that keeps
  * heading levels, line breaks and tabs. Tables become one paragraph per row ("cell | cell").
  */
-import zlib from 'node:zlib'
+import { readZipEntry as readZip } from './zip'
 import type { DocBlock } from '../../shared/importBundle'
 
 const MAX_ENTRY_BYTES = 200 * 1024 * 1024
 
-/** Reads one file out of a ZIP archive. Returns null when it isn't there. */
+/** Reads one file out of a .docx (a ZIP archive). Returns null when it isn't there. */
 export function readZipEntry(zip: Buffer, name: string): Buffer | null {
-  // End of central directory: signature 0x06054b50 within the last 64 KiB + 22 bytes.
-  let eocd = -1
-  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 65557); i--) {
-    if (zip.readUInt32LE(i) === 0x06054b50) {
-      eocd = i
-      break
-    }
-  }
-  if (eocd < 0) throw new Error('Not a valid .docx file (no ZIP directory found).')
-  const count = zip.readUInt16LE(eocd + 10)
-  let p = zip.readUInt32LE(eocd + 16)
-  for (let n = 0; n < count; n++) {
-    if (p + 46 > zip.length || zip.readUInt32LE(p) !== 0x02014b50) throw new Error('Corrupt .docx file (bad ZIP directory).')
-    const method = zip.readUInt16LE(p + 10)
-    const compSize = zip.readUInt32LE(p + 20)
-    const size = zip.readUInt32LE(p + 24)
-    const nameLen = zip.readUInt16LE(p + 28)
-    const extraLen = zip.readUInt16LE(p + 30)
-    const commentLen = zip.readUInt16LE(p + 32)
-    const local = zip.readUInt32LE(p + 42)
-    const entryName = zip.toString('utf8', p + 46, p + 46 + nameLen)
-    p += 46 + nameLen + extraLen + commentLen
-    if (entryName !== name) continue
-    if (size > MAX_ENTRY_BYTES) throw new Error('The document is too large to import.')
-    if (zip.readUInt32LE(local) !== 0x04034b50) throw new Error('Corrupt .docx file (bad ZIP entry).')
-    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
-    const data = zip.subarray(start, start + compSize)
-    if (method === 0) return Buffer.from(data)
-    if (method === 8) return zlib.inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES })
-    throw new Error(`Unsupported ZIP compression method ${method}.`)
-  }
-  return null
+  return readZip(zip, name, '.docx file', MAX_ENTRY_BYTES)
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }

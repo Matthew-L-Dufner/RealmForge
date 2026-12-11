@@ -1,0 +1,469 @@
+/**
+ * Campaign packages: a whole campaign (its rows, sessions, handouts, saves and timeline) plus the
+ * world content it uses, as one `.rfcampaign` file (a ZIP) or in memory. The same importer
+ * duplicates a campaign, branches one from a saved state, copies or moves one to another world,
+ * and imports a file into the open world.
+ *
+ * Importing gives every campaign row a new id (by replacing each old id wherever it appears,
+ * including rich-text links and the snapshots inside saves), so a package can be imported into
+ * the world it came from as often as needed. World rows keep their ids: a map, wiki page or NPC
+ * that's already in the target world is used as it is, anything else is added.
+ */
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { eq, isNull, sql } from 'drizzle-orm'
+import type {
+  CampaignInfo,
+  CampaignSaveInfo,
+  CampaignSnapshot,
+  CreatureRecord,
+  HandoutRecord,
+  MapRecord,
+  PinRecord,
+  RandomTableRecord,
+  SessionLogRecord,
+  SessionRecord,
+  SnapshotLink,
+  WikiPageRecord,
+  ZoneRecord
+} from '../../shared/domain'
+import type { WorldDb } from '../db/client'
+import * as repo from '../db/repo'
+import {
+  campaigns,
+  creatures,
+  entityLinks,
+  handouts,
+  mapPins,
+  mapZones,
+  maps,
+  randomTables,
+  sessionLog,
+  sessions,
+  wikiPages
+} from '../db/schema'
+import * as timeline from '../db/timeline'
+import { ASSET_FOLDERS, resolveAssetPath } from './assetStore'
+import { listZipEntries, readZipEntry, writeZip, type ZipInput } from './zip'
+
+export const CAMPAIGN_FILE_EXTENSION = '.rfcampaign'
+export const CAMPAIGN_FORMAT = 'realmforge-campaign'
+export const CAMPAIGN_FORMAT_VERSION = 1
+
+export interface PackageManifest {
+  format: typeof CAMPAIGN_FORMAT
+  version: number
+  exportedAt: number
+  world: { id: string; name: string }
+  campaign: Pick<CampaignInfo, 'id' | 'name' | 'description' | 'xpMode' | 'calendar' | 'gameTime' | 'rules' | 'stashCoins' | 'createdAt'>
+  /** True when the whole world was included, not only what the campaign uses. */
+  wholeWorld: boolean
+  saves: Pick<CampaignSaveInfo, 'id' | 'name' | 'kind' | 'gameTime' | 'createdAt'>[]
+  checkpoints: number[]
+  /** World-relative asset paths stored under `files/`. */
+  assets: string[]
+}
+
+export interface CampaignContent {
+  snapshot: CampaignSnapshot
+  sessions: SessionRecord[]
+  sessionLog: SessionLogRecord[]
+  /** The campaign's own handouts. */
+  handouts: HandoutRecord[]
+}
+
+export interface WorldContent {
+  maps: MapRecord[]
+  pins: PinRecord[]
+  zones: ZoneRecord[]
+  wiki: WikiPageRecord[]
+  creatures: CreatureRecord[]
+  tables: RandomTableRecord[]
+  /** World handouts (whole-world packages only). */
+  handouts: HandoutRecord[]
+  /** Link index rows of the included world entries. */
+  links: SnapshotLink[]
+}
+
+export interface CampaignPackage {
+  manifest: PackageManifest
+  content: CampaignContent
+  world: WorldContent
+  saves: { id: string; name: string; kind: CampaignSaveInfo['kind']; gameTime: number | null; createdAt: number; snapshot: CampaignSnapshot }[]
+  checkpoints: { gameTime: number; snapshot: CampaignSnapshot }[]
+  /** Bytes of an asset by its world-relative path, or null when it's missing. */
+  asset(rel: string): Buffer | null
+}
+
+export interface BuildOptions {
+  /** Include every map, wiki page, NPC, table and world handout, not only what the campaign uses. */
+  wholeWorld?: boolean
+  /** Use this save's state instead of the current one (branching). */
+  fromSaveId?: string | null
+  /** Include saves and timeline checkpoints (default true). */
+  history?: boolean
+  /** Leave world content out (duplicating inside the same world). */
+  noWorld?: boolean
+}
+
+const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], links: [] })
+
+/* --------------------------------- build --------------------------------- */
+
+/** Which world rows a campaign uses: everything its snapshots point at, plus what those point at. */
+function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[]): WorldContent {
+  const ids = { map: new Set<string>(), wiki: new Set<string>(), creature: new Set<string>(), table: new Set<string>() }
+  const add = (kind: string | null | undefined, id: string | null | undefined) => {
+    if (!kind || !id) return
+    if (kind === 'map' || kind === 'wiki' || kind === 'creature' || kind === 'table') ids[kind].add(id)
+  }
+  for (const s of snapshots) {
+    for (const p of s.pins) {
+      add('map', p.mapId)
+      add('map', p.linkedMapId)
+      add(p.entityKind, p.entityId)
+    }
+    for (const z of s.zones) {
+      add('map', z.mapId)
+      add('table', z.randomTableId)
+    }
+    for (const m of s.mapStates) add('map', m.mapId)
+    for (const t of s.trackers) {
+      add('map', t.mapId)
+      add('creature', t.creatureId)
+    }
+    for (const q of s.quests) add('creature', q.giverId)
+    for (const l of s.loot) add('wiki', l.wikiId)
+    for (const x of s.shopStates) add('wiki', x.shopId)
+    for (const x of s.shopTransactions) add('wiki', x.shopId)
+    for (const e of s.encounters) for (const c of e.combatants) if (c.kind === 'creature') add('creature', c.refId)
+    for (const o of s.operations) add(o.ownerKind, o.ownerId)
+    for (const l of s.links) add(l.toKind, l.toId)
+  }
+
+  const allMaps = new Map(db.select().from(maps).all().map((m) => [m.id, m]))
+  const allWiki = new Map(db.select().from(wikiPages).all().map((w) => [w.id, w]))
+  const worldPins = db.select().from(mapPins).where(isNull(mapPins.campaignId)).all()
+  const worldZones = db.select().from(mapZones).where(isNull(mapZones.campaignId)).all()
+  const worldLinks = db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
+
+  // A shared pin that points at one of the campaign's quests, PCs or encounters puts its map in use.
+  const own = new Set(snapshots.flatMap((s) => [...s.quests, ...s.characters, ...s.encounters].map((r) => r.id)))
+  for (const p of worldPins) if (p.entityId && own.has(p.entityId)) add('map', p.mapId)
+
+  // Expand until nothing new turns up: parent maps and pages, world pins and zones on used
+  // maps, and links out of used world entries.
+  for (let changed = true; changed; ) {
+    const before = ids.map.size + ids.wiki.size + ids.creature.size + ids.table.size
+    for (const id of [...ids.map]) add('map', allMaps.get(id)?.parentMapId)
+    for (const id of [...ids.wiki]) add('wiki', allWiki.get(id)?.parentId)
+    for (const p of worldPins) {
+      if (!ids.map.has(p.mapId)) continue
+      add('map', p.linkedMapId)
+      add(p.entityKind, p.entityId)
+    }
+    for (const z of worldZones) if (ids.map.has(z.mapId)) add('table', z.randomTableId)
+    for (const l of worldLinks) if ((ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId)) add(l.toKind, l.toId)
+    changed = ids.map.size + ids.wiki.size + ids.creature.size + ids.table.size !== before
+  }
+
+  const pick = <T extends { id: string }>(rows: T[], set: Set<string>) => rows.filter((r) => set.has(r.id))
+  return {
+    maps: pick([...allMaps.values()], ids.map),
+    wiki: pick([...allWiki.values()], ids.wiki),
+    creatures: pick(db.select().from(creatures).all(), ids.creature),
+    tables: pick(db.select().from(randomTables).all(), ids.table),
+    pins: worldPins.filter((p) => ids.map.has(p.mapId)),
+    zones: worldZones.filter((z) => ids.map.has(z.mapId)),
+    handouts: [],
+    links: worldLinks.filter((l) => (ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId))
+  }
+}
+
+function wholeWorld(db: WorldDb): WorldContent {
+  return {
+    maps: db.select().from(maps).all(),
+    wiki: db.select().from(wikiPages).all(),
+    creatures: db.select().from(creatures).all(),
+    tables: db.select().from(randomTables).all(),
+    pins: db.select().from(mapPins).where(isNull(mapPins.campaignId)).all(),
+    zones: db.select().from(mapZones).where(isNull(mapZones.campaignId)).all(),
+    handouts: db.select().from(handouts).where(isNull(handouts.campaignId)).all(),
+    links: db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
+  }
+}
+
+/** Reads a campaign (and the world content it uses) from a world database. */
+export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: string, opts: BuildOptions = {}): CampaignPackage {
+  const campaign = repo.getCampaign(db, campaignId)
+  if (!campaign) throw new Error('That campaign no longer exists')
+  const world = repo.getWorldRow(db)!
+  const history = opts.history ?? true
+
+  let snapshot = timeline.captureSnapshot(db, campaignId)
+  if (opts.fromSaveId) {
+    const save = timeline.readSave(db, campaignId, opts.fromSaveId)
+    if (!save) throw new Error('That saved state no longer exists')
+    snapshot = save.snapshot
+  }
+  const content: CampaignContent = {
+    snapshot,
+    sessions: db.select().from(sessions).where(eq(sessions.campaignId, campaignId)).all(),
+    sessionLog: db.select().from(sessionLog).where(eq(sessionLog.campaignId, campaignId)).all(),
+    handouts: db.select().from(handouts).where(eq(handouts.campaignId, campaignId)).all()
+  }
+  const saves = history
+    ? timeline.listSaves(db, campaignId).map((s) => ({ ...s, snapshot: timeline.readSave(db, campaignId, s.id)!.snapshot }))
+    : []
+  const checkpoints = history ? timeline.readCheckpoints(db, campaignId) : []
+  const allSnapshots = [snapshot, ...saves.map((s) => s.snapshot), ...checkpoints.map((c) => c.snapshot)]
+  const worldContent = opts.noWorld ? emptyWorld() : opts.wholeWorld ? wholeWorld(db) : usedWorld(db, allSnapshots)
+
+  const assets = new Set<string>()
+  for (const m of worldContent.maps) assets.add(m.imagePath)
+  for (const c of worldContent.creatures) if (c.portraitPath) assets.add(c.portraitPath)
+  for (const h of [...worldContent.handouts, ...content.handouts]) if (h.imagePath) assets.add(h.imagePath)
+  for (const s of allSnapshots) for (const c of s.characters) if (c.portraitPath) assets.add(c.portraitPath)
+
+  return {
+    manifest: {
+      format: CAMPAIGN_FORMAT,
+      version: CAMPAIGN_FORMAT_VERSION,
+      exportedAt: Date.now(),
+      world: { id: world.id, name: world.name },
+      campaign: {
+        id: campaign.id,
+        name: campaign.name,
+        description: campaign.description,
+        xpMode: campaign.xpMode,
+        calendar: campaign.calendar,
+        gameTime: opts.fromSaveId ? snapshot.gameTime : campaign.gameTime,
+        rules: campaign.rules,
+        stashCoins: snapshot.stashCoins,
+        createdAt: campaign.createdAt
+      },
+      wholeWorld: !!opts.wholeWorld,
+      saves: saves.map(({ snapshot: _s, ...info }) => ({ id: info.id, name: info.name, kind: info.kind, gameTime: info.gameTime, createdAt: info.createdAt })),
+      checkpoints: checkpoints.map((c) => c.gameTime),
+      assets: [...assets].sort()
+    },
+    content,
+    world: worldContent,
+    saves: saves.map((s) => ({ id: s.id, name: s.name, kind: s.kind, gameTime: s.gameTime, createdAt: s.createdAt, snapshot: s.snapshot })),
+    checkpoints,
+    asset: (rel) => {
+      const abs = resolveAssetPath(worldDir, rel)
+      return abs && fs.existsSync(abs) ? fs.readFileSync(abs) : null
+    }
+  }
+}
+
+/* ------------------------------ file format ------------------------------ */
+
+const json = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8')
+const isAssetPath = (rel: unknown): rel is string =>
+  typeof rel === 'string' && (ASSET_FOLDERS as readonly string[]).includes(rel.split('/')[0] ?? '') && !rel.split('/').includes('..')
+
+/** Writes a package as a `.rfcampaign` file. Missing asset files are skipped. */
+export function writeCampaignFile(pkg: CampaignPackage, dest: string, worldDir: string): void {
+  const entries: ZipInput[] = [
+    { name: 'manifest.json', data: json(pkg.manifest) },
+    { name: 'campaign.json', data: json(pkg.content) },
+    { name: 'world.json', data: json(pkg.world) },
+    ...pkg.saves.map((s) => ({ name: `saves/${s.id}.json`, data: json(s.snapshot) })),
+    ...pkg.checkpoints.map((c) => ({ name: `checkpoints/${c.gameTime}.json`, data: json(c.snapshot) }))
+  ]
+  for (const rel of pkg.manifest.assets) {
+    const abs = resolveAssetPath(worldDir, rel)
+    if (abs && fs.existsSync(abs)) entries.push({ name: `files/${rel}`, file: abs, store: true })
+  }
+  const tmp = `${dest}.part`
+  writeZip(tmp, entries)
+  fs.renameSync(tmp, dest)
+}
+
+/** Reads a `.rfcampaign` file. Throws when it isn't one. */
+export function readCampaignFile(file: string): CampaignPackage {
+  const zip = fs.readFileSync(file)
+  const what = 'RealmForge campaign file'
+  const read = (name: string) => {
+    const buf = readZipEntry(zip, name, what)
+    if (!buf) throw new Error(`Not a valid ${what} (${name} is missing).`)
+    return JSON.parse(buf.toString('utf8')) as unknown
+  }
+  const manifest = read('manifest.json') as PackageManifest
+  if (manifest?.format !== CAMPAIGN_FORMAT) throw new Error(`Not a ${what}.`)
+  if (typeof manifest.version !== 'number' || manifest.version > CAMPAIGN_FORMAT_VERSION) {
+    throw new Error('This campaign file was made by a newer version of RealmForge. Update the app to import it.')
+  }
+  const content = read('campaign.json') as CampaignContent
+  const world = { ...emptyWorld(), ...(read('world.json') as Partial<WorldContent>) }
+  const names = new Set(listZipEntries(zip, what))
+  const saves = (Array.isArray(manifest.saves) ? manifest.saves : [])
+    .filter((s) => names.has(`saves/${s.id}.json`))
+    .map((s) => ({ ...s, snapshot: read(`saves/${s.id}.json`) as CampaignSnapshot }))
+  const checkpoints = (Array.isArray(manifest.checkpoints) ? manifest.checkpoints : [])
+    .filter((t) => Number.isFinite(t) && names.has(`checkpoints/${t}.json`))
+    .map((t) => ({ gameTime: t, snapshot: read(`checkpoints/${t}.json`) as CampaignSnapshot }))
+  for (const key of ['quests', 'characters', 'encounters', 'loot', 'pins', 'zones'] as const) {
+    if (!Array.isArray(content?.snapshot?.[key])) throw new Error(`Not a valid ${what} (campaign data is damaged).`)
+  }
+  return {
+    manifest: { ...manifest, assets: (manifest.assets ?? []).filter(isAssetPath) },
+    content: { snapshot: content.snapshot, sessions: content.sessions ?? [], sessionLog: content.sessionLog ?? [], handouts: content.handouts ?? [] },
+    world,
+    saves,
+    checkpoints,
+    asset: (rel) => (isAssetPath(rel) ? readZipEntry(zip, `files/${rel}`, what) : null)
+  }
+}
+
+/* -------------------------------- import -------------------------------- */
+
+/** Replaces every string equal to a key of `map` (ids, asset paths) anywhere in `value`. */
+export function remapIds<T>(value: T, map: Map<string, string>): T {
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return map.get(v) ?? v
+    if (Array.isArray(v)) return v.map(walk)
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {}
+      for (const [k, x] of Object.entries(v)) out[k] = walk(x)
+      return out
+    }
+    return v
+  }
+  return walk(value) as T
+}
+
+function uniqueName(db: WorldDb, name: string): string {
+  const taken = new Set(repo.listCampaigns(db).map((c) => c.name.toLowerCase()))
+  const base = name.trim() || 'Imported campaign'
+  if (!taken.has(base.toLowerCase())) return base
+  for (let n = 2; ; n++) if (!taken.has(`${base} (${n})`.toLowerCase())) return `${base} (${n})`
+}
+
+export interface ImportOptions {
+  /** Name of the new campaign (made unique in the target world). Defaults to the package's. */
+  name?: string
+}
+
+/**
+ * Adds a packaged campaign to a world as a new campaign. Asset files are copied into
+ * `worldDir` first (campaign-only files get new names, so copies never share one), then every
+ * row is written in one transaction.
+ */
+export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: CampaignPackage, opts: ImportOptions = {}): CampaignInfo {
+  const world = repo.getWorldRow(db)
+  if (!world) throw new Error('World row missing')
+  const { manifest, content } = pkg
+
+  // New ids for everything that belongs to the campaign, in every state it was saved in.
+  const ids = new Map<string, string>([
+    [manifest.campaign.id, randomUUID()],
+    [manifest.world.id, world.id]
+  ])
+  const fresh = (id: unknown) => {
+    if (typeof id === 'string' && !ids.has(id)) ids.set(id, randomUUID())
+  }
+  const snapshots = [content.snapshot, ...pkg.saves.map((s) => s.snapshot), ...pkg.checkpoints.map((c) => c.snapshot)]
+  for (const s of snapshots) {
+    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones'] as const) {
+      for (const row of (s[key] ?? []) as { id: string }[]) fresh(row.id)
+    }
+  }
+  for (const r of [...content.sessions, ...content.sessionLog, ...content.handouts]) fresh(r.id)
+
+  // Campaign-only files (portraits, handout images) are copied under new names.
+  const campaignAssets = new Set<string>()
+  for (const s of snapshots) for (const c of s.characters ?? []) if (c.portraitPath) campaignAssets.add(c.portraitPath)
+  for (const h of content.handouts) if (h.imagePath) campaignAssets.add(h.imagePath)
+  const written: string[] = []
+  const copy = (from: string, to: string) => {
+    const abs = resolveAssetPath(worldDir, to)
+    if (!abs || !isAssetPath(to)) return
+    if (fs.existsSync(abs)) return
+    const data = pkg.asset(from)
+    if (!data) return
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.writeFileSync(abs, data)
+    written.push(abs)
+  }
+  try {
+    for (const rel of campaignAssets) {
+      if (!isAssetPath(rel)) continue
+      const next = `${rel.split('/')[0]}/${randomUUID()}${path.extname(rel).toLowerCase()}`
+      ids.set(rel, next)
+      copy(rel, next)
+    }
+    const worldAssets = [
+      ...pkg.world.maps.map((m) => m.imagePath),
+      ...pkg.world.creatures.map((c) => c.portraitPath),
+      ...pkg.world.handouts.map((h) => h.imagePath)
+    ]
+    for (const rel of worldAssets) if (rel && isAssetPath(rel) && !campaignAssets.has(rel)) copy(rel, rel)
+
+    const campaignId = ids.get(manifest.campaign.id)!
+    const w = remapIds(pkg.world, ids)
+    const c = remapIds(content, ids)
+    return db.transaction((tx) => {
+      tx.run(sql`PRAGMA defer_foreign_keys = ON`)
+      const insert = (table: Parameters<typeof tx.insert>[0], rows: unknown[]) => {
+        for (let i = 0; i < rows.length; i += 100) tx.insert(table).values(rows.slice(i, i + 100) as never).onConflictDoNothing().run()
+      }
+      const worldRow = <T extends object>(r: T) => ({ ...r, worldId: world.id })
+      insert(maps, w.maps.map(worldRow))
+      insert(wikiPages, w.wiki.map(worldRow))
+      insert(creatures, w.creatures.map(worldRow))
+      insert(randomTables, w.tables.map(worldRow))
+      const mapIds = new Set(tx.select({ id: maps.id }).from(maps).all().map((r) => r.id))
+      insert(
+        mapPins,
+        w.pins.filter((p) => mapIds.has(p.mapId)).map((p) => ({ ...p, campaignId: null, linkedMapId: p.linkedMapId && mapIds.has(p.linkedMapId) ? p.linkedMapId : null }))
+      )
+      insert(mapZones, w.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId: null })))
+      insert(handouts, w.handouts.map((h) => ({ ...worldRow(h), campaignId: null })))
+      insert(entityLinks, w.links.map((l) => ({ ...l, campaignId: null })))
+
+      const now = Date.now()
+      tx.insert(campaigns)
+        .values({
+          id: campaignId,
+          worldId: world.id,
+          name: uniqueName(tx, opts.name ?? manifest.campaign.name),
+          description: manifest.campaign.description ?? '',
+          xpMode: manifest.campaign.xpMode ?? 'xp',
+          calendar: manifest.campaign.calendar ?? null,
+          rules: manifest.campaign.rules ?? '5.5e',
+          gameTime: manifest.campaign.gameTime ?? null,
+          lastOpenedAt: null,
+          createdAt: now,
+          updatedAt: now
+        })
+        .run()
+      timeline.restoreSnapshot(tx, campaignId, { ...c.snapshot, gameTime: manifest.campaign.gameTime ?? null })
+      insert(sessions, c.sessions.map((s) => ({ ...s, campaignId })))
+      insert(sessionLog, c.sessionLog.map((l) => ({ ...l, campaignId })))
+      insert(handouts, c.handouts.map((h) => ({ ...h, worldId: world.id, campaignId })))
+      for (const s of pkg.saves) {
+        timeline.insertSave(tx, campaignId, s.name, remapIds({ ...s.snapshot, gameTime: s.gameTime }, ids), s.kind === 'auto' ? 'auto' : 'manual', s.createdAt)
+      }
+      for (const cp of pkg.checkpoints) timeline.insertCheckpoint(tx, campaignId, cp.gameTime, remapIds(cp.snapshot, ids))
+      return repo.getCampaign(tx, campaignId)!
+    })
+  } catch (err) {
+    for (const f of written) fs.rmSync(f, { force: true })
+    throw err
+  }
+}
+
+/** Copies a campaign inside its own world (duplicate, or branch from a saved state). */
+export function duplicateCampaign(
+  db: WorldDb,
+  worldDir: string,
+  campaignId: string,
+  opts: { name: string; fromSaveId?: string | null }
+): CampaignInfo {
+  const pkg = buildCampaignPackage(db, worldDir, campaignId, { noWorld: true, fromSaveId: opts.fromSaveId, history: !opts.fromSaveId })
+  return importCampaignPackage(db, worldDir, pkg, { name: opts.name })
+}

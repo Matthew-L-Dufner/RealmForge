@@ -1,0 +1,1 @@
+ALTER TABLE `campaign_saves` ADD `kind` text DEFAULT 'manual' NOT NULL;

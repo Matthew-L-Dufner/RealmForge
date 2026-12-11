@@ -26,6 +26,7 @@ import { PartyPage } from './pages/PartyPage'
 import { QuestsPage } from './pages/QuestsPage'
 import { TablesPage } from './pages/TablesPage'
 import { CalendarPage } from './pages/CalendarPage'
+import { SavesPage } from './pages/SavesPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -79,6 +80,7 @@ function Shell() {
           {page === 'calendar' && <CalendarPage />}
           {page === 'sessions' && <SessionsPage />}
           {page === 'tracker' && <TrackerPage />}
+          {page === 'saves' && <SavesPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}

@@ -28,6 +28,7 @@ import { appendLogToRecap, clockTime, endPatch, realDuration, startPatch } from 
 import { cn } from '../lib/utils'
 import { useSessions } from '../stores/codexStores'
 import { useGameClock } from '../stores/gameClock'
+import { flushCampaignData } from '../stores/trackerStore'
 import { currentGameTime, useSessionLog } from '../stores/sessionLogStore'
 import { useActiveCampaign } from '../stores/worldStore'
 
@@ -148,7 +149,9 @@ function SessionEditor({ session: s }: { session: SessionRecord }) {
     await useSessions.getState().load()
     setTab('log')
   }
-  const end = () => {
+  const end = async () => {
+    // Main autosaves the campaign when a live session ends: save pending edits first.
+    await flushCampaignData()
     set(endPatch(Date.now(), currentGameTime() ?? clock?.minutes ?? null), true)
     setTab('recap')
   }

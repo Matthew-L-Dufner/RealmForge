@@ -951,10 +951,13 @@ export interface PastView {
   stashCoins: Coins
 }
 
+export type SaveKind = 'manual' | 'auto'
+
 export interface CampaignSaveInfo {
   id: string
   campaignId: string
   name: string
+  kind: SaveKind
   gameTime: number | null
   size: number
   createdAt: number

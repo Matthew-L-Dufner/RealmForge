@@ -1,7 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
-import { connection } from '../db/client'
+import { connection, openDatabase } from '../db/client'
+import {
+  buildCampaignPackage,
+  duplicateCampaign,
+  importCampaignPackage,
+  readCampaignFile,
+  writeCampaignFile
+} from './campaignPackage'
 import { deleteAssetFile } from './assetStore'
 import * as repo from '../db/repo'
 import { ASSET_FOLDERS } from './assetStore'
@@ -184,6 +191,60 @@ export class WorldManager {
     )
     this.writeRecent(recent)
     return session
+  }
+
+  /* --------------------------- saves & portability ------------------------ */
+
+  /** Writes a `.rfcampaign` file: the campaign, its history and the world content it uses (or the whole world). */
+  exportCampaign(id: string, dest: string, opts: { wholeWorld?: boolean } = {}): string {
+    const dir = this.requireDir()
+    const pkg = buildCampaignPackage(connection.db, dir, id, { wholeWorld: opts.wholeWorld })
+    writeCampaignFile(pkg, dest, dir)
+    return dest
+  }
+
+  /** Adds the campaign in a `.rfcampaign` file to the open world, as a new campaign. */
+  importCampaignFile(file: string): CampaignInfo {
+    const dir = this.requireDir()
+    return importCampaignPackage(connection.db, dir, readCampaignFile(file))
+  }
+
+  /** Copies a campaign inside the open world, either whole or branched from one of its saves. */
+  duplicateCampaign(id: string, opts: { name: string; fromSaveId?: string | null }): CampaignInfo {
+    return duplicateCampaign(connection.db, this.requireDir(), id, opts)
+  }
+
+  /**
+   * Copies (or moves) a campaign into another world folder, with the world content it uses.
+   * The other world is opened next to the current one only for the copy.
+   */
+  copyCampaignToWorld(
+    id: string,
+    targetDir: string,
+    opts: { move?: boolean; wholeWorld?: boolean } = {}
+  ): { campaign: CampaignInfo; worldName: string; session: WorldSession } {
+    const dir = this.requireDir()
+    if (path.resolve(targetDir) === path.resolve(dir)) throw new Error('That is the world that is open now. Choose another world.')
+    if (!isWorldFolder(targetDir)) throw new Error(`No ${WORLD_DB_FILE} found in ${targetDir}`)
+    const pkg = buildCampaignPackage(connection.db, dir, id, { wholeWorld: opts.wholeWorld })
+    upgradeLegacyFolder(targetDir)
+    const target = openDatabase(path.join(targetDir, WORLD_DB_FILE))
+    let campaign: CampaignInfo
+    let worldName: string
+    try {
+      for (const folder of ASSET_FOLDERS) fs.mkdirSync(path.join(targetDir, folder), { recursive: true })
+      worldName = repo.ensureWorldRow(target.db, path.basename(targetDir)).name
+      campaign = importCampaignPackage(target.db, targetDir, pkg)
+    } finally {
+      try {
+        target.sqlite.pragma('wal_checkpoint(TRUNCATE)')
+      } catch {
+        /* closing anyway */
+      }
+      target.sqlite.close()
+    }
+    const session = opts.move ? this.deleteCampaign(id) : this.session()!
+    return { campaign, worldName, session }
   }
 
   /* ---------------------------- recent list ----------------------------- */
