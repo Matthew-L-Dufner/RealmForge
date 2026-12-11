@@ -3,12 +3,15 @@ import type { MapPatch, MapRecord, PinCategory, PinPatch, PinRecord, ZonePatch, 
 import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
+import type { FogBrush } from '../lib/fog'
 import type { Vec } from '../lib/mapMath'
 import { errorMessage } from '../lib/utils'
+import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
-export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone'
+/** `tracker` places NPC/monster tokens; `path` adds patrol waypoints to `pathTrackerId`. */
+export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party' | 'tracker' | 'path'
 
 export interface ViewState {
   scale: number
@@ -29,10 +32,16 @@ interface MapState {
   /** Encounter zones on the active map. */
   zones: ZoneRecord[]
   tool: MapTool
+  /** Tracker whose patrol path the `path` tool edits. */
+  pathTrackerId: string | null
   newPinCategory: PinCategory
   showWalls: boolean
   /** Remembered zoom/pan per map for the session. */
   views: Record<string, ViewState>
+  /** Fog tool options. `fogRadius` is in screen pixels. */
+  fogMode: 'reveal' | 'hide'
+  fogBrush: FogBrush
+  fogRadius: number
 
   load(): Promise<void>
   reset(): void
@@ -43,9 +52,12 @@ interface MapState {
   updateMap(id: string, patch: MapPatch): void
   deleteMap(id: string): Promise<void>
   setTool(tool: MapTool): void
+  /** Starts adding patrol waypoints to a tracker by clicking the map. */
+  editPath(trackerId: string): void
   setNewPinCategory(category: PinCategory): void
   toggleWalls(): void
   setView(mapId: string, view: ViewState): void
+  setFogOptions(patch: Partial<Pick<MapState, 'fogMode' | 'fogBrush' | 'fogRadius'>>): void
 
   createPin(x: number, y: number): Promise<PinRecord | null>
   /** Optimistic update; `immediate` bypasses the debounce (e.g. drag end). */
@@ -74,9 +86,13 @@ export const useMaps = create<MapState>((set, get) => {
     pins: [],
     zones: [],
     tool: 'select',
+    pathTrackerId: null,
     newPinCategory: 'location',
     showWalls: false,
     views: {},
+    fogMode: 'reveal',
+    fogBrush: 'rect',
+    fogRadius: 40,
 
     load: async () => {
       const maps = await window.api.maps.list()
@@ -86,7 +102,7 @@ export const useMaps = create<MapState>((set, get) => {
       if (first) await get().selectMap(first.id)
     },
 
-    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', views: {} }),
+    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', pathTrackerId: null, views: {} }),
 
     flushAll: async () => {
       await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
@@ -142,14 +158,16 @@ export const useMaps = create<MapState>((set, get) => {
       }
     },
 
-    setTool: (tool) => set({ tool }),
+    setTool: (tool) => set({ tool, pathTrackerId: tool === 'path' ? get().pathTrackerId : null }),
+    editPath: (trackerId) => set({ tool: 'path', pathTrackerId: trackerId }),
     setNewPinCategory: (newPinCategory) => set({ newPinCategory }),
     toggleWalls: () => set({ showWalls: !get().showWalls }),
     setView: (mapId, view) => set({ views: { ...get().views, [mapId]: view } }),
+    setFogOptions: (patch) => set(patch),
 
     createPin: async (x, y) => {
       const mapId = get().activeMapId
-      if (!mapId) return null
+      if (!mapId || blockedInPast()) return null
       try {
         const category = get().newPinCategory
         // World-building pins (places, shops, NPCs) are shared by every campaign in the world;
@@ -165,6 +183,7 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     updatePin: (id, patch, immediate = false) => {
+      if (blockedInPast()) return
       set({ pins: get().pins.map((p) => (p.id === id ? { ...p, ...patch } : p)) })
       pinSaver.schedule(id, patch)
       if (immediate) void pinSaver.flush(id)
@@ -172,7 +191,7 @@ export const useMaps = create<MapState>((set, get) => {
 
     createZone: async (points) => {
       const mapId = get().activeMapId
-      if (!mapId || points.length < 6) return null
+      if (!mapId || points.length < 6 || blockedInPast()) return null
       try {
         // Encounter zones belong to the campaign being played (toggle in the zone drawer).
         const campaignId = useWorld.getState().session?.activeCampaignId ?? null
@@ -187,12 +206,14 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     updateZone: (id, patch, immediate = false) => {
+      if (blockedInPast()) return
       set({ zones: get().zones.map((z) => (z.id === id ? { ...z, ...patch } : z)) })
       zoneSaver.schedule(id, patch)
       if (immediate) void zoneSaver.flush(id)
     },
 
     deleteZone: async (id) => {
+      if (blockedInPast()) return
       zoneSaver.cancel(id)
       set({ zones: get().zones.filter((z) => z.id !== id) })
       const drawer = useUi.getState().drawer
@@ -205,6 +226,7 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     deletePin: async (id) => {
+      if (blockedInPast()) return
       pinSaver.cancel(id)
       set({ pins: get().pins.filter((p) => p.id !== id) })
       const drawer = useUi.getState().drawer

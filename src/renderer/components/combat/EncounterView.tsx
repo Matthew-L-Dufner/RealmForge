@@ -15,6 +15,7 @@ import {
 } from '../../lib/encounter'
 import { cn } from '../../lib/utils'
 import { useEncounters, useParty } from '../../stores/codexStores'
+import { logToLiveSession } from '../../stores/sessionLogStore'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { Backlinks } from '../codex/Backlinks'
@@ -92,6 +93,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     const withInit = e.combatants.map((c) => (c.initiative === null && c.kind !== 'pc' ? { ...c, initiative: rollInitiative(c.initiativeBonus) } : c))
     const s = startCombat(withInit)
     set({ ...s, status: 'running' }, true)
+    logToLiveSession('combat', `Combat started: ${e.name}`)
   }
 
   const advance = () => {
@@ -113,6 +115,11 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
 
   const end = () => {
     set({ status: 'finished', turnId: null }, true)
+    const fallen = e.combatants.filter((c) => c.defeated && c.kind !== 'pc').map((c) => c.name)
+    logToLiveSession(
+      'combat',
+      `Combat ended: ${e.name} after ${e.round} round${e.round === 1 ? '' : 's'}${fallen.length ? ` · defeated ${fallen.join(', ')}` : ''}`
+    )
     if (!milestone && !e.xpAwarded && totalXp > 0 && party.length > 0) setAwardOpen(true)
   }
 

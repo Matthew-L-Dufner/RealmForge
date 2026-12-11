@@ -1,7 +1,20 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { CalendarConfig } from '../../shared/calendar'
 import type {
+  GameRules,
+  OperationStatus,
+  OperationStep,
+  TrackerMode,
+  TrackerRoutine,
   Coins,
+  LootItemRecord,
+  ShopItem,
+  TradeKind,
+  FogShape,
+  HandoutKind,
+  LogKind,
+  SessionStatus,
   Combatant,
   CreatureKind,
   EncounterRules,
@@ -48,6 +61,10 @@ export const campaigns = sqliteTable(
       .$type<Coins>()
       .notNull()
       .default(sql`'{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}'`),
+    calendar: text('calendar', { mode: 'json' }).$type<CalendarConfig>(),
+    gameTime: integer('game_time'),
+    /** Rules system the campaign is played with (Settings › Game rules). */
+    rules: text('rules').$type<GameRules>().notNull().default('5.5e'),
     ...timestamps
   },
   (t) => [index('campaigns_world_idx').on(t.worldId)]
@@ -332,4 +349,241 @@ export const entityLinks = sqliteTable(
     primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId] }),
     index('entity_links_to_idx').on(t.toKind, t.toId)
   ]
+)
+
+/* ------------------------------ Phase 4 ------------------------------ */
+
+/** Campaign state of a map: fog of war and the party token (one row per campaign and map). */
+export const mapStates = sqliteTable(
+  'map_states',
+  {
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    mapId: text('map_id')
+      .notNull()
+      .references(() => maps.id, { onDelete: 'cascade' }),
+    fogEnabled: integer('fog_enabled', { mode: 'boolean' }).notNull().default(false),
+    fog: text('fog', { mode: 'json' }).$type<FogShape[]>().notNull().default(sql`'[]'`),
+    partyX: real('party_x'),
+    partyY: real('party_y'),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.mapId] })]
+)
+
+/** Pictures and texts to show the players. `campaign_id` null = shared by the world (like pins). */
+export const handouts = sqliteTable(
+  'handouts',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    kind: text('kind').$type<HandoutKind>().notNull().default('image'),
+    imagePath: text('image_path'),
+    text: text('text').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('handouts_world_idx').on(t.worldId), index('handouts_campaign_idx').on(t.campaignId)]
+)
+
+export const calendarEvents = sqliteTable(
+  'calendar_events',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    day: integer('day').notNull(),
+    yearly: integer('yearly', { mode: 'boolean' }).notNull().default(false),
+    notes: text('notes').notNull().default(''),
+    ...timestamps
+  },
+  (t) => [index('calendar_events_campaign_idx').on(t.campaignId, t.day)]
+)
+
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    title: text('title').notNull().default(''),
+    status: text('status').$type<SessionStatus>().notNull().default('planned'),
+    playedOn: text('played_on').notNull().default(''),
+    prep: text('prep', { mode: 'json' }).$type<RichDoc>(),
+    recap: text('recap', { mode: 'json' }).$type<RichDoc>(),
+    startedAt: integer('started_at'),
+    endedAt: integer('ended_at'),
+    gameStart: integer('game_start'),
+    gameEnd: integer('game_end'),
+    ...timestamps
+  },
+  (t) => [index('sessions_campaign_idx').on(t.campaignId)]
+)
+
+export const sessionLog = sqliteTable(
+  'session_log',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    at: integer('at').notNull(),
+    gameTime: integer('game_time'),
+    kind: text('kind').$type<LogKind>().notNull().default('note'),
+    text: text('text').notNull()
+  },
+  (t) => [index('session_log_session_idx').on(t.sessionId, t.at)]
+)
+
+/* ------------------------------ Phase 5 ------------------------------ */
+
+/** Campaign state of a shop (a `shop` wiki page): stock sold, prices, restocking, items bought from the party. */
+export const shopStates = sqliteTable(
+  'shop_states',
+  {
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    shopId: text('shop_id')
+      .notNull()
+      .references(() => wikiPages.id, { onDelete: 'cascade' }),
+    attitudePct: integer('attitude_pct').notNull().default(100),
+    buyPct: integer('buy_pct').notNull().default(50),
+    restockDays: integer('restock_days').notNull().default(0),
+    lastRestock: integer('last_restock'),
+    sold: text('sold', { mode: 'json' }).$type<Record<string, number>>().notNull().default(sql`'{}'`),
+    extra: text('extra', { mode: 'json' }).$type<ShopItem[]>().notNull().default(sql`'[]'`),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.shopId] })]
+)
+
+/** Purchases and sales at shops, newest last; undo marks a row undone. */
+export const shopTransactions = sqliteTable(
+  'shop_transactions',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    shopId: text('shop_id')
+      .notNull()
+      .references(() => wikiPages.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<TradeKind>().notNull(),
+    itemId: text('item_id'),
+    itemName: text('item_name').notNull(),
+    qty: integer('qty').notNull(),
+    totalCp: integer('total_cp').notNull(),
+    characterId: text('character_id').references(() => characters.id, { onDelete: 'set null' }),
+    coins: text('coins', { mode: 'json' }).$type<Coins>().notNull(),
+    lootItemId: text('loot_item_id'),
+    lootSnapshot: text('loot_snapshot', { mode: 'json' }).$type<LootItemRecord | null>(),
+    gameTime: integer('game_time'),
+    undone: integer('undone', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('shop_transactions_shop_idx').on(t.campaignId, t.shopId)]
+)
+
+/** NPC & monster tracker tokens: a position on a map plus a routine (campaign content). */
+export const trackers = sqliteTable(
+  'trackers',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    mapId: text('map_id')
+      .notNull()
+      .references(() => maps.id, { onDelete: 'cascade' }),
+    creatureId: text('creature_id').references(() => creatures.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    playerLabel: text('player_label').notNull().default(''),
+    color: text('color').notNull().default('#ef4444'),
+    x: real('x').notNull(),
+    y: real('y').notNull(),
+    playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
+    mode: text('mode').$type<TrackerMode>().notNull().default('idle'),
+    speed: real('speed').notNull().default(264),
+    progress: real('progress').notNull().default(0),
+    routine: text('routine', { mode: 'json' }).$type<TrackerRoutine>().notNull(),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('trackers_campaign_map_idx').on(t.campaignId, t.mapId)]
+)
+
+/** Multi-step plans with deadlines on the in-game calendar (campaign content). */
+export const operations = sqliteTable(
+  'operations',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    ownerKind: text('owner_kind').$type<EntityKind>(),
+    ownerId: text('owner_id'),
+    status: text('status').$type<OperationStatus>().notNull().default('planned'),
+    steps: text('steps', { mode: 'json' }).$type<OperationStep[]>().notNull().default(sql`'[]'`),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('operations_campaign_idx').on(t.campaignId)]
+)
+
+/**
+ * Campaign state as it was at an in-game time, recorded each time the clock moves forward
+ * (label = the time being left). Used to view the past and to revert (campaign content).
+ */
+export const campaignCheckpoints = sqliteTable(
+  'campaign_checkpoints',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    gameTime: integer('game_time').notNull(),
+    /** SHA-1 of the uncompressed snapshot JSON (skips identical consecutive checkpoints). */
+    hash: text('hash').notNull(),
+    /** Deflated JSON `CampaignSnapshot`. */
+    data: blob('data', { mode: 'buffer' }).notNull(),
+    size: integer('size').notNull(),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [uniqueIndex('campaign_checkpoints_time_idx').on(t.campaignId, t.gameTime)]
+)
+
+/** Named campaign states the DM saved (e.g. before a revert) and can restore later. */
+export const campaignSaves = sqliteTable(
+  'campaign_saves',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    gameTime: integer('game_time'),
+    data: blob('data', { mode: 'buffer' }).notNull(),
+    size: integer('size').notNull(),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('campaign_saves_campaign_idx').on(t.campaignId)]
 )

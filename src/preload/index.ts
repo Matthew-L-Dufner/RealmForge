@@ -1,5 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { IpcArgs, IpcChannel, IpcResult, RealmForgeApi } from './types'
+import { PLAYER_FRAME_EVENT, PLAYER_STATUS_EVENT, type IpcArgs, type IpcChannel, type IpcResult, type RealmForgeApi } from './types'
+import type { PlayerFrame } from '../shared/playerView'
+
+/** Subscribes to an event Main sends this window; returns an unsubscribe function. */
+function on<T>(channel: string, cb: (value: T) => void): () => void {
+  const listener = (_e: Electron.IpcRendererEvent, value: T) => cb(value)
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
 
 function invoke<C extends IpcChannel>(channel: C, ...args: IpcArgs<C>): Promise<IpcResult<C>> {
   return ipcRenderer.invoke(channel, ...args) as Promise<IpcResult<C>>
@@ -67,7 +77,43 @@ const api: RealmForgeApi = {
   },
   playerView: {
     open: () => invoke('playerView:open'),
-    close: () => invoke('playerView:close')
+    close: () => invoke('playerView:close'),
+    isOpen: () => invoke('playerView:isOpen'),
+    publish: (frame) => invoke('playerView:publish', frame),
+    current: () => invoke('playerView:current'),
+    toggleFullscreen: () => invoke('playerView:toggleFullscreen'),
+    onFrame: (cb) => on<PlayerFrame>(PLAYER_FRAME_EVENT, cb),
+    onStatus: (cb) => on<boolean>(PLAYER_STATUS_EVENT, cb)
+  },
+  mapState: {
+    get: (mapId) => invoke('mapState:get', mapId),
+    update: (mapId, patch) => invoke('mapState:update', mapId, patch)
+  },
+  handouts: {
+    list: () => invoke('handouts:list'),
+    create: (input) => invoke('handouts:create', input),
+    update: (id, patch) => invoke('handouts:update', id, patch),
+    delete: (id) => invoke('handouts:delete', id),
+    chooseImage: (id) => invoke('handouts:chooseImage', id),
+    importPaths: (paths) => invoke('handouts:importPaths', paths)
+  },
+  calendarEvents: {
+    list: () => invoke('calendarEvents:list'),
+    create: (input) => invoke('calendarEvents:create', input),
+    update: (id, patch) => invoke('calendarEvents:update', id, patch),
+    delete: (id) => invoke('calendarEvents:delete', id)
+  },
+  sessions: {
+    list: () => invoke('sessions:list'),
+    create: (input) => invoke('sessions:create', input),
+    update: (id, patch) => invoke('sessions:update', id, patch),
+    delete: (id) => invoke('sessions:delete', id)
+  },
+  sessionLog: {
+    list: (sessionId) => invoke('sessionLog:list', sessionId),
+    add: (input) => invoke('sessionLog:add', input),
+    update: (id, patch) => invoke('sessionLog:update', id, patch),
+    delete: (id) => invoke('sessionLog:delete', id)
   },
   wiki: {
     list: () => invoke('wiki:list'),
@@ -111,6 +157,39 @@ const api: RealmForgeApi = {
     create: (input) => invoke('loot:create', input),
     update: (id, patch) => invoke('loot:update', id, patch),
     delete: (id) => invoke('loot:delete', id)
+  },
+  trackers: {
+    list: () => invoke('trackers:list'),
+    create: (input) => invoke('trackers:create', input),
+    update: (id, patch) => invoke('trackers:update', id, patch),
+    delete: (id) => invoke('trackers:delete', id),
+    tick: (from, to) => invoke('trackers:tick', from, to)
+  },
+  operations: {
+    list: () => invoke('operations:list'),
+    create: (input) => invoke('operations:create', input),
+    update: (id, patch) => invoke('operations:update', id, patch),
+    delete: (id) => invoke('operations:delete', id)
+  },
+  timeline: {
+    info: () => invoke('timeline:info'),
+    advance: (from, to) => invoke('timeline:advance', from, to),
+    view: (time) => invoke('timeline:view', time),
+    present: () => invoke('timeline:present'),
+    revert: (time, saveAs) => invoke('timeline:revert', time, saveAs),
+    save: (name) => invoke('timeline:save', name),
+    restore: (saveId, saveAs) => invoke('timeline:restore', saveId, saveAs),
+    renameSave: (saveId, name) => invoke('timeline:renameSave', saveId, name),
+    deleteSave: (saveId) => invoke('timeline:deleteSave', saveId)
+  },
+  shops: {
+    state: (shopId) => invoke('shops:state', shopId),
+    update: (shopId, patch) => invoke('shops:update', shopId, patch),
+    restock: (shopId) => invoke('shops:restock', shopId),
+    transactions: (shopId) => invoke('shops:transactions', shopId),
+    buy: (input) => invoke('shops:buy', input),
+    sell: (input) => invoke('shops:sell', input),
+    undo: (id) => invoke('shops:undo', id)
   },
   xp: {
     list: () => invoke('xp:list'),

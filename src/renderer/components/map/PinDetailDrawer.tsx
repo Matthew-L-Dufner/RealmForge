@@ -1,5 +1,5 @@
-import { ExternalLink, Eye, EyeOff, Globe2, Map as MapIcon, Swords, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { ExternalLink, Eye, EyeOff, Globe2, Map as MapIcon, Store, Swords, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { PIN_CATEGORIES } from '@shared/domain'
 import type { PinCategory, WikiType } from '@shared/domain'
 import type { EntityRef } from '@shared/richtext'
@@ -52,6 +52,9 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
   const selectMap = useMaps((s) => s.selectMap)
   const importDialog = useMaps((s) => s.importDialog)
   const closeDrawer = useUi((s) => s.closeDrawer)
+  const openDrawer = useUi((s) => s.openDrawer)
+  const wikiPages = useWiki((s) => s.items)
+  const shopIds = useMemo(() => new Set(wikiPages.filter((p) => p.type === 'shop').map((p) => p.id)), [wikiPages])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const campaign = useActiveCampaign()
   const worldName = useWorld((s) => s.session?.world.name)
@@ -127,6 +130,11 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
             )}
           </div>
           <p className="text-[11px] text-muted-foreground">The entry lists this pin under “On the map”.</p>
+          {pin.entityKind === 'wiki' && pin.entityId && shopIds.has(pin.entityId) && campaign && (
+            <Button variant="secondary" size="sm" className="self-start" onClick={() => openDrawer({ kind: 'shop', shopId: pin.entityId! })}>
+              <Store /> Open shop counter
+            </Button>
+          )}
         </div>
 
         <div className="flex flex-col gap-1.5">

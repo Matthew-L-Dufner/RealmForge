@@ -1,5 +1,20 @@
 import { create } from 'zustand'
 import type {
+  OperationCreate,
+  OperationPatch,
+  OperationRecord,
+  TrackerCreate,
+  TrackerPatch,
+  TrackerRecord,
+  CalendarEventCreate,
+  CalendarEventPatch,
+  CalendarEventRecord,
+  HandoutCreate,
+  HandoutPatch,
+  HandoutRecord,
+  SessionCreate,
+  SessionPatch,
+  SessionRecord,
   EncounterCreate,
   EncounterPatch,
   EncounterRecord,
@@ -27,6 +42,7 @@ import type {
 import { errorMessage } from '../lib/utils'
 import { createCollectionStore } from './collection'
 import { useMaps } from './mapStore'
+import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 
 const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title)
@@ -63,6 +79,7 @@ export const useCreatures = createCollectionStore<CreatureRecord, CreatureCreate
 
 /** Quests of the active campaign. */
 export const useQuests = createCollectionStore<QuestRecord, QuestCreate, QuestPatch>({
+  campaignScoped: true,
   api: () => window.api.quests,
   sort: bySortOrder,
   onRemoved: unlinkPins
@@ -70,6 +87,7 @@ export const useQuests = createCollectionStore<QuestRecord, QuestCreate, QuestPa
 
 /** Player characters of the active campaign. */
 export const useParty = createCollectionStore<CharacterRecord, CharacterCreate, CharacterPatch>({
+  campaignScoped: true,
   api: () => window.api.characters,
   sort: bySortOrder,
   onRemoved: (id) => {
@@ -81,6 +99,7 @@ export const useParty = createCollectionStore<CharacterRecord, CharacterCreate, 
 
 /** Encounters of the active campaign (builder + initiative tracker). */
 export const useEncounters = createCollectionStore<EncounterRecord, EncounterCreate, EncounterPatch>({
+  campaignScoped: true,
   api: () => window.api.encounters,
   sort: bySortOrder,
   onRemoved: unlinkPins
@@ -98,6 +117,7 @@ export const useTables = createCollectionStore<RandomTableRecord, RandomTableCre
 
 /** Items the party found: the shared stash and what each character carries. */
 export const useLoot = createCollectionStore<LootItemRecord, LootItemCreate, LootItemPatch>({
+  campaignScoped: true,
   api: () => window.api.loot,
   sort: bySortOrder
 })
@@ -124,6 +144,7 @@ export const useXpLog = create<XpLogState>((set, get) => ({
   },
   reset: () => set({ awards: [] }),
   award: async (input) => {
+    if (blockedInPast()) return null
     try {
       // Make sure pending edits to the characters land before Main adds XP to them.
       await useParty.getState().flush()
@@ -140,6 +161,7 @@ export const useXpLog = create<XpLogState>((set, get) => ({
     }
   },
   undo: async (id) => {
+    if (blockedInPast()) return
     try {
       await useParty.getState().flush()
       const award = get().awards.find((a) => a.id === id)
@@ -155,7 +177,39 @@ export const useXpLog = create<XpLogState>((set, get) => ({
   }
 }))
 
-const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot] as const
+/** Handouts: world ones plus the campaign's own (Player View). */
+export const useHandouts = createCollectionStore<HandoutRecord, HandoutCreate, HandoutPatch>({
+  api: () => window.api.handouts,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+export const useCalendarEvents = createCollectionStore<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>({
+  campaignScoped: true,
+  api: () => window.api.calendarEvents,
+  sort: (a, b) => a.day - b.day || a.createdAt - b.createdAt
+})
+
+/** Sessions of the campaign, newest first. */
+export const useSessions = createCollectionStore<SessionRecord, SessionCreate, SessionPatch>({
+  api: () => window.api.sessions,
+  sort: (a, b) => b.number - a.number || b.createdAt - a.createdAt
+})
+
+/** NPC & monster tracker tokens of the campaign (every map). */
+export const useTrackers = createCollectionStore<TrackerRecord, TrackerCreate, TrackerPatch>({
+  campaignScoped: true,
+  api: () => window.api.trackers,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+/** Operations: multi-step plans with deadlines. */
+export const useOperations = createCollectionStore<OperationRecord, OperationCreate, OperationPatch>({
+  campaignScoped: true,
+  api: () => window.api.operations,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot, useHandouts, useCalendarEvents, useSessions, useTrackers, useOperations] as const
 
 export async function loadCodex(): Promise<void> {
   await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load()])

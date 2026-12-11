@@ -1,9 +1,13 @@
 import { create } from 'zustand'
-import type { CampaignInfo, CampaignPatch, RecentWorld, WorldSession } from '@shared/domain'
+import { rulesEdition, type CampaignInfo, type CampaignPatch, type RecentWorld, type WorldSession } from '@shared/domain'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { flushCodex, loadCodex, resetCodex } from './codexStores'
 import { useMaps } from './mapStore'
+import { usePlayerView } from './playerViewStore'
+import { useSessionLog } from './sessionLogStore'
+import { useMapState } from './mapStateStore'
+import { blockedInPast, usePastLock } from './pastLock'
 import { useUi } from './uiStore'
 
 interface WorldState {
@@ -26,6 +30,10 @@ interface WorldState {
   updateCampaign(id: string, patch: CampaignPatch): Promise<void>
   /** Optimistic, debounced campaign edit (coins, XP mode). */
   patchCampaign(id: string, patch: CampaignPatch): void
+  /** Writes pending campaign edits now (before Main changes the same row, e.g. a shop trade). */
+  flushCampaign(): Promise<void>
+  /** Applies a campaign change Main already saved (no save scheduled). */
+  applyCampaign(id: string, patch: CampaignPatch): void
   deleteCampaign(id: string): Promise<void>
 }
 
@@ -52,19 +60,29 @@ export const useWorld = create<WorldState>((set, get) => {
     setTitle(session)
     const changed = session?.activeCampaignId !== prevCampaign || session?.world.id !== prevWorld
     if (!changed) return
+    // A past view belongs to the campaign it was opened in (Main drops it on its own too).
+    usePastLock.setState({ view: null })
     useUi.getState().closeDrawer()
     if (session?.activeCampaignId) {
       useUi.getState().setPage('maps')
+      const rules = session.campaigns.find((c) => c.id === session.activeCampaignId)?.rules
+      if (rules) useUi.getState().setRulesEdition(rulesEdition(rules))
       resetCodex()
+      useMapState.getState().reset()
+      usePlayerView.getState().reset()
+      useSessionLog.getState().reset()
       await Promise.all([useMaps.getState().load(), loadCodex()])
     } else {
       useMaps.getState().reset()
+      useMapState.getState().reset()
+      usePlayerView.getState().reset()
+      useSessionLog.getState().reset()
       resetCodex()
     }
   }
 
   const leaveCurrent = async () => {
-    await Promise.all([useMaps.getState().flushAll(), flushCodex(), campaignSaver.flush()])
+    await Promise.all([useMaps.getState().flushAll(), useMapState.getState().flushAll(), flushCodex(), campaignSaver.flush()])
   }
 
   const refreshRecent = async () => set({ recent: await window.api.world.recent() })
@@ -204,8 +222,18 @@ export const useWorld = create<WorldState>((set, get) => {
     patchCampaign: (id, patch) => {
       const session = get().session
       if (!session) return
+      // The clock and the stash belong to the timeline; they can't change while viewing the past.
+      if (('gameTime' in patch || 'stashCoins' in patch) && blockedInPast()) return
       set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
       campaignSaver.schedule(id, patch)
+    },
+
+    flushCampaign: () => campaignSaver.flush(),
+
+    applyCampaign: (id, patch) => {
+      const session = get().session
+      if (!session) return
+      set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
     },
 
     deleteCampaign: async (id) => {

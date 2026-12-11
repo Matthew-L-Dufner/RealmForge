@@ -2,6 +2,8 @@ import { registerCodexIpc } from './codex'
 import { registerImportIpc } from './importer'
 import { registerMapIpc } from './maps'
 import { registerPlayIpc } from './play'
+import { registerTableIpc } from './table'
+import { registerTimelineIpc } from './timeline'
 import { registerWorldIpc } from './world'
 import type { MainContext } from './context'
 
@@ -11,6 +13,8 @@ export function registerIpc(ctx: MainContext): void {
   registerCodexIpc(ctx)
   registerPlayIpc(ctx)
   registerImportIpc(ctx)
+  registerTableIpc(ctx)
+  registerTimelineIpc(ctx)
 }
 
 export type { MainContext }

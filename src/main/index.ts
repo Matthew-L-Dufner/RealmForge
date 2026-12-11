@@ -1,7 +1,8 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, net, protocol, session, shell } from 'electron'
-import { ASSET_SCHEME } from '../preload/types'
+import { ASSET_SCHEME, PLAYER_FRAME_EVENT, PLAYER_STATUS_EVENT } from '../preload/types'
+import { BLANK_FRAME, type PlayerFrame } from '../shared/playerView'
 import { connection } from './db/client'
 import { registerIpc } from './ipc'
 import { setIpcSenderGuard } from './ipc/handle'
@@ -24,6 +25,17 @@ const BG = '#0f1117'
 let mainWindow: BrowserWindow | null = null
 let playerWindow: BrowserWindow | null = null
 let worlds: WorldManager
+/** Latest Player View frame from the DM window (replayed when the window opens). */
+let playerFrame: PlayerFrame = BLANK_FRAME
+
+function sendPlayerStatus(open: boolean): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PLAYER_STATUS_EVENT, open)
+}
+
+function publishPlayerFrame(frame: PlayerFrame): void {
+  playerFrame = frame
+  if (playerWindow && !playerWindow.isDestroyed()) playerWindow.webContents.send(PLAYER_FRAME_EVENT, frame)
+}
 
 function loadPage(win: BrowserWindow, page: 'renderer' | 'player-view'): void {
   if (isDev) {
@@ -111,11 +123,26 @@ function openPlayerView(): void {
   })
   playerWindow.on('closed', () => {
     playerWindow = null
+    sendPlayerStatus(false)
+  })
+  // F11 toggles full screen; Esc leaves it.
+  playerWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !playerWindow) return
+    if (input.key === 'F11') {
+      event.preventDefault()
+      playerWindow.setFullScreen(!playerWindow.isFullScreen())
+    } else if (input.key === 'Escape' && playerWindow.isFullScreen()) {
+      event.preventDefault()
+      playerWindow.setFullScreen(false)
+    }
   })
   loadPage(playerWindow, 'player-view')
+  sendPlayerStatus(true)
 }
 
+/** Closes the Player View and forgets what it showed (world/campaign changes). */
 function closePlayerView(): void {
+  playerFrame = BLANK_FRAME
   playerWindow?.close()
 }
 
@@ -157,7 +184,10 @@ if (!gotLock) {
       worlds,
       getMainWindow: () => mainWindow,
       openPlayerView,
-      closePlayerView
+      closePlayerView,
+      isPlayerViewOpen: () => !!playerWindow && !playerWindow.isDestroyed(),
+      publishPlayerFrame,
+      playerFrame: () => playerFrame
     })
     createMainWindow()
 

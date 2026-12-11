@@ -22,6 +22,43 @@ export function registerPlayIpc(ctx: MainContext): void {
   handle('tables:update', (_e, id, patch) => repo.updateRandomTable(connection.db, id, patch))
   handle('tables:delete', (_e, id) => repo.deleteRandomTable(connection.db, id))
 
+  const gameTime = (campaignId: string) => repo.getCampaign(connection.db, campaignId)?.gameTime ?? null
+  handle('shops:state', (_e, shopId) => {
+    const c = requireCampaign()
+    return repo.getShopState(connection.db, c, shopId, gameTime(c))
+  })
+  handle('shops:update', (_e, shopId, patch) => {
+    const c = requireCampaign()
+    return repo.updateShopState(connection.db, c, shopId, patch, gameTime(c))
+  })
+  handle('shops:restock', (_e, shopId) => {
+    const c = requireCampaign()
+    return repo.restockShop(connection.db, c, shopId, gameTime(c))
+  })
+  handle('shops:transactions', (_e, shopId) => repo.listShopTransactions(connection.db, requireCampaign(), shopId))
+  handle('shops:buy', (_e, input) => {
+    const c = requireCampaign()
+    return repo.shopBuy(connection.db, c, input, gameTime(c))
+  })
+  handle('shops:sell', (_e, input) => {
+    const c = requireCampaign()
+    return repo.shopSell(connection.db, c, input, gameTime(c))
+  })
+  handle('shops:undo', (_e, id) => repo.undoShopTransaction(connection.db, requireCampaign(), id))
+
+  handle('trackers:list', () => repo.listTrackers(connection.db, requireCampaign()))
+  handle('trackers:create', (_e, input) => repo.createTracker(connection.db, requireCampaign(), input))
+  handle('trackers:update', (_e, id, patch) => repo.updateTracker(connection.db, id, patch))
+  handle('trackers:delete', (_e, id) => repo.deleteTracker(connection.db, id))
+  handle('trackers:tick', (_e, from, to) => {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Expected two in-game times')
+    return repo.tickTrackers(connection.db, requireCampaign(), from, to)
+  })
+  handle('operations:list', () => repo.listOperations(connection.db, requireCampaign()))
+  handle('operations:create', (_e, input) => repo.createOperation(connection.db, requireCampaign(), input))
+  handle('operations:update', (_e, id, patch) => repo.updateOperation(connection.db, id, patch))
+  handle('operations:delete', (_e, id) => repo.deleteOperation(connection.db, id))
+
   handle('loot:list', () => repo.listLootItems(connection.db, requireCampaign()))
   handle('loot:create', (_e, input) => repo.createLootItem(connection.db, requireCampaign(), input))
   handle('loot:update', (_e, id, patch) => repo.updateLootItem(connection.db, id, patch))

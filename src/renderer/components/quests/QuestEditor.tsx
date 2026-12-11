@@ -12,6 +12,7 @@ import { EntityPicker } from '../codex/EntityPicker'
 import { RichEditor } from '../editor/RichEditor'
 import { Button } from '../ui/button'
 import { Input, Textarea } from '../ui/input'
+import { logToLiveSession } from '../../stores/sessionLogStore'
 
 export function QuestProgressBar({ stages, className }: { stages: QuestStage[]; className?: string }) {
   const { done, total } = questProgress(stages)
@@ -57,7 +58,11 @@ export function QuestEditor({ quest, compact = false }: { quest: QuestRecord; co
                 key={st}
                 role="radio"
                 aria-checked={on}
-                onClick={() => set({ status: st })}
+                onClick={() => {
+                  if (st === quest.status) return
+                  set({ status: st })
+                  logToLiveSession('quest', `${quest.title}: ${QUEST_META[st].label}`)
+                }}
                 className={cn(
                   'flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
                   on ? 'bg-primary/10' : 'border-border text-muted-foreground hover:bg-accent'

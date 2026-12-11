@@ -7,7 +7,38 @@
  *   3. Expose it on the matching domain in `src/preload/index.ts`.
  */
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
+import type { PlayerFrame } from '../shared/playerView'
 import type {
+  CampaignSaveInfo,
+  PastView,
+  TimelineInfo,
+  OperationCreate,
+  OperationPatch,
+  OperationRecord,
+  TrackerCreate,
+  TrackerPatch,
+  TrackerRecord,
+  TrackerTickResult,
+  ShopBuyInput,
+  ShopSellInput,
+  ShopStatePatch,
+  ShopStateRecord,
+  ShopTradeResult,
+  ShopTransactionRecord,
+  CalendarEventCreate,
+  CalendarEventPatch,
+  CalendarEventRecord,
+  HandoutCreate,
+  HandoutPatch,
+  HandoutRecord,
+  MapStatePatch,
+  MapStateRecord,
+  SessionCreate,
+  SessionLogCreate,
+  SessionLogPatch,
+  SessionLogRecord,
+  SessionPatch,
+  SessionRecord,
   Backlink,
   CampaignInfo,
   CampaignPatch,
@@ -120,6 +151,43 @@ export interface IpcContract {
 
   'playerView:open': () => void
   'playerView:close': () => void
+  /** Whether the Player View window is open. */
+  'playerView:isOpen': () => boolean
+  /** DM window → Main: the frame to show; Main forwards it to the Player View. */
+  'playerView:publish': (frame: PlayerFrame) => void
+  /** Player View → Main: the latest frame (on load). */
+  'playerView:current': () => PlayerFrame
+  /** Toggles full screen on the window that calls it. */
+  'playerView:toggleFullscreen': () => void
+
+  /** Fog of war and party token of a map in the active campaign. */
+  'mapState:get': (mapId: string) => MapStateRecord
+  'mapState:update': (mapId: string, patch: MapStatePatch) => MapStateRecord
+
+  /** World handouts plus the active campaign's own. */
+  'handouts:list': () => HandoutRecord[]
+  'handouts:create': (input: HandoutCreate) => HandoutRecord
+  'handouts:update': (id: string, patch: HandoutPatch) => HandoutRecord
+  'handouts:delete': (id: string) => void
+  /** Opens an image picker and copies the image into handouts/; null when cancelled. */
+  'handouts:chooseImage': (id: string) => HandoutRecord | null
+  /** Creates image handouts from dropped files (absolute paths). */
+  'handouts:importPaths': (paths: string[]) => HandoutRecord[]
+
+  'calendarEvents:list': () => CalendarEventRecord[]
+  'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
+  'calendarEvents:update': (id: string, patch: CalendarEventPatch) => CalendarEventRecord
+  'calendarEvents:delete': (id: string) => void
+
+  /** Sessions of the active campaign, newest first. */
+  'sessions:list': () => SessionRecord[]
+  'sessions:create': (input: SessionCreate) => SessionRecord
+  'sessions:update': (id: string, patch: SessionPatch) => SessionRecord
+  'sessions:delete': (id: string) => void
+  'sessionLog:list': (sessionId: string) => SessionLogRecord[]
+  'sessionLog:add': (input: SessionLogCreate) => SessionLogRecord
+  'sessionLog:update': (id: string, patch: SessionLogPatch) => SessionLogRecord
+  'sessionLog:delete': (id: string) => void
 
   'wiki:list': () => WikiPageRecord[]
   'wiki:create': (input: WikiPageCreate) => WikiPageRecord
@@ -161,6 +229,42 @@ export interface IpcContract {
   'loot:create': (input: LootItemCreate) => LootItemRecord
   'loot:update': (id: string, patch: LootItemPatch) => LootItemRecord
   'loot:delete': (id: string) => void
+
+  /** Shop counter: per-campaign stock, prices and trades for a shop wiki page. */
+  'shops:state': (shopId: string) => ShopStateRecord
+  'shops:update': (shopId: string, patch: ShopStatePatch) => ShopStateRecord
+  'shops:restock': (shopId: string) => ShopStateRecord
+  'shops:transactions': (shopId: string) => ShopTransactionRecord[]
+  'shops:buy': (input: ShopBuyInput) => ShopTradeResult
+  'shops:sell': (input: ShopSellInput) => ShopTradeResult
+  'shops:undo': (transactionId: string) => ShopTradeResult
+
+  /** NPC & monster tracker tokens of the active campaign (all maps). */
+  'trackers:list': () => TrackerRecord[]
+  'trackers:create': (input: TrackerCreate) => TrackerRecord
+  'trackers:update': (id: string, patch: TrackerPatch) => TrackerRecord
+  'trackers:delete': (id: string) => void
+  /** The clock moved from `from` to `to`: moves trackers along their routines and fires operation deadlines. */
+  'trackers:tick': (from: number, to: number) => TrackerTickResult
+
+  /** Recorded checkpoints and named saves of the active campaign. */
+  'timeline:info': () => TimelineInfo
+  /** The clock moves forward: records the state at `from`, then runs the tracker tick. */
+  'timeline:advance': (from: number, to: number) => TrackerTickResult
+  /** Shows the campaign as it was at `time` (campaign reads come from the past, writes are refused). Null when nothing is recorded. */
+  'timeline:view': (time: number) => PastView | null
+  /** Leaves the past view. */
+  'timeline:present': () => void
+  /** Reverts the campaign to `time`; `saveAs` keeps the current state as a named save first. */
+  'timeline:revert': (time: number, saveAs: string | null) => CampaignInfo
+  'timeline:save': (name: string) => CampaignSaveInfo
+  'timeline:restore': (saveId: string, saveAs: string | null) => CampaignInfo
+  'timeline:renameSave': (saveId: string, name: string) => void
+  'timeline:deleteSave': (saveId: string) => void
+  'operations:list': () => OperationRecord[]
+  'operations:create': (input: OperationCreate) => OperationRecord
+  'operations:update': (id: string, patch: OperationPatch) => OperationRecord
+  'operations:delete': (id: string) => void
 
   /** XP log of the active campaign, newest first. */
   'xp:list': () => XpAwardRecord[]
@@ -269,6 +373,30 @@ export interface RealmForgeApi {
   playerView: {
     open(): Promise<void>
     close(): Promise<void>
+    isOpen(): Promise<boolean>
+    publish(frame: PlayerFrame): Promise<void>
+    current(): Promise<PlayerFrame>
+    toggleFullscreen(): Promise<void>
+    /** Player View window: called with every new frame. Returns an unsubscribe function. */
+    onFrame(cb: (frame: PlayerFrame) => void): () => void
+    /** DM window: called when the Player View window opens or closes. */
+    onStatus(cb: (open: boolean) => void): () => void
+  }
+  mapState: {
+    get(mapId: string): Promise<MapStateRecord>
+    update(mapId: string, patch: MapStatePatch): Promise<MapStateRecord>
+  }
+  handouts: Crud<HandoutRecord, HandoutCreate, HandoutPatch> & {
+    chooseImage(id: string): Promise<HandoutRecord | null>
+    importPaths(paths: string[]): Promise<HandoutRecord[]>
+  }
+  calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
+  sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
+  sessionLog: {
+    list(sessionId: string): Promise<SessionLogRecord[]>
+    add(input: SessionLogCreate): Promise<SessionLogRecord>
+    update(id: string, patch: SessionLogPatch): Promise<SessionLogRecord>
+    delete(id: string): Promise<void>
   }
   wiki: Crud<WikiPageRecord, WikiPageCreate, WikiPagePatch>
   creatures: Crud<CreatureRecord, CreatureCreate, CreaturePatch> & {
@@ -279,6 +407,30 @@ export interface RealmForgeApi {
   encounters: Crud<EncounterRecord, EncounterCreate, EncounterPatch>
   tables: Crud<RandomTableRecord, RandomTableCreate, RandomTablePatch>
   loot: Crud<LootItemRecord, LootItemCreate, LootItemPatch>
+  trackers: Crud<TrackerRecord, TrackerCreate, TrackerPatch> & {
+    tick(from: number, to: number): Promise<TrackerTickResult>
+  }
+  operations: Crud<OperationRecord, OperationCreate, OperationPatch>
+  timeline: {
+    info(): Promise<TimelineInfo>
+    advance(from: number, to: number): Promise<TrackerTickResult>
+    view(time: number): Promise<PastView | null>
+    present(): Promise<void>
+    revert(time: number, saveAs: string | null): Promise<CampaignInfo>
+    save(name: string): Promise<CampaignSaveInfo>
+    restore(saveId: string, saveAs: string | null): Promise<CampaignInfo>
+    renameSave(saveId: string, name: string): Promise<void>
+    deleteSave(saveId: string): Promise<void>
+  }
+  shops: {
+    state(shopId: string): Promise<ShopStateRecord>
+    update(shopId: string, patch: ShopStatePatch): Promise<ShopStateRecord>
+    restock(shopId: string): Promise<ShopStateRecord>
+    transactions(shopId: string): Promise<ShopTransactionRecord[]>
+    buy(input: ShopBuyInput): Promise<ShopTradeResult>
+    sell(input: ShopSellInput): Promise<ShopTradeResult>
+    undo(transactionId: string): Promise<ShopTradeResult>
+  }
   xp: {
     list(): Promise<XpAwardRecord[]>
     award(input: XpAwardCreate): Promise<XpAwardResult>
@@ -301,6 +453,10 @@ export interface Crud<R, C, P> {
   update(id: string, patch: P): Promise<R>
   delete(id: string): Promise<void>
 }
+
+/** Events Main pushes to windows (not part of the invoke contract). */
+export const PLAYER_FRAME_EVENT = 'playerView:frame'
+export const PLAYER_STATUS_EVENT = 'playerView:status'
 
 /** Builds the `rforge-asset://` URL for a portable world-relative path. */
 export const ASSET_SCHEME = 'rforge-asset'

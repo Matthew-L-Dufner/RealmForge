@@ -41,7 +41,7 @@ afterEach(() => sqlite.close())
 
 describe('migrations', () => {
   it('bundles drizzle migrations and is idempotent', () => {
-    expect(bundledMigrations().map((m) => m.name)).toEqual(['0000_init', '0001_worlds', '0002_phase2_codex', '0003_phase3_combat_loot'])
+    expect(bundledMigrations().map((m) => m.name)).toEqual(['0000_init', '0001_worlds', '0002_phase2_codex', '0003_phase3_combat_loot', '0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker', '0007_timeline_saves'])
     expect(runMigrations(sqlite)).toEqual([])
     const tables = (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(
       (t) => t.name
@@ -59,7 +59,7 @@ describe('migrations', () => {
       INSERT INTO maps (id, campaign_id, name, kind, image_path, width, height) VALUES ('m1', 'c1', 'Map', 'image', 'maps/a.png', 10, 10);
       INSERT INTO map_pins (id, map_id, x, y, linked_map_id) VALUES ('p1', 'm1', 1, 2, NULL);
     `)
-    expect(runMigrations(legacy, rest)).toEqual(['0001_worlds', '0002_phase2_codex', '0003_phase3_combat_loot'])
+    expect(runMigrations(legacy, rest)).toEqual(['0001_worlds', '0002_phase2_codex', '0003_phase3_combat_loot', '0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker', '0007_timeline_saves'])
     expect(legacy.pragma('foreign_keys', { simple: true })).toBe(1)
 
     const ldb = drizzle(legacy, { schema })

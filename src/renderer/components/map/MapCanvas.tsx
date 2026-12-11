@@ -3,7 +3,9 @@ import { Loader2, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
-import type { MapRecord, PinRecord, ZoneRecord } from '@shared/domain'
+import type { FogShape, MapRecord, PinRecord, TrackerRecord, ZoneRecord } from '@shared/domain'
+import { TRACKER_COLORS, normalizeRoutine } from '@shared/tracker'
+import { rectFromCorners, thinPath } from '../../lib/fog'
 import {
   fitToView,
   formatDistance,
@@ -15,9 +17,18 @@ import {
   zoomAt,
   type Vec
 } from '../../lib/mapMath'
+import { useMapState } from '../../stores/mapStateStore'
+import { usePlayerView } from '../../stores/playerViewStore'
+import { usePastLock } from '../../stores/pastLock'
 import { useMaps, type ViewState } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
+import { useTrackers } from '../../stores/codexStores'
+import { useTrackerRuntime } from '../../stores/trackerStore'
+import { TrackerLayer } from './TrackerLayer'
 import { CalibrateDialog } from './CalibrateDialog'
+import { FogDraftOutline, FogLayer } from './FogLayer'
+import { FogPanel } from './FogPanel'
+import { PartyToken } from './PartyToken'
 import { GridOverlay } from './GridLayer'
 import { GridSettingsPanel } from './GridSettingsPanel'
 import { MapToolbar } from './MapToolbar'
@@ -45,6 +56,13 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const createZone = useMaps((s) => s.createZone)
   const updateZone = useMaps((s) => s.updateZone)
   const tool = useMaps((s) => s.tool)
+  // Nothing on the map moves while the DM views the campaign's past.
+  const viewingPast = usePastLock((s) => !!s.view)
+  const editable = tool === 'select' && !viewingPast
+  const pathTrackerId = useMaps((s) => s.pathTrackerId)
+  const allTrackers = useTrackers((s) => s.items)
+  const trackers = useMemo(() => allTrackers.filter((t) => t.mapId === map.id), [allTrackers, map.id])
+  const fleeing = useTrackerRuntime((s) => s.fleeing)
   const setTool = useMaps((s) => s.setTool)
   const showWalls = useMaps((s) => s.showWalls)
   const toggleWalls = useMaps((s) => s.toggleWalls)
@@ -55,6 +73,21 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const selectMap = useMaps((s) => s.selectMap)
   const drawer = useUi((s) => s.drawer)
   const openDrawer = useUi((s) => s.openDrawer)
+  const mapState = useMapState((s) => s.states[map.id])
+  const fogMode = useMaps((s) => s.fogMode)
+  const fogBrush = useMaps((s) => s.fogBrush)
+  const fogRadius = useMaps((s) => s.fogRadius)
+
+  useEffect(() => {
+    void useMapState.getState().load(map.id)
+  }, [map.id])
+
+  /** Fog shape being drawn (box / brush drag, or polygon clicks). */
+  const [fogDraft, setFogDraft] = useState<FogShape | null>(null)
+  const fogStart = useRef<Vec | null>(null)
+  const fogPath = useRef<Vec[]>([])
+  const fogPoly = useRef<Vec[]>([])
+  const fogAlt = useRef(false)
 
   const [view, setView] = useState<ViewState | null>(storedView ?? null)
   const viewRef = useRef(view)
@@ -94,6 +127,20 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (!viewRef.current && size.width > 0) fit()
   }, [fit, size.width])
 
+  // Tell the Player View which part of the map the DM is looking at ("match my zoom and pan").
+  useEffect(() => {
+    if (!view || size.width === 0) return
+    const t = setTimeout(() => {
+      usePlayerView.getState().setDmView(map.id, {
+        x: -view.position.x / view.scale,
+        y: -view.position.y / view.scale,
+        width: size.width / view.scale,
+        height: size.height / view.scale
+      })
+    }, 120)
+    return () => clearTimeout(t)
+  }, [view, size.width, size.height, map.id])
+
   // Remember zoom/pan per map when leaving it.
   useEffect(
     () => () => {
@@ -108,6 +155,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     setCalStart(null)
     setZoneDraft([])
     setHover(null)
+    setFogDraft(null)
+    fogStart.current = null
+    fogPath.current = []
+    fogPoly.current = []
+    if (tool === 'fog') setGridOpen(false)
     const container = stageRef.current?.container()
     if (container) container.style.cursor = ''
   }, [tool])
@@ -126,15 +178,27 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      if (isTypingTarget(e.target)) return
       if (useUi.getState().page !== 'maps' || document.querySelector('[role="dialog"]')) return
+      if (tool === 'fog' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        useMapState.getState().undoFog(map.id)
+        return
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
+        if (tool === 'path') {
+          e.stopImmediatePropagation()
+          finishPath()
+          return
+        }
         // Consume Esc for in-progress map gestures before the global handler closes drawers.
-        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0) {
+        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0 || fogDraft) {
           e.stopImmediatePropagation()
           setRuler({ points: [], done: false })
           setCalStart(null)
           setZoneDraft([])
+          cancelFog()
         } else if (gridOpen) {
           e.stopImmediatePropagation()
           setGridOpen(false)
@@ -149,12 +213,27 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         void finishZone()
         return
       }
+      if (e.key === 'Enter' && tool === 'path') {
+        finishPath()
+        return
+      }
+      if (e.key === 'Enter' && tool === 'fog') {
+        finishFogPoly()
+        return
+      }
       const k = e.key.toLowerCase()
+      if (tool === 'fog' && (k === '1' || k === '2' || k === '3')) {
+        useMaps.getState().setFogOptions({ fogBrush: k === '1' ? 'rect' : k === '2' ? 'brush' : 'poly' })
+        return
+      }
       if (k === 'v') setTool('select')
       else if (k === 'p') setTool('pin')
       else if (k === 'r') setTool('ruler')
       else if (k === 'c') setTool('calibrate')
       else if (k === 'z') setTool('zone')
+      else if (k === 'o') setTool(tool === 'fog' ? 'select' : 'fog')
+      else if (k === 't') setTool(tool === 'party' ? 'select' : 'party')
+      else if (k === 'a') setTool(tool === 'tracker' ? 'select' : 'tracker')
       else if (k === 'g') setGridOpen((o) => !o)
       else if (k === 'w' && map.vtt) toggleWalls()
       else if (k === 'f') fit()
@@ -203,12 +282,158 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       // Clicking the first point again closes the shape.
       if (first && draft.length >= 3 && Math.hypot(first.x - w.x, first.y - w.y) * scale < 12) void finishZone()
       else setZoneDraft((d) => [...d, w])
+    } else if (tool === 'fog' && fogBrush === 'poly' && fogEnabled) {
+      fogAlt.current = e.evt.altKey
+      onFogPolyClick(w)
+    } else if (tool === 'party') {
+      placeParty(w)
+    } else if (tool === 'tracker') {
+      await placeTracker(w)
+    } else if (tool === 'path') {
+      addWaypoint(w)
     } else if (tool === 'calibrate') {
       if (!calStart) setCalStart(w)
       else {
         setCalLine([calStart, w])
         setCalStart(null)
       }
+    }
+  }
+
+  /* ------------------------------- fog -------------------------------- */
+
+  const fogEnabled = !!mapState?.fogEnabled
+  const effectiveMode = (): FogShape['mode'] => (fogAlt.current ? (fogMode === 'reveal' ? 'hide' : 'reveal') : fogMode)
+
+  const cancelFog = () => {
+    setFogDraft(null)
+    fogStart.current = null
+    fogPath.current = []
+    fogPoly.current = []
+  }
+
+  const commitFog = (shape: FogShape) => {
+    useMapState.getState().addFog(map.id, shape, map.width, map.height)
+    setFogDraft(null)
+  }
+
+  const brushShape = (pts: Vec[]): FogShape => ({
+    mode: effectiveMode(),
+    type: 'stroke',
+    points: pts.flatMap((p) => [p.x, p.y]),
+    radius: fogRadius / scale
+  })
+
+  const onFogDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    if (tool !== 'fog' || !fogEnabled || e.evt.button !== 0) return
+    fogAlt.current = e.evt.altKey
+    const w = worldPointer()
+    if (!w) return
+    if (fogBrush === 'rect') {
+      fogStart.current = w
+      setFogDraft({ mode: effectiveMode(), type: 'rect', points: [w.x, w.y, 0, 0] })
+    } else if (fogBrush === 'brush') {
+      fogPath.current = [w]
+      setFogDraft(brushShape([w]))
+    }
+  }
+
+  const onFogMove = () => {
+    if (tool !== 'fog') return
+    const w = worldPointer()
+    if (!w) return
+    if (fogBrush === 'rect' && fogStart.current) {
+      setFogDraft({ mode: effectiveMode(), type: 'rect', points: rectFromCorners(fogStart.current, w, map.width, map.height) })
+    } else if (fogBrush === 'brush' && fogPath.current.length > 0) {
+      fogPath.current.push(w)
+      setFogDraft(brushShape(fogPath.current))
+    } else if (fogBrush === 'poly' && fogPoly.current.length > 0) {
+      setFogDraft({ mode: effectiveMode(), type: 'poly', points: [...fogPoly.current, w].flatMap((p) => [p.x, p.y]) })
+    }
+  }
+
+  const onFogUp = () => {
+    if (tool !== 'fog') return
+    if (fogBrush === 'rect' && fogStart.current && fogDraft) {
+      const [, , w = 0, h = 0] = fogDraft.points
+      fogStart.current = null
+      if (w * scale > 3 && h * scale > 3) commitFog(fogDraft)
+      else setFogDraft(null)
+    } else if (fogBrush === 'brush' && fogPath.current.length > 0) {
+      const pts = thinPath(fogPath.current, Math.max(1, (fogRadius / scale) * 0.25))
+      fogPath.current = []
+      commitFog(brushShape(pts))
+    }
+  }
+
+  const onFogPolyClick = (w: Vec) => {
+    const first = fogPoly.current[0]
+    if (first && fogPoly.current.length >= 3 && Math.hypot(first.x - w.x, first.y - w.y) * scale < 12) {
+      finishFogPoly()
+      return
+    }
+    const last = fogPoly.current[fogPoly.current.length - 1]
+    // The second click of a double-click lands on the same spot: finish instead of adding it.
+    if (last && Math.hypot(last.x - w.x, last.y - w.y) * scale <= 4) {
+      finishFogPoly()
+      return
+    }
+    fogPoly.current = [...fogPoly.current, w]
+    setFogDraft({ mode: effectiveMode(), type: 'poly', points: fogPoly.current.flatMap((p) => [p.x, p.y]) })
+  }
+
+  function finishFogPoly() {
+    const pts = fogPoly.current
+    fogPoly.current = []
+    if (pts.length < 3) {
+      setFogDraft(null)
+      return
+    }
+    commitFog({ mode: effectiveMode(), type: 'poly', points: pts.flatMap((p) => [p.x, p.y]) })
+  }
+
+  const placeParty = (w: Vec) => {
+    if (w.x < 0 || w.y < 0 || w.x > map.width || w.y > map.height) return
+    useMapState.getState().update(map.id, { partyX: w.x, partyY: w.y }, true)
+    setTool('select')
+  }
+
+  const inMap = (w: Vec) => w.x >= 0 && w.y >= 0 && w.x <= map.width && w.y <= map.height
+
+  const placeTracker = async (w: Vec) => {
+    if (!inMap(w)) return
+    const n = allTrackers.length
+    const t = await useTrackers.getState().create({
+      mapId: map.id,
+      x: w.x,
+      y: w.y,
+      name: `Token ${n + 1}`,
+      color: TRACKER_COLORS[n % TRACKER_COLORS.length]
+    })
+    if (t) {
+      setTool('select')
+      openDrawer({ kind: 'tracker', trackerId: t.id })
+    }
+  }
+
+  const pathTracker = (): TrackerRecord | undefined => useTrackers.getState().items.find((t) => t.id === pathTrackerId)
+
+  const addWaypoint = (w: Vec) => {
+    const t = pathTracker()
+    if (!t || !inMap(w)) return
+    const r = normalizeRoutine(t.routine)
+    const last = r.path[r.path.length - 1]
+    // A double-click adds the same point twice.
+    if (last && Math.hypot(last.x - w.x, last.y - w.y) * scale < 4) return
+    useTrackers.getState().update(t.id, { routine: { ...r, path: [...r.path, { x: w.x, y: w.y }] } })
+  }
+
+  const finishPath = () => {
+    const id = pathTrackerId
+    setTool('select')
+    if (id) {
+      void useTrackers.getState().flush()
+      openDrawer({ kind: 'tracker', trackerId: id })
     }
   }
 
@@ -248,7 +473,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   }
 
   const onMouseMove = () => {
-    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone') setHover(worldPointer())
+    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone' || tool === 'path') setHover(worldPointer())
+    if (tool === 'fog') {
+      setHover(worldPointer())
+      onFogMove()
+    }
   }
 
   const onContextMenu = (e: Konva.KonvaEventObject<PointerEvent>) => {
@@ -256,8 +485,21 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (tool === 'ruler') setRuler({ points: [], done: false })
     if (tool === 'calibrate') setCalStart(null)
     if (tool === 'zone') setZoneDraft((d) => d.slice(0, -1))
+    if (tool === 'path') {
+      const t = pathTracker()
+      if (t) {
+        const r = normalizeRoutine(t.routine)
+        useTrackers.getState().update(t.id, { routine: { ...r, path: r.path.slice(0, -1) } })
+      }
+    }
+    if (tool === 'fog' && fogPoly.current.length > 0) {
+      fogPoly.current = fogPoly.current.slice(0, -1)
+      setFogDraft(fogPoly.current.length ? { mode: fogMode, type: 'poly', points: fogPoly.current.flatMap((p) => [p.x, p.y]) } : null)
+    }
   }
 
+  const onTrackerSelect = useCallback((t: TrackerRecord) => openDrawer({ kind: 'tracker', trackerId: t.id }), [openDrawer])
+  const onTrackerMove = useCallback((t: TrackerRecord, x: number, y: number) => useTrackers.getState().update(t.id, { x, y }, true), [])
   const onPinSelect = useCallback((pin: PinRecord) => openDrawer({ kind: 'pin', pinId: pin.id }), [openDrawer])
   const onPinMove = useCallback((pin: PinRecord, x: number, y: number) => updatePin(pin.id, { x, y }, true), [updatePin])
   const onZoneSelect = useCallback((zone: ZoneRecord) => openDrawer({ kind: 'zone', zoneId: zone.id }), [openDrawer])
@@ -295,6 +537,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   const selectedPinId = drawer?.kind === 'pin' ? drawer.pinId : null
   const selectedZoneId = drawer?.kind === 'zone' ? drawer.zoneId : null
+  const selectedTrackerId = drawer?.kind === 'tracker' ? drawer.trackerId : null
   const crosshair = tool !== 'select'
 
   const hint =
@@ -308,7 +551,17 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           ? calStart
             ? 'Click the end of a known distance'
             : 'Click the start of a known distance (e.g. one grid square edge)'
-          : null
+          : tool === 'fog'
+            ? fogEnabled
+              ? null
+              : 'Fog is off for this map: turn it on in the panel'
+            : tool === 'party'
+              ? 'Click the map to place the party token'
+              : tool === 'tracker'
+                ? 'Click the map to place an NPC or monster token'
+                : tool === 'path'
+                  ? 'Click to add patrol waypoints · right-click removes the last · Enter or Esc when done'
+                  : null
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#0b0d12]" style={{ cursor: crosshair ? 'crosshair' : undefined }}>
@@ -321,7 +574,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           y={view.position.y}
           scaleX={view.scale}
           scaleY={view.scale}
-          draggable
+          draggable={tool !== 'fog'}
           dragDistance={4}
           onWheel={onWheel}
           onDragMove={syncDrag}
@@ -329,7 +582,12 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           onClick={(e) => void onStageClick(e)}
           onDblClick={onStageDblClick}
           onMouseMove={onMouseMove}
-          onMouseLeave={() => setHover(null)}
+          onMouseLeave={() => {
+            setHover(null)
+            onFogUp()
+          }}
+          onMouseDown={onFogDown}
+          onMouseUp={onFogUp}
           onContextMenu={onContextMenu}
         >
           <Layer listening={false}>
@@ -339,11 +597,15 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             {showWalls && map.vtt && <VttOverlay vtt={map.vtt} scale={scale} />}
           </Layer>
 
+          {fogEnabled && mapState && (
+            <FogLayer width={map.width} height={map.height} shapes={mapState.fog} draft={tool === 'fog' ? fogDraft : null} opacity={0.5} />
+          )}
+
           <ZoneLayer
             zones={zones}
             scale={scale}
             selectedId={selectedZoneId}
-            draggable={tool === 'select'}
+            draggable={editable}
             listening={tool === 'select'}
             draft={tool === 'zone' ? zoneDraft : []}
             hover={tool === 'zone' ? hover : null}
@@ -355,14 +617,44 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             pins={pins}
             scale={scale}
             selectedId={selectedPinId}
-            draggable={tool === 'select'}
+            draggable={editable}
             listening={tool === 'select' || tool === 'pin'}
             onSelect={onPinSelect}
             onOpenLinked={onOpenLinked}
             onMove={onPinMove}
           />
 
+          <TrackerLayer
+            trackers={trackers}
+            map={map}
+            scale={scale}
+            selectedId={selectedTrackerId}
+            pathEditId={tool === 'path' ? pathTrackerId : null}
+            hover={tool === 'path' ? hover : null}
+            fleeing={fleeing}
+            listening={tool === 'select'}
+            draggable={editable}
+            onSelect={onTrackerSelect}
+            onMove={onTrackerMove}
+          />
+
+          {mapState && mapState.partyX !== null && mapState.partyY !== null && (
+            <Layer listening={tool === 'select'}>
+              <PartyToken
+                x={mapState.partyX}
+                y={mapState.partyY}
+                scale={scale}
+                draggable={editable}
+                onMove={(x, y) => useMapState.getState().update(map.id, { partyX: x, partyY: y }, true)}
+              />
+            </Layer>
+          )}
+
           <Layer listening={false}>
+            {tool === 'fog' && <FogDraftOutline draft={fogDraft} scale={scale} />}
+            {tool === 'fog' && fogBrush === 'brush' && fogEnabled && hover && (
+              <Circle x={hover.x} y={hover.y} radius={fogRadius / scale} stroke={fogMode === 'reveal' ? '#f5b544' : '#94a3b8'} strokeWidth={1.5 / scale} dash={[4 / scale, 4 / scale]} />
+            )}
             {rulerPoints.length >= 2 && (
               <>
                 <Line points={rulerPoints.flatMap((p) => [p.x, p.y])} stroke="#000" opacity={0.5} strokeWidth={5 / scale} lineCap="round" lineJoin="round" />
@@ -442,6 +734,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         onFit={fit}
         onZoom={(f) => zoomBy(f)}
       />
+      {tool === 'fog' && <FogPanel map={map} onClose={() => setTool('select')} />}
       {gridOpen && (
         <GridSettingsPanel
           map={map}

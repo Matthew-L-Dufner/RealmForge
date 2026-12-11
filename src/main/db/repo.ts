@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import type {
+  OperationCreate,
+  OperationPatch,
+  OperationRecord,
+  OperationStep,
+  TrackerCreate,
+  TrackerPatch,
+  TrackerRecord,
+  TrackerRoutine,
+  TrackerTickResult,
   Backlink,
   CampaignInfo,
   CampaignPatch,
@@ -10,6 +19,14 @@ import type {
   LootItemCreate,
   LootItemPatch,
   LootItemRecord,
+  ShopBuyInput,
+  ShopItem,
+  ShopSellInput,
+  ShopStatePatch,
+  ShopStateRecord,
+  ShopTradeResult,
+  ShopTransactionRecord,
+  Coins,
   RandomTableCreate,
   RandomTablePatch,
   RandomTableRecord,
@@ -36,9 +53,27 @@ import type {
   PinRecord,
   ZoneCreate,
   ZonePatch,
-  ZoneRecord
+  ZoneRecord,
+  CalendarEventCreate,
+  CalendarEventPatch,
+  CalendarEventRecord,
+  FogShape,
+  HandoutCreate,
+  HandoutPatch,
+  HandoutRecord,
+  MapStatePatch,
+  MapStateRecord,
+  SessionCreate,
+  SessionLogCreate,
+  SessionLogPatch,
+  SessionLogRecord,
+  SessionPatch,
+  SessionRecord
 } from '../../shared/domain'
-import { emptyCoins, emptyRoleplay } from '../../shared/domain'
+import { emptyCoins, emptyRoleplay, OPERATION_STATUSES, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
+import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
+import { normalizeCalendar } from '../../shared/calendar'
+import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import type { WorldDb } from './client'
 import {
@@ -55,7 +90,16 @@ import {
   maps,
   quests,
   wikiPages,
-  worlds
+  worlds,
+  calendarEvents,
+  handouts,
+  mapStates,
+  sessionLog,
+  shopStates,
+  shopTransactions,
+  sessions,
+  trackers,
+  operations
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -119,8 +163,15 @@ export function createCampaign(db: WorldDb, input: { name: string; description?:
 
 export function updateCampaign(db: WorldDb, id: string, patch: CampaignPatch): CampaignInfo {
   if (patch.name !== undefined && !patch.name.trim()) throw new Error('Campaign name is required')
+  if (patch.rules !== undefined && !(GAME_RULES as readonly string[]).includes(patch.rules)) throw new Error(`Unknown game rules: ${patch.rules}`)
+  const clean: CampaignPatch = { ...patch }
+  if (patch.calendar !== undefined) clean.calendar = patch.calendar === null ? null : normalizeCalendar(patch.calendar)
+  if (patch.gameTime !== undefined) {
+    const t = Number(patch.gameTime)
+    clean.gameTime = patch.gameTime === null || !Number.isFinite(t) ? null : Math.max(0, Math.round(t))
+  }
   db.update(campaigns)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(campaigns.id, id))
     .run()
   const row = getCampaign(db, id)
@@ -670,7 +721,8 @@ export function createEncounter(db: WorldDb, campaignId: string, input: Encounte
   const count = db.$count(encounters, eq(encounters.campaignId, campaignId))
   const row = {
     status: 'planned' as const,
-    rules: '2024' as const,
+    // New encounters follow the campaign's game rules (5e → 2014 DMG, 5.5e → 2024 DMG).
+    rules: rulesEdition(getCampaign(db, campaignId)?.rules),
     round: 0,
     turnId: null,
     combatants: [],
@@ -871,4 +923,847 @@ export function undoXpAward(db: WorldDb, id: string): CharacterRecord[] {
     if (award.encounterId) tx.update(encounters).set({ xpAwarded: false }).where(eq(encounters.id, award.encounterId)).run()
   })
   return award.recipientIds.map((cid) => getCharacter(db, cid)).filter((c): c is CharacterRecord => !!c)
+}
+
+/* ------------------------------ map state ------------------------------ */
+
+/** Most fog edits kept per map; older ones are merged away by the renderer's "simplify". */
+export const MAX_FOG_SHAPES = 5000
+
+export function getMapState(db: WorldDb, campaignId: string, mapId: string): MapStateRecord {
+  const row = db
+    .select()
+    .from(mapStates)
+    .where(and(eq(mapStates.campaignId, campaignId), eq(mapStates.mapId, mapId)))
+    .get()
+  return row ?? { campaignId, mapId, fogEnabled: false, fog: [], partyX: null, partyY: null, updatedAt: 0 }
+}
+
+function cleanFog(fog: FogShape[]): FogShape[] {
+  return fog
+    .filter((f) => (f.mode === 'reveal' || f.mode === 'hide') && ['rect', 'poly', 'stroke'].includes(f.type) && Array.isArray(f.points))
+    .map((f) => ({
+      mode: f.mode,
+      type: f.type,
+      points: f.points.filter((n) => Number.isFinite(n)).map((n) => Math.round(n * 10) / 10),
+      ...(f.type === 'stroke' ? { radius: Math.max(1, Number(f.radius) || 1) } : {})
+    }))
+    .slice(-MAX_FOG_SHAPES)
+}
+
+export function updateMapState(db: WorldDb, campaignId: string, mapId: string, patch: MapStatePatch): MapStateRecord {
+  const current = getMapState(db, campaignId, mapId)
+  const next = {
+    ...current,
+    ...patch,
+    ...(patch.fog ? { fog: cleanFog(patch.fog) } : {}),
+    campaignId,
+    mapId,
+    updatedAt: Date.now()
+  }
+  db.insert(mapStates)
+    .values(next)
+    .onConflictDoUpdate({
+      target: [mapStates.campaignId, mapStates.mapId],
+      set: { fogEnabled: next.fogEnabled, fog: next.fog, partyX: next.partyX, partyY: next.partyY, updatedAt: next.updatedAt }
+    })
+    .run()
+  return getMapState(db, campaignId, mapId)
+}
+
+/* ------------------------------- handouts ------------------------------- */
+
+export function listHandouts(db: WorldDb, campaignId: string | null): HandoutRecord[] {
+  return db
+    .select()
+    .from(handouts)
+    .where(campaignId ? or(isNull(handouts.campaignId), eq(handouts.campaignId, campaignId)) : isNull(handouts.campaignId))
+    .orderBy(asc(handouts.sortOrder), asc(handouts.createdAt))
+    .all()
+}
+
+export function getHandout(db: WorldDb, id: string): HandoutRecord | undefined {
+  return db.select().from(handouts).where(eq(handouts.id, id)).get()
+}
+
+export function createHandout(db: WorldDb, input: HandoutCreate & { imagePath?: string | null }): HandoutRecord {
+  const world = getWorldRow(db)
+  if (!world) throw new Error('World row missing')
+  const now = Date.now()
+  const row = {
+    campaignId: null,
+    text: '',
+    notes: '',
+    imagePath: null,
+    ...input,
+    title: input.title.trim() || 'Handout',
+    id: randomUUID(),
+    worldId: world.id,
+    sortOrder: input.sortOrder ?? db.$count(handouts),
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(handouts).values(row).run()
+  return getHandout(db, row.id)!
+}
+
+export function updateHandout(db: WorldDb, id: string, patch: HandoutPatch): HandoutRecord {
+  db.update(handouts)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(handouts.id, id))
+    .run()
+  const row = getHandout(db, id)
+  if (!row) throw new Error(`Handout ${id} not found`)
+  return row
+}
+
+/** Sets the stored image of a handout (Main copies the file first). */
+export function setHandoutImage(db: WorldDb, id: string, imagePath: string): HandoutRecord {
+  db.update(handouts).set({ imagePath, kind: 'image', updatedAt: Date.now() }).where(eq(handouts.id, id)).run()
+  const row = getHandout(db, id)
+  if (!row) throw new Error(`Handout ${id} not found`)
+  return row
+}
+
+/** Returns the deleted row so the caller can remove its image file. */
+export function deleteHandout(db: WorldDb, id: string): HandoutRecord | undefined {
+  const row = getHandout(db, id)
+  db.delete(handouts).where(eq(handouts.id, id)).run()
+  return row
+}
+
+/** Image files of a campaign's own handouts (removed with the campaign). */
+export function campaignHandoutImages(db: WorldDb, campaignId: string): string[] {
+  return db
+    .select({ p: handouts.imagePath })
+    .from(handouts)
+    .where(eq(handouts.campaignId, campaignId))
+    .all()
+    .map((r) => r.p)
+    .filter((p): p is string => !!p)
+}
+
+/* ---------------------------- calendar events ---------------------------- */
+
+export function listCalendarEvents(db: WorldDb, campaignId: string): CalendarEventRecord[] {
+  return db
+    .select()
+    .from(calendarEvents)
+    .where(eq(calendarEvents.campaignId, campaignId))
+    .orderBy(asc(calendarEvents.day), asc(calendarEvents.createdAt))
+    .all()
+}
+
+export function getCalendarEvent(db: WorldDb, id: string): CalendarEventRecord | undefined {
+  return db.select().from(calendarEvents).where(eq(calendarEvents.id, id)).get()
+}
+
+export function createCalendarEvent(db: WorldDb, campaignId: string, input: CalendarEventCreate): CalendarEventRecord {
+  const now = Date.now()
+  const row = {
+    yearly: false,
+    notes: '',
+    ...input,
+    title: input.title.trim() || 'Event',
+    day: Math.max(0, Math.floor(input.day)),
+    id: randomUUID(),
+    campaignId,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(calendarEvents).values(row).run()
+  return getCalendarEvent(db, row.id)!
+}
+
+export function updateCalendarEvent(db: WorldDb, id: string, patch: CalendarEventPatch): CalendarEventRecord {
+  db.update(calendarEvents)
+    .set({ ...patch, ...(patch.day !== undefined ? { day: Math.max(0, Math.floor(patch.day)) } : {}), updatedAt: Date.now() })
+    .where(eq(calendarEvents.id, id))
+    .run()
+  const row = getCalendarEvent(db, id)
+  if (!row) throw new Error(`Event ${id} not found`)
+  return row
+}
+
+export function deleteCalendarEvent(db: WorldDb, id: string): void {
+  db.delete(calendarEvents).where(eq(calendarEvents.id, id)).run()
+}
+
+/* -------------------------------- sessions ------------------------------- */
+
+const emptyDoc = (): RichDoc => ({ type: 'doc', content: [{ type: 'paragraph' }] })
+
+const toSession = (row: typeof sessions.$inferSelect): SessionRecord => ({
+  ...row,
+  prep: row.prep ?? emptyDoc(),
+  recap: row.recap ?? emptyDoc()
+})
+
+export function listSessions(db: WorldDb, campaignId: string): SessionRecord[] {
+  return db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.campaignId, campaignId))
+    .orderBy(desc(sessions.number), desc(sessions.createdAt))
+    .all()
+    .map(toSession)
+}
+
+export function getSession(db: WorldDb, id: string): SessionRecord | undefined {
+  const row = db.select().from(sessions).where(eq(sessions.id, id)).get()
+  return row ? toSession(row) : undefined
+}
+
+export function createSession(db: WorldDb, campaignId: string, input: SessionCreate = {}): SessionRecord {
+  const now = Date.now()
+  const last = db
+    .select({ n: sql<number>`max(${sessions.number})` })
+    .from(sessions)
+    .where(eq(sessions.campaignId, campaignId))
+    .get()
+  const row = {
+    title: '',
+    status: 'planned' as const,
+    playedOn: '',
+    prep: emptyDoc(),
+    recap: emptyDoc(),
+    startedAt: null,
+    endedAt: null,
+    gameStart: null,
+    gameEnd: null,
+    ...input,
+    number: input.number ?? (last?.n ?? 0) + 1,
+    id: randomUUID(),
+    campaignId,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(sessions).values(row).run()
+  return getSession(db, row.id)!
+}
+
+/** Updates a session. Going live ends any other live session of the campaign. */
+export function updateSession(db: WorldDb, id: string, patch: SessionPatch): SessionRecord {
+  return db.transaction((tx) => {
+    const now = Date.now()
+    if (patch.status === 'live') {
+      const current = getSession(tx, id)
+      if (current) {
+        tx.update(sessions)
+          .set({ status: 'done', endedAt: now, updatedAt: now })
+          .where(and(eq(sessions.campaignId, current.campaignId), eq(sessions.status, 'live'), sql`${sessions.id} <> ${id}`))
+          .run()
+      }
+    }
+    tx.update(sessions)
+      .set({ ...patch, updatedAt: now })
+      .where(eq(sessions.id, id))
+      .run()
+    const row = getSession(tx, id)
+    if (!row) throw new Error(`Session ${id} not found`)
+    return row
+  })
+}
+
+export function deleteSession(db: WorldDb, id: string): void {
+  db.delete(sessions).where(eq(sessions.id, id)).run()
+}
+
+export function listSessionLog(db: WorldDb, sessionId: string): SessionLogRecord[] {
+  return db.select().from(sessionLog).where(eq(sessionLog.sessionId, sessionId)).orderBy(asc(sessionLog.at)).all()
+}
+
+export function addSessionLog(db: WorldDb, input: SessionLogCreate): SessionLogRecord {
+  const session = getSession(db, input.sessionId)
+  if (!session) throw new Error('Session not found')
+  const text = input.text.trim()
+  if (!text) throw new Error('Log entry is empty')
+  const row = {
+    id: randomUUID(),
+    sessionId: session.id,
+    campaignId: session.campaignId,
+    at: Date.now(),
+    gameTime: input.gameTime ?? null,
+    kind: input.kind,
+    text: text.slice(0, 4000)
+  }
+  db.insert(sessionLog).values(row).run()
+  return row
+}
+
+export function updateSessionLog(db: WorldDb, id: string, patch: SessionLogPatch): SessionLogRecord {
+  db.update(sessionLog)
+    .set({ ...patch, ...(patch.text !== undefined ? { text: patch.text.trim().slice(0, 4000) } : {}) })
+    .where(eq(sessionLog.id, id))
+    .run()
+  const row = db.select().from(sessionLog).where(eq(sessionLog.id, id)).get()
+  if (!row) throw new Error(`Log entry ${id} not found`)
+  return row
+}
+
+export function deleteSessionLog(db: WorldDb, id: string): void {
+  db.delete(sessionLog).where(eq(sessionLog.id, id)).run()
+}
+
+/* --------------------------------- shops --------------------------------- */
+
+const pctClamp = (n: unknown, lo: number, hi: number, fallback: number) => {
+  const v = Math.round(Number(n))
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback
+}
+
+function requireShop(db: WorldDb, shopId: string): WikiPageRecord {
+  const page = db.select().from(wikiPages).where(eq(wikiPages.id, shopId)).get()
+  if (!page || page.type !== 'shop') throw new Error('That shop no longer exists')
+  return page
+}
+
+function writeShopState(db: WorldDb, state: ShopStateRecord): ShopStateRecord {
+  const row = { ...state, updatedAt: Date.now() }
+  db.insert(shopStates)
+    .values(row)
+    .onConflictDoUpdate({
+      target: [shopStates.campaignId, shopStates.shopId],
+      set: {
+        attitudePct: row.attitudePct,
+        buyPct: row.buyPct,
+        restockDays: row.restockDays,
+        lastRestock: row.lastRestock,
+        sold: row.sold,
+        extra: row.extra,
+        updatedAt: row.updatedAt
+      }
+    })
+    .run()
+  return row
+}
+
+/**
+ * A shop's state in a campaign. `now` (in-game minutes) applies a due restock: sold counts
+ * reset, items bought from the party stay.
+ */
+export function getShopState(db: WorldDb, campaignId: string, shopId: string, now: number | null = null): ShopStateRecord {
+  const row = db
+    .select()
+    .from(shopStates)
+    .where(and(eq(shopStates.campaignId, campaignId), eq(shopStates.shopId, shopId)))
+    .get()
+  const state: ShopStateRecord = row ?? {
+    campaignId,
+    shopId,
+    attitudePct: 100,
+    buyPct: 50,
+    restockDays: 0,
+    lastRestock: null,
+    sold: {},
+    extra: [],
+    updatedAt: 0
+  }
+  if (now !== null && row) {
+    if (state.lastRestock === null) return writeShopState(db, { ...state, lastRestock: now })
+    if (restockDue(state.lastRestock, state.restockDays, now)) {
+      const periods = Math.floor((now - state.lastRestock) / (state.restockDays * 1440))
+      return writeShopState(db, { ...state, sold: {}, lastRestock: state.lastRestock + periods * state.restockDays * 1440 })
+    }
+  }
+  return state
+}
+
+export function updateShopState(db: WorldDb, campaignId: string, shopId: string, patch: ShopStatePatch, now: number | null): ShopStateRecord {
+  requireShop(db, shopId)
+  const cur = getShopState(db, campaignId, shopId, now)
+  return writeShopState(db, {
+    ...cur,
+    ...(patch.attitudePct !== undefined ? { attitudePct: pctClamp(patch.attitudePct, 10, 500, 100) } : {}),
+    ...(patch.buyPct !== undefined ? { buyPct: pctClamp(patch.buyPct, 0, 200, 50) } : {}),
+    ...(patch.restockDays !== undefined ? { restockDays: pctClamp(patch.restockDays, 0, 3650, 0) } : {}),
+    lastRestock: cur.lastRestock ?? now
+  })
+}
+
+export function restockShop(db: WorldDb, campaignId: string, shopId: string, now: number | null): ShopStateRecord {
+  requireShop(db, shopId)
+  const cur = getShopState(db, campaignId, shopId, now)
+  return writeShopState(db, { ...cur, sold: {}, lastRestock: now ?? cur.lastRestock })
+}
+
+export function listShopTransactions(db: WorldDb, campaignId: string, shopId: string, limit = 50): ShopTransactionRecord[] {
+  return db
+    .select()
+    .from(shopTransactions)
+    .where(and(eq(shopTransactions.campaignId, campaignId), eq(shopTransactions.shopId, shopId)))
+    .orderBy(desc(shopTransactions.createdAt))
+    .limit(limit)
+    .all()
+}
+
+interface PurseRef {
+  characterId: string | null
+  coins: Coins
+}
+
+function readPurse(db: WorldDb, campaignId: string, characterId: string | null): PurseRef {
+  if (characterId) {
+    const c = getCharacter(db, characterId)
+    if (!c || c.campaignId !== campaignId) throw new Error('That character is not in this campaign')
+    return { characterId, coins: c.coins }
+  }
+  const camp = getCampaign(db, campaignId)
+  if (!camp) throw new Error('Campaign not found')
+  return { characterId: null, coins: camp.stashCoins }
+}
+
+function writePurse(db: WorldDb, campaignId: string, characterId: string | null, coins: Coins, out: Pick<ShopTradeResult, 'characters' | 'stashCoins'>) {
+  if (!isValidPurse(coins)) throw new Error('Not enough coins')
+  if (characterId) out.characters.push(updateCharacter(db, characterId, { coins }))
+  else {
+    updateCampaign(db, campaignId, { stashCoins: coins })
+    out.stashCoins = coins
+  }
+}
+
+function insertTransaction(db: WorldDb, t: Omit<ShopTransactionRecord, 'id' | 'createdAt' | 'undone'>): ShopTransactionRecord {
+  const row: ShopTransactionRecord = { ...t, id: randomUUID(), undone: false, createdAt: Date.now() }
+  db.insert(shopTransactions).values(row).run()
+  return row
+}
+
+const positiveInt = (n: unknown, what: string) => {
+  const v = Math.floor(Number(n))
+  if (!Number.isFinite(v) || v < 1) throw new Error(`${what} must be at least 1`)
+  return v
+}
+
+const priceInt = (n: unknown) => {
+  const v = Math.round(Number(n))
+  if (!Number.isFinite(v) || v < 0) throw new Error('Price must be zero or more')
+  return v
+}
+
+/** Buys from a shop: pays from a purse (with change), adds the item to loot, runs the stock down. */
+export function shopBuy(db: WorldDb, campaignId: string, input: ShopBuyInput, gameTime: number | null): ShopTradeResult {
+  return db.transaction((tx) => {
+    const page = requireShop(tx, input.shopId)
+    const qty = positiveInt(input.qty, 'Quantity')
+    const unitCp = priceInt(input.unitCp)
+    const state = getShopState(tx, campaignId, input.shopId, gameTime)
+    const base = (page.data.inventory ?? []).find((i) => i.id === input.itemId)
+    const extra = state.extra.find((i) => i.id === input.itemId)
+    const item: ShopItem | undefined = base ?? extra
+    if (!item) throw new Error('That item is no longer in the shop')
+    const left = base ? stockLeft(base.qty, state.sold[base.id] ?? 0) : stockLeft(extra!.qty, 0)
+    if (left !== null && left < qty) throw new Error(left === 0 ? `${item.name} is sold out` : `Only ${left} ${item.name} left`)
+
+    const total = unitCp * qty
+    const purse = readPurse(tx, campaignId, input.characterId)
+    const pay = payFromPurse(purse.coins, total)
+    if (!pay) throw new Error('Not enough coins')
+    const out: ShopTradeResult = {
+      state,
+      transaction: null as never,
+      characters: [],
+      stashCoins: null,
+      loot: { upserted: [], removed: [] }
+    }
+    writePurse(tx, campaignId, input.characterId, pay.purse, out)
+
+    // Stack onto the same item already carried by the buyer, else a new loot row.
+    const valueGp = unitCp / 100
+    const existing = tx
+      .select()
+      .from(lootItems)
+      .where(and(eq(lootItems.campaignId, campaignId), eq(lootItems.name, item.name.trim() || 'Item')))
+      .all()
+      .find((l) => l.ownerId === input.characterId && !l.attuned)
+    const loot = existing
+      ? updateLootItem(tx, existing.id, { qty: existing.qty + qty })
+      : createLootItem(tx, campaignId, { name: item.name, qty, valueGp, ownerId: input.characterId, notes: `Bought at ${page.title}` })
+    out.loot.upserted.push(loot)
+
+    const next: ShopStateRecord = base
+      ? { ...state, sold: { ...state.sold, [base.id]: (state.sold[base.id] ?? 0) + qty } }
+      : {
+          ...state,
+          extra: state.extra
+            .map((x) => (x.id === extra!.id ? { ...x, qty: String(Math.max(0, (Number.parseInt(x.qty, 10) || 0) - qty)) } : x))
+            .filter((x) => x.qty !== '0')
+        }
+    out.state = writeShopState(tx, next)
+    out.transaction = insertTransaction(tx, {
+      campaignId,
+      shopId: page.id,
+      kind: 'buy',
+      itemId: item.id,
+      itemName: item.name,
+      qty,
+      totalCp: total,
+      characterId: input.characterId,
+      coins: pay.delta,
+      lootItemId: loot.id,
+      lootSnapshot: null,
+      gameTime
+    })
+    return out
+  })
+}
+
+/** Sells party loot to a shop: coins go to the item's owner (or the stash), the shop puts it up for sale. */
+export function shopSell(db: WorldDb, campaignId: string, input: ShopSellInput, gameTime: number | null): ShopTradeResult {
+  return db.transaction((tx) => {
+    const page = requireShop(tx, input.shopId)
+    const qty = positiveInt(input.qty, 'Quantity')
+    const unitCp = priceInt(input.unitCp)
+    const loot = getLootItem(tx, input.lootItemId)
+    if (!loot || loot.campaignId !== campaignId) throw new Error('That item is no longer with the party')
+    if (qty > loot.qty) throw new Error(`The party only has ${loot.qty} ${loot.name}`)
+
+    const total = unitCp * qty
+    const delta = cpToCoins(total)
+    const purse = readPurse(tx, campaignId, loot.ownerId)
+    const out: ShopTradeResult = {
+      state: null as never,
+      transaction: null as never,
+      characters: [],
+      stashCoins: null,
+      loot: { upserted: [], removed: [] }
+    }
+    writePurse(tx, campaignId, loot.ownerId, addDelta(purse.coins, delta), out)
+
+    if (qty === loot.qty) {
+      deleteLootItem(tx, loot.id)
+      out.loot.removed.push(loot.id)
+    } else out.loot.upserted.push(updateLootItem(tx, loot.id, { qty: loot.qty - qty }))
+
+    const state = getShopState(tx, campaignId, page.id, gameTime)
+    const price = `${Math.round(loot.valueGp * 100) / 100} gp`
+    const same = state.extra.find((x) => x.name.toLowerCase() === loot.name.toLowerCase())
+    const extra = same
+      ? state.extra.map((x) => (x === same ? { ...x, qty: String((Number.parseInt(x.qty, 10) || 0) + qty) } : x))
+      : [...state.extra, { id: randomUUID(), name: loot.name, price, qty: String(qty), notes: 'Bought from the party' }]
+    out.state = writeShopState(tx, { ...state, extra })
+    out.transaction = insertTransaction(tx, {
+      campaignId,
+      shopId: page.id,
+      kind: 'sell',
+      itemId: null,
+      itemName: loot.name,
+      qty,
+      totalCp: total,
+      characterId: loot.ownerId,
+      coins: delta,
+      lootItemId: loot.id,
+      lootSnapshot: loot,
+      gameTime
+    })
+    return out
+  })
+}
+
+/** Reverses a trade: coins back, the item back, the shop's stock back. */
+export function undoShopTransaction(db: WorldDb, campaignId: string, id: string): ShopTradeResult {
+  return db.transaction((tx) => {
+    const t = tx.select().from(shopTransactions).where(eq(shopTransactions.id, id)).get()
+    if (!t || t.campaignId !== campaignId) throw new Error('Trade not found')
+    if (t.undone) throw new Error('That trade was already undone')
+    const page = requireShop(tx, t.shopId)
+    const out: ShopTradeResult = {
+      state: null as never,
+      transaction: null as never,
+      characters: [],
+      stashCoins: null,
+      loot: { upserted: [], removed: [] }
+    }
+    const state = getShopState(tx, campaignId, t.shopId)
+
+    if (t.kind === 'buy') {
+      const loot = t.lootItemId ? getLootItem(tx, t.lootItemId) : undefined
+      if (!loot || loot.qty < t.qty) throw new Error(`The party no longer has the ${t.itemName} from this trade; change it by hand`)
+      const purse = readPurse(tx, campaignId, t.characterId)
+      writePurse(tx, campaignId, t.characterId, addDelta(purse.coins, t.coins, -1), out)
+      if (loot.qty === t.qty) {
+        deleteLootItem(tx, loot.id)
+        out.loot.removed.push(loot.id)
+      } else out.loot.upserted.push(updateLootItem(tx, loot.id, { qty: loot.qty - t.qty }))
+      const isBase = (page.data.inventory ?? []).some((i) => i.id === t.itemId)
+      const sold = { ...state.sold }
+      if (isBase && t.itemId) sold[t.itemId] = Math.max(0, (sold[t.itemId] ?? 0) - t.qty)
+      let extra = state.extra
+      if (!isBase) {
+        const cur = extra.find((x) => x.id === t.itemId)
+        extra = cur
+          ? extra.map((x) => (x === cur ? { ...x, qty: String((Number.parseInt(x.qty, 10) || 0) + t.qty) } : x))
+          : [...extra, { id: t.itemId ?? randomUUID(), name: t.itemName, price: '', qty: String(t.qty), notes: 'Bought from the party' }]
+      }
+      out.state = writeShopState(tx, { ...state, sold, extra })
+    } else {
+      const purse = readPurse(tx, campaignId, t.characterId)
+      let coins = addDelta(purse.coins, t.coins, -1)
+      if (!isValidPurse(coins)) {
+        // The exact coins were spent or split; take the same value with change instead.
+        const pay = payFromPurse(purse.coins, t.totalCp)
+        if (!pay) throw new Error('The party no longer has the coins from this sale')
+        coins = pay.purse
+      }
+      writePurse(tx, campaignId, t.characterId, coins, out)
+      const loot = t.lootItemId ? getLootItem(tx, t.lootItemId) : undefined
+      if (loot) out.loot.upserted.push(updateLootItem(tx, loot.id, { qty: loot.qty + t.qty }))
+      else if (t.lootSnapshot) {
+        const snap = t.lootSnapshot
+        const ownerOk = !snap.ownerId || getCharacter(tx, snap.ownerId)
+        tx.insert(lootItems)
+          .values({ ...snap, ownerId: ownerOk ? snap.ownerId : null, qty: t.qty, updatedAt: Date.now() })
+          .run()
+        out.loot.upserted.push(getLootItem(tx, snap.id)!)
+      }
+      const cur = state.extra.find((x) => x.name.toLowerCase() === t.itemName.toLowerCase())
+      const extra = cur
+        ? state.extra
+            .map((x) => (x === cur ? { ...x, qty: String(Math.max(0, (Number.parseInt(x.qty, 10) || 0) - t.qty)) } : x))
+            .filter((x) => x.qty !== '0')
+        : state.extra
+      out.state = writeShopState(tx, { ...state, extra })
+    }
+    tx.update(shopTransactions).set({ undone: true }).where(eq(shopTransactions.id, id)).run()
+    out.transaction = { ...t, undone: true }
+    return out
+  })
+}
+
+/* ------------------------ NPC & monster tracker ------------------------ */
+
+const finite = (n: unknown, fallback: number) => (typeof n === 'number' && Number.isFinite(n) ? n : fallback)
+const point = (p: unknown) =>
+  p && typeof p === 'object' && Number.isFinite((p as { x: unknown }).x) && Number.isFinite((p as { y: unknown }).y)
+    ? { x: (p as { x: number }).x, y: (p as { y: number }).y }
+    : null
+
+/** Drops malformed waypoints and stops so a bad patch can't break the simulation. */
+function cleanRoutine(r: Partial<TrackerRoutine> | undefined): TrackerRoutine {
+  const n = normalizeRoutine(r)
+  return {
+    path: (Array.isArray(n.path) ? n.path : []).map(point).filter((p): p is { x: number; y: number } => !!p).slice(0, 200),
+    loop: !!n.loop,
+    schedule: (Array.isArray(n.schedule) ? n.schedule : [])
+      .filter((s) => s && point(s))
+      .slice(0, 48)
+      .map((s) => ({
+        id: typeof s.id === 'string' && s.id ? s.id : randomUUID(),
+        minute: Math.min(1439, Math.max(0, Math.round(finite(s.minute, 0)))),
+        x: s.x,
+        y: s.y,
+        label: String(s.label ?? '').slice(0, 120)
+      })),
+    anchor: point(n.anchor),
+    zoneId: typeof n.zoneId === 'string' && n.zoneId ? n.zoneId : null,
+    wanderRadius: Math.max(0, finite(n.wanderRadius, 60)),
+    followDistance: Math.max(0, finite(n.followDistance, 15)),
+    fleeBloodied: !!n.fleeBloodied
+  }
+}
+
+function cleanTrackerPatch(p: TrackerPatch): TrackerPatch {
+  const out: TrackerPatch = { ...p }
+  if (p.mode !== undefined && !TRACKER_MODES.includes(p.mode)) delete out.mode
+  if (p.x !== undefined) out.x = finite(p.x, 0)
+  if (p.y !== undefined) out.y = finite(p.y, 0)
+  if (p.speed !== undefined) out.speed = Math.min(5000, Math.max(0, finite(p.speed, 264)))
+  if (p.progress !== undefined) out.progress = Math.max(0, finite(p.progress, 0))
+  if (p.routine !== undefined) out.routine = cleanRoutine(p.routine)
+  if (p.name !== undefined) out.name = p.name.trim() || 'Unnamed'
+  return out
+}
+
+export function listTrackers(db: WorldDb, campaignId: string): TrackerRecord[] {
+  return db.select().from(trackers).where(eq(trackers.campaignId, campaignId)).orderBy(asc(trackers.sortOrder), asc(trackers.createdAt)).all()
+}
+
+export function getTracker(db: WorldDb, id: string): TrackerRecord | undefined {
+  return db.select().from(trackers).where(eq(trackers.id, id)).get()
+}
+
+export function createTracker(db: WorldDb, campaignId: string, input: TrackerCreate): TrackerRecord {
+  const now = Date.now()
+  const clean = cleanTrackerPatch(input)
+  const row: TrackerRecord = {
+    creatureId: null,
+    playerLabel: '',
+    color: '#ef4444',
+    playerVisible: false,
+    mode: 'idle',
+    speed: 264,
+    progress: 0,
+    notes: '',
+    ...clean,
+    name: clean.name ?? 'New token',
+    mapId: input.mapId,
+    x: finite(input.x, 0),
+    y: finite(input.y, 0),
+    routine: cleanRoutine(input.routine),
+    id: randomUUID(),
+    campaignId,
+    sortOrder: clean.sortOrder ?? db.select({ n: sql<number>`count(*)` }).from(trackers).where(eq(trackers.campaignId, campaignId)).get()!.n,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(trackers).values(row).run()
+  return getTracker(db, row.id)!
+}
+
+export function updateTracker(db: WorldDb, id: string, patch: TrackerPatch): TrackerRecord {
+  db.update(trackers)
+    .set({ ...cleanTrackerPatch(patch), updatedAt: Date.now() })
+    .where(eq(trackers.id, id))
+    .run()
+  const t = getTracker(db, id)
+  if (!t) throw new Error('Tracker not found')
+  return t
+}
+
+export function deleteTracker(db: WorldDb, id: string): void {
+  db.delete(trackers).where(eq(trackers.id, id)).run()
+}
+
+function cleanSteps(steps: OperationStep[] | undefined): OperationStep[] {
+  return (Array.isArray(steps) ? steps : []).slice(0, 100).map((s) => ({
+    id: typeof s.id === 'string' && s.id ? s.id : randomUUID(),
+    title: String(s.title ?? ''),
+    dueAt: typeof s.dueAt === 'number' && Number.isFinite(s.dueAt) ? Math.max(0, Math.round(s.dueAt)) : null,
+    done: !!s.done,
+    firedAt: typeof s.firedAt === 'number' && Number.isFinite(s.firedAt) ? s.firedAt : null,
+    notes: String(s.notes ?? '')
+  }))
+}
+
+function cleanOperationPatch(p: OperationPatch): OperationPatch {
+  const out: OperationPatch = { ...p }
+  if (p.status !== undefined && !OPERATION_STATUSES.includes(p.status)) delete out.status
+  if (p.steps !== undefined) out.steps = cleanSteps(p.steps)
+  if ((p.ownerKind === null) !== (p.ownerId === null) && (p.ownerKind !== undefined || p.ownerId !== undefined)) {
+    out.ownerKind = null
+    out.ownerId = null
+  }
+  return out
+}
+
+export function listOperations(db: WorldDb, campaignId: string): OperationRecord[] {
+  return db.select().from(operations).where(eq(operations.campaignId, campaignId)).orderBy(asc(operations.sortOrder), asc(operations.createdAt)).all()
+}
+
+export function getOperation(db: WorldDb, id: string): OperationRecord | undefined {
+  return db.select().from(operations).where(eq(operations.id, id)).get()
+}
+
+export function createOperation(db: WorldDb, campaignId: string, input: OperationCreate): OperationRecord {
+  const now = Date.now()
+  const clean = cleanOperationPatch(input)
+  const row: OperationRecord = {
+    ownerKind: null,
+    ownerId: null,
+    status: 'planned',
+    notes: '',
+    ...clean,
+    steps: cleanSteps(input.steps),
+    name: (clean.name ?? '').trim() || 'New operation',
+    id: randomUUID(),
+    campaignId,
+    sortOrder: clean.sortOrder ?? db.select({ n: sql<number>`count(*)` }).from(operations).where(eq(operations.campaignId, campaignId)).get()!.n,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(operations).values(row).run()
+  return getOperation(db, row.id)!
+}
+
+export function updateOperation(db: WorldDb, id: string, patch: OperationPatch): OperationRecord {
+  db.update(operations)
+    .set({ ...cleanOperationPatch(patch), updatedAt: Date.now() })
+    .where(eq(operations.id, id))
+    .run()
+  const o = getOperation(db, id)
+  if (!o) throw new Error('Operation not found')
+  return o
+}
+
+export function deleteOperation(db: WorldDb, id: string): void {
+  db.delete(operations).where(eq(operations.id, id)).run()
+}
+
+/** Creature ids that are Bloodied (at or below half HP, not defeated) in the campaign's running encounter. */
+export function bloodiedCreatureIds(db: WorldDb, campaignId: string): Set<string> {
+  const out = new Set<string>()
+  const running = db
+    .select()
+    .from(encounters)
+    .where(and(eq(encounters.campaignId, campaignId), eq(encounters.status, 'running')))
+    .all()
+  for (const e of running) {
+    for (const c of e.combatants) {
+      if (c.kind === 'creature' && c.refId && !c.defeated && c.hpMax > 0 && c.hpCurrent <= c.hpMax / 2) out.add(c.refId)
+    }
+  }
+  return out
+}
+
+/**
+ * The clock moved from `from` to `to`: move every tracker of the campaign along its routine
+ * and fire operation steps whose deadline passed. One transaction.
+ */
+export function tickTrackers(db: WorldDb, campaignId: string, from: number, to: number): TrackerTickResult {
+  return db.transaction((tx) => {
+    const result: TrackerTickResult = { trackers: [], operations: [], fired: [], fleeing: [] }
+    if (!(to > from)) return result
+    const list = listTrackers(tx, campaignId)
+    if (list.length) {
+      const mapRows = new Map(tx.select().from(maps).all().map((m) => [m.id, m]))
+      const states = new Map(
+        tx
+          .select()
+          .from(mapStates)
+          .where(eq(mapStates.campaignId, campaignId))
+          .all()
+          .map((s) => [s.mapId, s])
+      )
+      const zoneRows = tx
+        .select()
+        .from(mapZones)
+        .where(or(isNull(mapZones.campaignId), eq(mapZones.campaignId, campaignId)))
+        .all()
+      const zonesByMap = new Map<string, Record<string, number[]>>()
+      for (const z of zoneRows) {
+        const rec = zonesByMap.get(z.mapId) ?? {}
+        rec[z.id] = z.points
+        zonesByMap.set(z.mapId, rec)
+      }
+      const bloodied = bloodiedCreatureIds(tx, campaignId)
+      const now = Date.now()
+      for (const t of list) {
+        const map = mapRows.get(t.mapId)
+        if (!map) continue
+        const st = states.get(t.mapId)
+        const party = st && st.partyX !== null && st.partyY !== null ? { x: st.partyX, y: st.partyY } : null
+        const next = stepTracker(t, from, to, {
+          map,
+          party,
+          zones: zonesByMap.get(t.mapId) ?? {},
+          bloodied: !!t.creatureId && bloodied.has(t.creatureId)
+        })
+        if (next.fleeing) result.fleeing.push(t.id)
+        if (next.x === t.x && next.y === t.y && next.progress === t.progress) continue
+        tx.update(trackers).set({ x: next.x, y: next.y, progress: next.progress, updatedAt: now }).where(eq(trackers.id, t.id)).run()
+        result.trackers.push({ ...t, x: next.x, y: next.y, progress: next.progress, updatedAt: now })
+      }
+    }
+
+    const ops = listOperations(tx, campaignId)
+    result.fired = dueSteps(ops, from, to)
+    const byOp = new Map<string, Set<string>>()
+    for (const f of result.fired) byOp.set(f.operationId, (byOp.get(f.operationId) ?? new Set()).add(f.stepId))
+    for (const op of ops) {
+      const ids = byOp.get(op.id)
+      if (!ids) continue
+      const steps = op.steps.map((s) => (ids.has(s.id) ? { ...s, firedAt: s.dueAt } : s))
+      result.operations.push(updateOperation(tx, op.id, { steps, status: op.status === 'planned' ? 'active' : op.status }))
+    }
+    return result
+  })
 }

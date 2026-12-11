@@ -1,10 +1,11 @@
-import { ExternalLink, Plus, Trash2 } from 'lucide-react'
+import { ExternalLink, Plus, Store, Trash2 } from 'lucide-react'
 import { WIKI_TYPES, type ShopItem, type WikiPagePatch, type WikiPageRecord } from '@shared/domain'
 import { WIKI_META } from '../../lib/wiki'
 import { cn } from '../../lib/utils'
 import { useWiki } from '../../stores/codexStores'
 import { openEntityPage } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
+import { useWorld } from '../../stores/worldStore'
 import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { EntityPicker } from '../codex/EntityPicker'
@@ -122,9 +123,18 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
 
 function ShopInventory({ page, onChange }: { page: WikiPageRecord; onChange(items: ShopItem[]): void }) {
   const items = page.data.inventory ?? []
+  const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
   const patch = (id: string, p: Partial<ShopItem>) => onChange(items.map((i) => (i.id === id ? { ...i, ...p } : i)))
   return (
     <Field label="Inventory">
+      {inCampaign && (
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <span className="flex-1">Prices like “50 gp” or “1 gp 5 sp”. Leave Qty empty for unlimited stock.</span>
+          <Button size="sm" variant="secondary" onClick={() => useUi.getState().openDrawer({ kind: 'shop', shopId: page.id })}>
+            <Store /> Open shop counter
+          </Button>
+        </div>
+      )}
       <div className="overflow-hidden rounded-lg border border-border">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">

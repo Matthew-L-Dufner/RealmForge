@@ -1,4 +1,4 @@
-import { Grid3x3, Hand, Hexagon, MapPinPlus, Maximize, Ruler, Scaling, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
+import { CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, MapPinPlus, Maximize, Ruler, Scaling, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
 import { PIN_CATEGORIES } from '@shared/domain'
 import { PIN_META } from '../../lib/pins'
 import { cn } from '../../lib/utils'
@@ -61,6 +61,9 @@ export function MapToolbar({
     { id: 'select', icon: Hand, label: 'Select / Pan', shortcut: 'V' },
     { id: 'pin', icon: MapPinPlus, label: 'Drop Pin', shortcut: 'P' },
     { id: 'zone', icon: Hexagon, label: 'Draw Encounter Zone', shortcut: 'Z' },
+    { id: 'fog', icon: CloudFog, label: 'Fog of War', shortcut: 'O' },
+    { id: 'party', icon: Star, label: 'Place Party Token', shortcut: 'T' },
+    { id: 'tracker', icon: Footprints, label: 'Place NPC / Monster Token', shortcut: 'A' },
     { id: 'ruler', icon: Ruler, label: 'Distance Ruler', shortcut: 'R' },
     { id: 'calibrate', icon: Scaling, label: 'Calibrate Scale', shortcut: 'C' }
   ]

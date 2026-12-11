@@ -1,15 +1,22 @@
+import { TrackerPage } from './pages/TrackerPage'
+import { TrackerDrawer } from './components/tracker/TrackerDrawer'
+import { ShopCounterDrawer } from './components/shops/ShopCounterDrawer'
 import { useEffect } from 'react'
 import { DiceTray } from './components/dice/DiceTray'
 import { CommandPalette } from './components/layout/CommandPalette'
 import { NavRail } from './components/layout/NavRail'
 import { Toaster } from './components/layout/Toaster'
 import { TopBar } from './components/layout/TopBar'
+import { PastBanner } from './components/timeline/PastBanner'
 import { EntityDrawer } from './components/codex/EntityDrawer'
 import { LinkSuggestMenu } from './components/editor/LinkSuggestMenu'
 import { PinDetailDrawer } from './components/map/PinDetailDrawer'
 import { ZoneDrawer } from './components/map/ZoneDrawer'
 import { ImportDialog } from './components/import/ImportDialog'
 import { TableRollerDrawer } from './components/tables/TableRollerDrawer'
+import { PlayerViewDrawer } from './components/playerView/PlayerViewDrawer'
+import { QuickReferenceDrawer } from './components/reference/QuickReferenceDrawer'
+import { PlayerViewSync } from './components/playerView/PlayerViewSync'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
 import { LootPage } from './pages/LootPage'
@@ -18,6 +25,8 @@ import { NpcsPage } from './pages/NpcsPage'
 import { PartyPage } from './pages/PartyPage'
 import { QuestsPage } from './pages/QuestsPage'
 import { TablesPage } from './pages/TablesPage'
+import { CalendarPage } from './pages/CalendarPage'
+import { SessionsPage } from './pages/SessionsPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WelcomePage } from './pages/WelcomePage'
@@ -53,6 +62,7 @@ function Shell() {
       <NavRail />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
+        <PastBanner />
         <main className="relative min-h-0 flex-1">
           {/* Maps stays mounted so zoom/pan survives navigating to other pages. */}
           <div className="h-full" hidden={page !== 'maps'}>
@@ -66,15 +76,23 @@ function Shell() {
           {page === 'combat' && <CombatPage />}
           {page === 'loot' && <LootPage />}
           {page === 'tables' && <TablesPage />}
+          {page === 'calendar' && <CalendarPage />}
+          {page === 'sessions' && <SessionsPage />}
+          {page === 'tracker' && <TrackerPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}
           {drawer?.kind === 'zone' && <ZoneDrawer key={drawer.zoneId} zoneId={drawer.zoneId} />}
           {drawer?.kind === 'tables' && <TableRollerDrawer />}
+          {drawer?.kind === 'playerView' && <PlayerViewDrawer />}
+          {drawer?.kind === 'reference' && <QuickReferenceDrawer key={`${drawer.section ?? ''}:${drawer.query ?? ''}`} section={drawer.section} query={drawer.query} />}
+          {drawer?.kind === 'tracker' && <TrackerDrawer key={drawer.trackerId} trackerId={drawer.trackerId} />}
+          {drawer?.kind === 'shop' && <ShopCounterDrawer key={drawer.shopId} shopId={drawer.shopId} />}
           {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>
       </div>
       <CommandPalette />
+      <PlayerViewSync />
       <ImportDialog />
       <LinkSuggestMenu />
     </div>

@@ -3,7 +3,8 @@ import type { AiStatus } from '@preload/types'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '../components/ui/button'
-import { Input, Label, Textarea } from '../components/ui/input'
+import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
+import { GAME_RULES, GAME_RULES_META, rulesEdition, type GameRules } from '@shared/domain'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { useImport } from '../stores/importStore'
@@ -179,6 +180,29 @@ export function SettingsPage() {
             onSave={saveCampaign}
             placeholder="Party, hooks, session zero notes…"
           />
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="c-rules">Game rules</Label>
+            <NativeSelect
+              id="c-rules"
+              value={campaign.rules}
+              onChange={(e) => {
+                const rules = e.target.value as GameRules
+                void updateCampaign(campaign.id, { rules })
+                useUi.getState().setRulesEdition(rulesEdition(rules))
+              }}
+              className="w-56"
+            >
+              {GAME_RULES.map((r) => (
+                <option key={r} value={r}>
+                  {GAME_RULES_META[r].label}
+                </option>
+              ))}
+            </NativeSelect>
+            <p className="text-[11px] text-muted-foreground">
+              {GAME_RULES_META[campaign.rules].hint} Sets the difficulty rules of new encounters and the quick reference’s
+              edition.
+            </p>
+          </div>
         </section>
 
         <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">

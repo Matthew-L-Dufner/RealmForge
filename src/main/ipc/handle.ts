@@ -13,6 +13,18 @@ export function setIpcSenderGuard(guard: (url: string) => boolean): void {
   isTrustedSender = guard
 }
 
+/**
+ * Runs before every handler. Returns `{ value }` to answer the call itself, undefined to let the
+ * handler run, or throws to refuse it (used by the campaign past view, see `ipc/timeline.ts`).
+ */
+export type IpcInterceptor = (channel: string, args: unknown[]) => { value: unknown } | undefined
+
+let interceptor: IpcInterceptor | null = null
+
+export function setIpcInterceptor(fn: IpcInterceptor | null): void {
+  interceptor = fn
+}
+
 /** Registers a typed `ipcMain.handle` for a channel defined in `IpcContract`. */
 export function handle<C extends IpcChannel>(channel: C, handler: Handler<C>): void {
   ipcMain.removeHandler(channel)
@@ -23,6 +35,8 @@ export function handle<C extends IpcChannel>(channel: C, handler: Handler<C>): v
       throw new Error('IPC call rejected: untrusted sender')
     }
     try {
+      const intercepted = interceptor?.(channel, args)
+      if (intercepted) return intercepted.value as IpcResult<C>
       return await handler(event, ...(args as IpcArgs<C>))
     } catch (err) {
       console.error(`[ipc] ${channel} failed:`, err)

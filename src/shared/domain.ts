@@ -7,6 +7,8 @@ import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
+import type { CalendarConfig } from './calendar'
+export type { CalendarConfig } from './calendar'
 
 export type GridType = 'none' | 'square' | 'hex'
 
@@ -39,12 +41,33 @@ export interface CampaignInfo {
   xpMode: XpMode
   /** Coins in the party's shared stash. */
   stashCoins: Coins
+  /** In-game calendar; null = Calendar of Harptos. */
+  calendar: CalendarConfig | null
+  /** In-game time in minutes since the calendar's year 0; null = the calendar's start date. */
+  gameTime: number | null
+  /** Rules system the campaign is played with. */
+  rules: GameRules
   lastOpenedAt: number | null
   createdAt: number
   updatedAt: number
 }
 
-export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins'>>
+export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime' | 'rules'>>
+
+/** Game rules a campaign can be set to. 3.5e uses the 5e tools until it gets its own support (PRD). */
+export const GAME_RULES = ['3.5e', '5e', '5.5e'] as const
+export type GameRules = (typeof GAME_RULES)[number]
+
+export const GAME_RULES_META: Record<GameRules, { label: string; hint: string }> = {
+  '3.5e': { label: 'D&D 3.5e', hint: 'Planned: 3.5e rules support. Until then the 5e (2014) tools are used.' },
+  '5e': { label: 'D&D 5e (2014)', hint: '2014 Player’s Handbook, DMG and SRD 5.1.' },
+  '5.5e': { label: 'D&D 5.5e (2024)', hint: '2024 Player’s Handbook, DMG and SRD 5.2.' }
+}
+
+/** Encounter difficulty rules and quick-reference edition that match a campaign's game rules. */
+export function rulesEdition(rules: GameRules | null | undefined): '2014' | '2024' {
+  return rules === '5.5e' ? '2024' : '2014'
+}
 
 /** Everything the renderer needs about the open world. */
 export interface WorldSession {
@@ -551,3 +574,394 @@ export interface RandomTableRecord {
 type TableEditable = 'name' | 'folder' | 'description' | 'dice' | 'entries'
 export type RandomTableCreate = Pick<RandomTableRecord, 'name'> & Partial<Pick<RandomTableRecord, TableEditable>>
 export type RandomTablePatch = Partial<Pick<RandomTableRecord, TableEditable>>
+
+/* ----------------------------- Fog of war ----------------------------- */
+
+/**
+ * One fog edit, applied in order over a fully fogged map: `reveal` cuts the shape out of the fog,
+ * `hide` paints it back. Rect: [x, y, w, h]. Poly: flat [x1, y1, …]. Stroke: a brush path of
+ * width 2 × `radius`.
+ */
+export interface FogShape {
+  mode: 'reveal' | 'hide'
+  type: 'rect' | 'poly' | 'stroke'
+  points: number[]
+  radius?: number
+}
+
+/** Campaign state of one map: fog of war and the party token. */
+export interface MapStateRecord {
+  mapId: string
+  campaignId: string
+  fogEnabled: boolean
+  fog: FogShape[]
+  /** Party token position in map pixels; null = not placed. */
+  partyX: number | null
+  partyY: number | null
+  updatedAt: number
+}
+
+export type MapStatePatch = Partial<Pick<MapStateRecord, 'fogEnabled' | 'fog' | 'partyX' | 'partyY'>>
+
+/* ------------------------------- Handouts ------------------------------- */
+
+export const HANDOUT_KINDS = ['image', 'text'] as const
+export type HandoutKind = (typeof HANDOUT_KINDS)[number]
+
+/** Something to show the players: a picture (letter, portrait, item) or a text. Scoped like pins. */
+export interface HandoutRecord {
+  id: string
+  worldId: string
+  /** null = shared by every campaign in the world. */
+  campaignId: string | null
+  title: string
+  kind: HandoutKind
+  /** Image in the world folder (`handouts/<uuid>.png`). */
+  imagePath: string | null
+  /** Text shown to the players (text handouts, or a caption). */
+  text: string
+  /** DM-only notes. */
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type HandoutEditable = 'title' | 'kind' | 'text' | 'notes' | 'campaignId' | 'sortOrder'
+export type HandoutCreate = Pick<HandoutRecord, 'title' | 'kind'> & Partial<Pick<HandoutRecord, HandoutEditable>>
+export type HandoutPatch = Partial<Pick<HandoutRecord, HandoutEditable>>
+
+/* ------------------------------- Calendar ------------------------------- */
+
+/** Campaign content: something that happens on a day of the in-game calendar. */
+export interface CalendarEventRecord {
+  id: string
+  campaignId: string
+  title: string
+  /** Absolute day number (minutes / 1440). */
+  day: number
+  /** Repeats every year on the same month and day (holidays, birthdays). */
+  yearly: boolean
+  notes: string
+  createdAt: number
+  updatedAt: number
+}
+
+type CalendarEventEditable = 'title' | 'day' | 'yearly' | 'notes'
+export type CalendarEventCreate = Pick<CalendarEventRecord, 'title' | 'day'> & Partial<Pick<CalendarEventRecord, CalendarEventEditable>>
+export type CalendarEventPatch = Partial<Pick<CalendarEventRecord, CalendarEventEditable>>
+
+/* ------------------------------- Sessions ------------------------------- */
+
+export const SESSION_STATUSES = ['planned', 'live', 'done'] as const
+export type SessionStatus = (typeof SESSION_STATUSES)[number]
+
+/** Campaign content: one game session, with its prep notes and a live log. */
+export interface SessionRecord {
+  id: string
+  campaignId: string
+  number: number
+  title: string
+  status: SessionStatus
+  /** Real-world date it was (or will be) played, YYYY-MM-DD; '' = not set. */
+  playedOn: string
+  prep: RichDoc
+  recap: RichDoc
+  /** Real time (ms) the session was started / ended. */
+  startedAt: number | null
+  endedAt: number | null
+  /** In-game time at the start / end. */
+  gameStart: number | null
+  gameEnd: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+type SessionEditable = 'number' | 'title' | 'status' | 'playedOn' | 'prep' | 'recap' | 'startedAt' | 'endedAt' | 'gameStart' | 'gameEnd'
+export type SessionCreate = Partial<Pick<SessionRecord, SessionEditable>>
+export type SessionPatch = Partial<Pick<SessionRecord, SessionEditable>>
+
+export const LOG_KINDS = ['note', 'combat', 'xp', 'quest', 'loot', 'time', 'roll'] as const
+export type LogKind = (typeof LOG_KINDS)[number]
+
+export interface SessionLogRecord {
+  id: string
+  sessionId: string
+  campaignId: string
+  /** Real time (ms). */
+  at: number
+  /** In-game time when it was logged. */
+  gameTime: number | null
+  kind: LogKind
+  text: string
+}
+
+export type SessionLogCreate = Pick<SessionLogRecord, 'sessionId' | 'kind' | 'text'> & Partial<Pick<SessionLogRecord, 'gameTime'>>
+export type SessionLogPatch = Partial<Pick<SessionLogRecord, 'text' | 'kind'>>
+
+/* ------------------------------ Shops (Phase 5) ------------------------------ */
+
+/** How a shop stands in one campaign: stock sold, prices, restocking and items bought from the party. */
+export interface ShopStateRecord {
+  campaignId: string
+  /** Wiki page of type `shop`. */
+  shopId: string
+  /** Price multiplier in percent for what the shop sells (shopkeeper attitude). */
+  attitudePct: number
+  /** Percent of an item's value the shop pays when buying from the party. */
+  buyPct: number
+  /** Restock every N in-game days; 0 = never. */
+  restockDays: number
+  /** In-game minutes of the last restock; null = not tracked yet. */
+  lastRestock: number | null
+  /** Units sold per inventory item id since the last restock. */
+  sold: Record<string, number>
+  /** Items the shop bought from the party, now for sale (qty is a number in text, like inventory). */
+  extra: ShopItem[]
+  updatedAt: number
+}
+
+export type ShopStatePatch = Partial<Pick<ShopStateRecord, 'attitudePct' | 'buyPct' | 'restockDays'>>
+
+export const TRADE_KINDS = ['buy', 'sell'] as const
+export type TradeKind = (typeof TRADE_KINDS)[number]
+
+/** One purchase or sale, kept so it can be shown and undone. */
+export interface ShopTransactionRecord {
+  id: string
+  campaignId: string
+  shopId: string
+  kind: TradeKind
+  /** Inventory or extra item id (buy); null for sales. */
+  itemId: string | null
+  itemName: string
+  qty: number
+  /** Total price in copper. */
+  totalCp: number
+  /** Character whose purse paid or received; null = party stash. */
+  characterId: string | null
+  /** Signed change applied to the purse, so undo restores the exact coins. */
+  coins: Coins
+  /** Loot row created or changed by the trade. */
+  lootItemId: string | null
+  /** The loot row before a sale (to restore it on undo). */
+  lootSnapshot: LootItemRecord | null
+  gameTime: number | null
+  undone: boolean
+  createdAt: number
+}
+
+export interface ShopBuyInput {
+  shopId: string
+  itemId: string
+  qty: number
+  /** Agreed price per item in copper (after attitude and haggling). */
+  unitCp: number
+  /** Paying character; null = party stash. */
+  characterId: string | null
+}
+
+export interface ShopSellInput {
+  shopId: string
+  lootItemId: string
+  qty: number
+  /** Agreed price per item in copper. */
+  unitCp: number
+}
+
+/** Everything a trade changed, for the renderer's stores. */
+export interface ShopTradeResult {
+  state: ShopStateRecord
+  transaction: ShopTransactionRecord
+  /** Characters whose coins changed. */
+  characters: CharacterRecord[]
+  /** New party stash when it changed. */
+  stashCoins: Coins | null
+  loot: { upserted: LootItemRecord[]; removed: string[] }
+}
+
+/* ------------------------- NPC & monster tracker (Phase 6) ------------------------- */
+
+/**
+ * What a tracked NPC or monster does when in-game time passes:
+ * idle (stays), patrol (walks a path), schedule (goes to a stop by time of day),
+ * guard (returns to a post), wander (roams a zone or around its post), follow (the party token).
+ */
+export const TRACKER_MODES = ['idle', 'patrol', 'schedule', 'guard', 'wander', 'follow'] as const
+export type TrackerMode = (typeof TRACKER_MODES)[number]
+
+export interface MapPoint {
+  x: number
+  y: number
+}
+
+export interface ScheduleStop {
+  id: string
+  /** Minute of the day, 0–1439. */
+  minute: number
+  x: number
+  y: number
+  label: string
+}
+
+export interface TrackerRoutine {
+  /** Patrol waypoints in map pixels. */
+  path: MapPoint[]
+  /** true = loop back to the first waypoint; false = walk back and forth. */
+  loop: boolean
+  schedule: ScheduleStop[]
+  /** Post for guard mode, centre for wander mode without a zone. */
+  anchor: MapPoint | null
+  /** Encounter zone to wander inside (wander mode). */
+  zoneId: string | null
+  /** Wander radius around the anchor when there is no zone, in feet. */
+  wanderRadius: number
+  /** Follow mode: how close to the party it stays, in feet. */
+  followDistance: number
+  /** Runs from the party while its creature is Bloodied in the running encounter. */
+  fleeBloodied: boolean
+}
+
+export interface TrackerRecord {
+  id: string
+  campaignId: string
+  mapId: string
+  /** NPC or monster entry it stands for (optional). */
+  creatureId: string | null
+  /** DM-facing name. */
+  name: string
+  /** What players see next to the token ('' = no label). */
+  playerLabel: string
+  color: string
+  x: number
+  y: number
+  /** Shown on the Player View (when not under fog). */
+  playerVisible: boolean
+  mode: TrackerMode
+  /** Speed in feet per minute (normal travel pace is 264). */
+  speed: number
+  /** Distance walked along the patrol cycle, in map pixels. */
+  progress: number
+  routine: TrackerRoutine
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type TrackerEditable = 'mapId' | 'creatureId' | 'name' | 'playerLabel' | 'color' | 'x' | 'y' | 'playerVisible' | 'mode' | 'speed' | 'progress' | 'routine' | 'notes' | 'sortOrder'
+export type TrackerCreate = Pick<TrackerRecord, 'mapId' | 'x' | 'y'> & Partial<Pick<TrackerRecord, TrackerEditable>>
+export type TrackerPatch = Partial<Pick<TrackerRecord, TrackerEditable>>
+
+export const OPERATION_STATUSES = ['planned', 'active', 'done', 'failed'] as const
+export type OperationStatus = (typeof OPERATION_STATUSES)[number]
+
+export interface OperationStep {
+  id: string
+  title: string
+  /** In-game minute the step happens unless the party stops it; null = no deadline. */
+  dueAt: number | null
+  done: boolean
+  /** When the clock passed the deadline (in-game minutes); null = not yet. */
+  firedAt: number | null
+  notes: string
+}
+
+/** A multi-step plan an NPC, monster or faction carries out over in-game time. */
+export interface OperationRecord {
+  id: string
+  campaignId: string
+  name: string
+  /** Who runs it: an NPC/monster or a wiki page (faction). */
+  ownerKind: EntityKind | null
+  ownerId: string | null
+  status: OperationStatus
+  steps: OperationStep[]
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type OperationEditable = 'name' | 'ownerKind' | 'ownerId' | 'status' | 'steps' | 'notes' | 'sortOrder'
+export type OperationCreate = Partial<Pick<OperationRecord, OperationEditable>>
+export type OperationPatch = Partial<Pick<OperationRecord, OperationEditable>>
+
+/** A deadline the clock just passed. */
+export interface FiredStep {
+  operationId: string
+  operationName: string
+  stepId: string
+  stepTitle: string
+  dueAt: number
+}
+
+/** What happened when the clock moved: trackers that moved, operations whose steps came due. */
+export interface TrackerTickResult {
+  trackers: TrackerRecord[]
+  operations: OperationRecord[]
+  fired: FiredStep[]
+  /** Tracker ids now fleeing. */
+  fleeing: string[]
+}
+
+/* ----------------------------- timeline ----------------------------- */
+
+/** Link-index rows of the campaign (restored with the content they come from). */
+export interface SnapshotLink {
+  fromKind: string
+  fromId: string
+  toKind: string
+  toId: string
+  campaignId: string | null
+}
+
+/**
+ * Everything that changes as a campaign is played, at one in-game time: campaign-scoped rows
+ * plus the party's stash. World content, sessions, the session log and handouts are not included.
+ */
+export interface CampaignSnapshot {
+  version: 1
+  gameTime: number | null
+  stashCoins: Coins
+  quests: QuestRecord[]
+  characters: CharacterRecord[]
+  encounters: EncounterRecord[]
+  loot: LootItemRecord[]
+  xpAwards: XpAwardRecord[]
+  mapStates: MapStateRecord[]
+  calendarEvents: CalendarEventRecord[]
+  shopStates: ShopStateRecord[]
+  shopTransactions: ShopTransactionRecord[]
+  trackers: TrackerRecord[]
+  operations: OperationRecord[]
+  pins: PinRecord[]
+  zones: ZoneRecord[]
+  links: SnapshotLink[]
+}
+
+/** The campaign shown as it was at `time` (read-only) while the real clock stays at `presentTime`. */
+export interface PastView {
+  time: number
+  presentTime: number
+  /** In-game time of the checkpoint the view is built from (≤ time). */
+  recordedAt: number
+  /** The requested time was before anything was recorded, so the view starts at `recordedAt`. */
+  clamped: boolean
+  stashCoins: Coins
+}
+
+export interface CampaignSaveInfo {
+  id: string
+  campaignId: string
+  name: string
+  gameTime: number | null
+  size: number
+  createdAt: number
+}
+
+export interface TimelineInfo {
+  /** Recorded checkpoints of the campaign (in-game times, oldest first). */
+  checkpoints: number[]
+  saves: CampaignSaveInfo[]
+}

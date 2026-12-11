@@ -1,0 +1,267 @@
+import { FileText, Image, Map as MapIcon, Maximize, MonitorPlay, MonitorX, Plus, Square, Trash2, Upload } from 'lucide-react'
+import { useState } from 'react'
+import type { HandoutRecord } from '@shared/domain'
+import { assetUrl } from '@preload/types'
+import type { PlayerSceneMode } from '../../lib/playerFrame'
+import { cn, errorMessage } from '../../lib/utils'
+import { useHandouts } from '../../stores/codexStores'
+import { useMaps } from '../../stores/mapStore'
+import { usePlayerView } from '../../stores/playerViewStore'
+import { useUi } from '../../stores/uiStore'
+import { useActiveCampaign } from '../../stores/worldStore'
+import { SlideOverDrawer } from '../layout/SlideOverDrawer'
+import { Button } from '../ui/button'
+import { Input, Label, NativeSelect, Textarea } from '../ui/input'
+import { Switch } from '../ui/switch'
+
+const MODES: { id: PlayerSceneMode; label: string; icon: typeof MapIcon }[] = [
+  { id: 'map', label: 'Map', icon: MapIcon },
+  { id: 'handout', label: 'Handout', icon: FileText },
+  { id: 'blank', label: 'Blank', icon: Square }
+]
+
+/** DM controls for the second window: what players see, plus the handout library. */
+export function PlayerViewDrawer() {
+  const closeDrawer = useUi((s) => s.closeDrawer)
+  const toast = useUi((s) => s.toast)
+  const open = usePlayerView((s) => s.open)
+  const settings = usePlayerView((s) => s.settings)
+  const { setSettings, showHandout } = usePlayerView.getState()
+  const maps = useMaps((s) => s.maps)
+  const handouts = useHandouts((s) => s.items)
+  const [dragOver, setDragOver] = useState(false)
+
+  const addImage = async () => {
+    const h = await useHandouts.getState().create({ title: 'New handout', kind: 'image' })
+    if (!h) return
+    try {
+      const updated = await window.api.handouts.chooseImage(h.id)
+      if (updated) useHandouts.getState().upsert(updated)
+      else await useHandouts.getState().remove(h.id)
+    } catch (err) {
+      toast(errorMessage(err), 'error')
+      await useHandouts.getState().remove(h.id)
+    }
+  }
+
+  const addText = async () => {
+    const h = await useHandouts.getState().create({ title: 'New letter', kind: 'text' })
+    if (h) useHandouts.getState().select(h.id)
+  }
+
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragOver(false)
+    const paths = Array.from(e.dataTransfer.files)
+      .map((f) => window.api.app.pathForFile(f))
+      .filter(Boolean)
+    if (paths.length === 0) return
+    try {
+      const created = await window.api.handouts.importPaths(paths)
+      for (const h of created) useHandouts.getState().upsert(h)
+      toast(`Added ${created.length} handout${created.length === 1 ? '' : 's'}`, 'success')
+    } catch (err) {
+      toast(errorMessage(err), 'error')
+    }
+  }
+
+  return (
+    <SlideOverDrawer title="Player View" icon={<MonitorPlay className="size-4 text-primary" />} onClose={closeDrawer}>
+      <div className="flex flex-col gap-5" data-testid="player-view-drawer">
+        <section className="flex items-center gap-2">
+          <span className={cn('size-2 rounded-full', open ? 'bg-emerald-400' : 'bg-muted-foreground/50')} />
+          <span className="flex-1 text-sm">{open ? 'Window open' : 'Window closed'}</span>
+          {open ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => void window.api.playerView.toggleFullscreen()}>
+                <Maximize /> Full screen
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => void window.api.playerView.close()}>
+                <MonitorX /> Close
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" onClick={() => void window.api.playerView.open()}>
+              <MonitorPlay /> Open window
+            </Button>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Showing</h3>
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-background/60 p-1">
+            {MODES.map((m) => (
+              <button
+                key={m.id}
+                onClick={() => setSettings({ mode: m.id })}
+                aria-pressed={settings.mode === m.id}
+                className={cn(
+                  'flex cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium',
+                  settings.mode === m.id ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <m.icon className="size-3.5" /> {m.label}
+              </button>
+            ))}
+          </div>
+
+          {settings.mode === 'map' && (
+            <>
+              <NativeSelect
+                aria-label="Map shown to players"
+                value={settings.mapId ?? ''}
+                onChange={(e) => setSettings({ mapId: e.target.value || null })}
+              >
+                <option value="">Follow my active map</option>
+                {maps.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Toggle id="pv-follow" label="Match my zoom and pan" checked={settings.followView} onChange={(v) => setSettings({ followView: v })} />
+              <Toggle id="pv-labels" label="Show pin names" checked={settings.showPinLabels} onChange={(v) => setSettings({ showPinLabels: v })} />
+              <p className="text-xs text-muted-foreground">
+                Players see pins marked visible that are outside the fog, the party token and revealed areas only.
+              </p>
+            </>
+          )}
+          {settings.mode === 'blank' && (
+            <Input
+              placeholder="Title card, e.g. “Session 12 — The Sunless Citadel”"
+              aria-label="Title card"
+              value={settings.blankMessage}
+              onChange={(e) => setSettings({ blankMessage: e.target.value })}
+            />
+          )}
+          <Toggle id="pv-init" label="Show initiative during combat" checked={settings.showInitiative} onChange={(v) => setSettings({ showInitiative: v })} />
+          <Toggle id="pv-clock" label="Show date and time" checked={settings.showClock} onChange={(v) => setSettings({ showClock: v })} />
+        </section>
+
+        <section
+          className={cn('flex flex-col gap-2 rounded-lg', dragOver && 'outline-2 outline-dashed outline-primary')}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragOver(true)
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => void onDrop(e)}
+        >
+          <div className="flex items-center gap-1">
+            <h3 className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Handouts</h3>
+            <Button size="sm" variant="ghost" onClick={() => void addImage()}>
+              <Upload /> Image
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void addText()}>
+              <Plus /> Text
+            </Button>
+          </div>
+          {handouts.length === 0 && (
+            <p className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              Drop images here, or add a letter, riddle or rumour as text.
+            </p>
+          )}
+          {handouts.map((h) => (
+            <HandoutRow
+              key={h.id}
+              handout={h}
+              showing={settings.mode === 'handout' && settings.handoutId === h.id}
+              onShow={() => showHandout(h.id)}
+            />
+          ))}
+        </section>
+      </div>
+    </SlideOverDrawer>
+  )
+}
+
+function Toggle({ id, label, checked, onChange }: { id: string; label: string; checked: boolean; onChange(v: boolean): void }) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
+function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; showing: boolean; onShow(): void }) {
+  const selectedId = useHandouts((s) => s.selectedId)
+  const { update, remove, select } = useHandouts.getState()
+  const campaign = useActiveCampaign()
+  const expanded = selectedId === h.id
+  return (
+    <div className={cn('rounded-lg border bg-background/40', showing ? 'border-primary' : 'border-border')} data-testid="handout-row">
+      <div className="flex items-center gap-2 p-2">
+        <button
+          className="grid size-10 shrink-0 cursor-pointer place-items-center overflow-hidden rounded bg-card"
+          onClick={() => select(expanded ? null : h.id)}
+          aria-label={`Edit ${h.title}`}
+        >
+          {h.kind === 'image' && h.imagePath ? (
+            <img src={assetUrl(h.imagePath)} alt="" className="size-full object-cover" />
+          ) : h.kind === 'image' ? (
+            <Image className="size-4 text-muted-foreground" />
+          ) : (
+            <FileText className="size-4 text-muted-foreground" />
+          )}
+        </button>
+        <button className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => select(expanded ? null : h.id)}>
+          <span className="block truncate text-sm">{h.title}</span>
+          <span className="block text-[11px] text-muted-foreground">
+            {h.kind === 'image' ? 'Image' : 'Text'} · {h.campaignId ? 'This campaign' : 'Whole world'}
+          </span>
+        </button>
+        <Button size="sm" variant={showing ? 'default' : 'secondary'} onClick={onShow} disabled={h.kind === 'image' && !h.imagePath}>
+          {showing ? 'Showing' : 'Show'}
+        </Button>
+      </div>
+      {expanded && (
+        <div className="flex flex-col gap-2 border-t border-border p-2">
+          <Input aria-label="Handout title" value={h.title} onChange={(e) => update(h.id, { title: e.target.value })} />
+          {h.kind === 'text' && (
+            <Textarea
+              aria-label="Handout text"
+              rows={6}
+              value={h.text}
+              placeholder="What the players read…"
+              onChange={(e) => update(h.id, { text: e.target.value })}
+            />
+          )}
+          <Textarea
+            aria-label="DM notes"
+            rows={2}
+            value={h.notes}
+            placeholder="DM notes (never shown to players)"
+            onChange={(e) => update(h.id, { notes: e.target.value })}
+          />
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`scope-${h.id}`} className="flex-1">
+              Only in this campaign
+            </Label>
+            <Switch
+              id={`scope-${h.id}`}
+              checked={h.campaignId !== null}
+              onCheckedChange={(v) => update(h.id, { campaignId: v ? (campaign?.id ?? null) : null }, true)}
+            />
+          </div>
+          <div className="flex justify-end gap-1">
+            {h.kind === 'image' && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  void window.api.handouts.chooseImage(h.id).then((u) => u && useHandouts.getState().upsert(u))
+                }
+              >
+                <Upload /> Replace image
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void remove(h.id)}>
+              <Trash2 /> Delete
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

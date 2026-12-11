@@ -29,6 +29,34 @@
       "when": 1796868754995,
       "tag": "0003_phase3_combat_loot",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796956780045,
+      "tag": "0004_phase4_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796962383748,
+      "tag": "0005_phase5_shops",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796963156884,
+      "tag": "0006_phase6_tracker",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796998781386,
+      "tag": "0007_timeline_saves",
+      "breakpoints": true
     }
   ]
 }
