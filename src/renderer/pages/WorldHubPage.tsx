@@ -1,11 +1,13 @@
-import { ArrowLeft, FolderOpen, Globe2, MoreHorizontal, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, Copy, Download, FolderOpen, Globe2, MoreHorizontal, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignInfo } from '@shared/domain'
+import { CopyToWorldDialog, DuplicateCampaignDialog, ExportCampaignDialog } from '../components/saves/CampaignFileDialogs'
 import { Button } from '../components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import { Input, Label, Textarea } from '../components/ui/input'
 import { createDebouncedSaver } from '../lib/debounce'
+import { useCampaignFiles } from '../stores/campaignFiles'
 import { useWorld } from '../stores/worldStore'
 
 function relativeTime(ts: number | null): string {
@@ -87,6 +89,9 @@ export function WorldHubPage() {
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<CampaignInfo | null>(null)
   const [deleting, setDeleting] = useState<CampaignInfo | null>(null)
+  const [fileAction, setFileAction] = useState<{ kind: 'export' | 'duplicate' | 'copy'; campaign: CampaignInfo } | null>(null)
+  const filesBusy = useCampaignFiles((s) => s.busy)
+  const forAction = (kind: 'export' | 'duplicate' | 'copy') => (fileAction?.kind === kind ? fileAction.campaign : null)
 
   const saver = useMemo(
     () => createDebouncedSaver<{ name?: string; description?: string }>((_k, patch) => updateWorld(patch), 400),
@@ -141,6 +146,9 @@ export function WorldHubPage() {
             <h2 className="flex-1 text-sm font-semibold text-muted-foreground">
               Campaigns in this world <span className="text-muted-foreground/60">({campaigns.length})</span>
             </h2>
+            <Button size="sm" variant="ghost" disabled={filesBusy} onClick={() => void useCampaignFiles.getState().importFile()}>
+              <Upload /> Import campaign…
+            </Button>
             <Button size="sm" onClick={() => setCreating(true)}>
               <Plus /> New campaign
             </Button>
@@ -173,10 +181,20 @@ export function WorldHubPage() {
                         <MoreHorizontal className="size-4" />
                       </button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-40">
+                    <DropdownMenuContent align="end" className="min-w-52">
                       <DropdownMenuItem onSelect={() => setEditing(c)}>
                         <Pencil /> Rename / edit
                       </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setFileAction({ kind: 'duplicate', campaign: c })}>
+                        <Copy /> Duplicate…
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setFileAction({ kind: 'export', campaign: c })}>
+                        <Download /> Export to file…
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setFileAction({ kind: 'copy', campaign: c })}>
+                        <ArrowRightLeft /> Copy or move to world…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => setDeleting(c)} className="text-destructive">
                         <Trash2 /> Delete
                       </DropdownMenuItem>
@@ -211,6 +229,9 @@ export function WorldHubPage() {
           setEditing(null)
         }}
       />
+      <ExportCampaignDialog campaign={forAction('export')} onClose={() => setFileAction(null)} />
+      <DuplicateCampaignDialog campaign={forAction('duplicate')} onClose={() => setFileAction(null)} />
+      <CopyToWorldDialog campaign={forAction('copy')} onClose={() => setFileAction(null)} />
       <Dialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <DialogContent>
           <DialogHeader>

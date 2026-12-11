@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { EntityRef } from '@shared/richtext'
 
-export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'calendar' | 'sessions' | 'tracker' | 'settings'
+export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'calendar' | 'sessions' | 'tracker' | 'saves' | 'settings'
 
 export type DrawerState =
   | { kind: 'pin'; pinId: string }

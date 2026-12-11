@@ -3,6 +3,7 @@ import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex 
 import type { CalendarConfig } from '../../shared/calendar'
 import type {
   GameRules,
+  SaveKind,
   OperationStatus,
   OperationStep,
   TrackerMode,
@@ -580,6 +581,8 @@ export const campaignSaves = sqliteTable(
       .notNull()
       .references(() => campaigns.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    /** 'manual' = saved by the DM; 'auto' = autosave (end of session, before a revert or import), pruned. */
+    kind: text('kind').$type<SaveKind>().notNull().default('manual'),
     gameTime: integer('game_time'),
     data: blob('data', { mode: 'buffer' }).notNull(),
     size: integer('size').notNull(),

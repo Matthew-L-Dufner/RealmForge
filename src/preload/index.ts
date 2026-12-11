@@ -53,7 +53,12 @@ const api: RealmForgeApi = {
     open: (id) => invoke('campaign:open', id),
     leave: () => invoke('campaign:leave'),
     update: (id, patch) => invoke('campaign:update', id, patch),
-    delete: (id) => invoke('campaign:delete', id)
+    delete: (id) => invoke('campaign:delete', id),
+    export: (id, opts) => invoke('campaign:export', id, opts),
+    importFile: () => invoke('campaign:importFile'),
+    duplicate: (id, args) => invoke('campaign:duplicate', id, args),
+    chooseWorld: () => invoke('campaign:chooseWorld'),
+    copyToWorld: (id, args) => invoke('campaign:copyToWorld', id, args)
   },
   maps: {
     list: () => invoke('maps:list'),

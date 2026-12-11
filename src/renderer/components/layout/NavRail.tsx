@@ -1,4 +1,5 @@
 import {
+  Archive,
   CalendarDays,
   Footprints,
   NotebookPen,
@@ -30,7 +31,8 @@ export const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon; phase?: n
   { id: 'tables', label: 'Random Tables', icon: Table2 },
   { id: 'tracker', label: 'NPC Tracker', icon: Footprints },
   { id: 'calendar', label: 'Calendar', icon: CalendarDays },
-  { id: 'sessions', label: 'Sessions', icon: NotebookPen }
+  { id: 'sessions', label: 'Sessions', icon: NotebookPen },
+  { id: 'saves', label: 'Saves', icon: Archive }
 ]
 
 export function NavRail() {

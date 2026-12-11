@@ -31,7 +31,7 @@ const CAMPAIGN_DOMAINS = new Set([
 ])
 
 /** Other channels that change campaign content. */
-const CAMPAIGN_WRITES = new Set(['importer:apply', 'timeline:advance'])
+const CAMPAIGN_WRITES = new Set(['import:apply', 'timeline:advance'])
 
 export const PAST_READ_ONLY = 'You are viewing the past. Return to the present (or revert the campaign to this time) to make changes.'
 

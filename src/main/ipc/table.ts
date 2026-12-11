@@ -4,6 +4,7 @@ import { BrowserWindow, dialog } from 'electron'
 import { isPlayerFrame } from '../../shared/playerView'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
+import * as timeline from '../db/timeline'
 import { deleteAssetFile, importAssetFile } from '../services/assetStore'
 import { detectImageFormat } from '../services/imageInfo'
 import { handle } from './handle'
@@ -120,7 +121,15 @@ export function registerTableIpc(ctx: MainContext): void {
 
   handle('sessions:list', () => repo.listSessions(connection.db, requireCampaign()))
   handle('sessions:create', (_e, input) => repo.createSession(connection.db, requireCampaign(), input))
-  handle('sessions:update', (_e, id, patch) => repo.updateSession(connection.db, id, patch))
+  handle('sessions:update', (_e, id, patch) => {
+    const before = repo.getSession(connection.db, id)
+    const row = repo.updateSession(connection.db, id, patch)
+    // Ending a live session leaves an autosave of the campaign as it stood.
+    if (before?.status === 'live' && row.status === 'done') {
+      timeline.autoSave(connection.db, row.campaignId, `End of session ${row.number}${row.title ? `: ${row.title}` : ''}`)
+    }
+    return row
+  })
   handle('sessions:delete', (_e, id) => repo.deleteSession(connection.db, id))
   handle('sessionLog:list', (_e, sessionId) => repo.listSessionLog(connection.db, sessionId))
   handle('sessionLog:add', (_e, input) => repo.addSessionLog(connection.db, input))

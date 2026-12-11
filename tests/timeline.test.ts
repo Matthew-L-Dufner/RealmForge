@@ -46,7 +46,7 @@ describe('timeline migration', () => {
     runMigrations(old, all.slice(0, 7))
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
-    expect(runMigrations(old, all)).toEqual(['0007_timeline_saves'])
+    expect(runMigrations(old, all)).toEqual(['0007_timeline_saves', '0008_saves_portability'])
     expect(old.prepare(`SELECT rules FROM campaigns WHERE id = 'c'`).get()).toEqual({ rules: '5.5e' })
     old.close()
   })
@@ -171,7 +171,11 @@ describe('revert and saves', () => {
     expect(restored.gameTime).toBe(2000)
     expect(repo.listLootItems(db, c1).map((l) => [l.id, l.ownerId])).toEqual([[sword.id, hero.id]])
     expect(repo.listCharacters(db, c1)[0]!.name).toBe('Sildar Hallwinter')
-    expect(timeline.listSaves(db, c1)).toHaveLength(1)
+    // Restoring without saving first keeps the replaced state as an autosave.
+    expect(timeline.listSaves(db, c1).map((s) => [s.name, s.kind])).toEqual([
+      ['Before restoring “Before revert”', 'auto'],
+      ['Before revert', 'manual']
+    ])
   })
 
   it('reverts without saving and drops references to world content deleted since', () => {
@@ -183,7 +187,7 @@ describe('revert and saves', () => {
     repo.deleteCreature(db, goblin.id)
     repo.deleteMap(db, m.id)
     timeline.revertCampaign(db, c1, 10, null)
-    expect(timeline.listSaves(db, c1)).toEqual([])
+    expect(timeline.listSaves(db, c1).map((s) => [s.name, s.kind])).toEqual([['Before revert', 'auto']])
     expect(repo.listQuests(db, c1)).toEqual([expect.objectContaining({ title: 'Hunt', giverId: null })])
     expect(repo.listTrackers(db, c1)).toEqual([])
   })

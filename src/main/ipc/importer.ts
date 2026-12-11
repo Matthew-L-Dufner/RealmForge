@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { ImportFile } from '../../preload/types'
 import { BUNDLE_EXTENSION, normalizeBundle, type DocBlock, type ImportBundle } from '../../shared/importBundle'
 import { connection } from '../db/client'
+import * as timeline from '../db/timeline'
 import { applyBundle } from '../services/bundleImporter'
 import { analyzeWithClaude, CLAUDE_MODEL, describeApiError } from '../services/claudeAnalyzer'
 import { extractDocx } from '../services/docxText'
@@ -100,7 +101,10 @@ export function registerImportIpc(ctx: MainContext): void {
   handle('import:apply', (_e, raw) => {
     // The renderer's bundle is validated again here: Main never trusts its shape.
     const { bundle } = normalizeBundle(raw)
-    return applyBundle(connection.db, worlds.requireDir(), worlds.activeCampaignId, bundle)
+    const campaignId = worlds.activeCampaignId
+    // An import can touch a lot at once: keep an autosave to go back to.
+    if (campaignId) timeline.autoSave(connection.db, campaignId, `Before importing “${bundle.name || 'bundle'}”`)
+    return applyBundle(connection.db, worlds.requireDir(), campaignId, bundle)
   })
 
   handle('import:saveBundle', async (e, raw) => {

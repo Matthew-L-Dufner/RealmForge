@@ -6,6 +6,7 @@ import type {
   CampaignSaveInfo,
   CampaignSnapshot,
   EncounterRecord,
+  SaveKind,
   ShopStateRecord,
   ShopTransactionRecord,
   TimelineInfo
@@ -46,6 +47,9 @@ import {
 /** Checkpoints kept per campaign; the oldest are pruned. */
 export const MAX_CHECKPOINTS = 300
 
+/** Autosaves kept per campaign; the oldest are pruned (manual saves are never pruned). */
+export const MAX_AUTOSAVES = 10
+
 /** Campaign-scoped tables in the snapshot, with the snapshot key that holds their rows. */
 const TABLES = [
   ['characters', characters],
@@ -83,7 +87,7 @@ interface Encoded {
   size: number
 }
 
-function encode(snapshot: CampaignSnapshot): Encoded {
+export function encodeSnapshot(snapshot: CampaignSnapshot): Encoded {
   const json = JSON.stringify(snapshot)
   return {
     hash: createHash('sha1').update(json).digest('hex'),
@@ -93,7 +97,7 @@ function encode(snapshot: CampaignSnapshot): Encoded {
 }
 
 /** Fills in tables a snapshot from an older version doesn't have. */
-function decode(data: Buffer): CampaignSnapshot {
+export function decodeSnapshot(data: Buffer): CampaignSnapshot {
   const raw = JSON.parse(inflateSync(data).toString('utf8')) as Partial<CampaignSnapshot>
   const snap = { version: 1, gameTime: raw.gameTime ?? null, stashCoins: raw.stashCoins ?? emptyCoins() } as CampaignSnapshot
   for (const [key] of TABLES) {
@@ -117,7 +121,7 @@ export function recordCheckpoint(db: WorldDb, campaignId: string, time: number):
   return db.transaction((tx) => {
     const snap = captureSnapshot(tx, campaignId)
     // The label carries the time, so identical states at different times hash the same.
-    const enc = encode({ ...snap, gameTime: null })
+    const enc = encodeSnapshot({ ...snap, gameTime: null })
     tx.delete(campaignCheckpoints)
       .where(and(eq(campaignCheckpoints.campaignId, campaignId), sql`${campaignCheckpoints.gameTime} >= ${label}`))
       .run()
@@ -186,7 +190,7 @@ export function snapshotAt(db: WorldDb, campaignId: string, time: number): Snaps
     clamped = true
   }
   const at = clamped ? row.gameTime : Math.round(time)
-  const snapshot = simulate(db, { ...decode(row.data), gameTime: at }, row.gameTime, at)
+  const snapshot = simulate(db, { ...decodeSnapshot(row.data), gameTime: at }, row.gameTime, at)
   return { snapshot, recordedAt: row.gameTime, clamped }
 }
 
@@ -248,7 +252,7 @@ function simulate(db: WorldDb, snap: CampaignSnapshot, from: number, to: number)
  * Replaces the campaign's state with a snapshot (one transaction). References to world content
  * deleted since (maps, shop pages, NPCs, wiki items) are dropped or cleared first.
  */
-function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignSnapshot): void {
+export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignSnapshot): void {
   const mapIds = new Set(db.select({ id: maps.id }).from(maps).all().map((r) => r.id))
   const wikiIds = new Set(db.select({ id: wikiPages.id }).from(wikiPages).all().map((r) => r.id))
   const creatureIds = new Set(db.select({ id: creatures.id }).from(creatures).all().map((r) => r.id))
@@ -290,20 +294,85 @@ function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignSnapshot
     .run()
 }
 
-function insertSave(db: WorldDb, campaignId: string, name: string, snap: CampaignSnapshot): CampaignSaveInfo {
-  const enc = encode(snap)
+export function insertSave(
+  db: WorldDb,
+  campaignId: string,
+  name: string,
+  snap: CampaignSnapshot,
+  kind: SaveKind = 'manual',
+  createdAt = Date.now()
+): CampaignSaveInfo {
+  const enc = encodeSnapshot(snap)
   const row = {
     id: randomUUID(),
     campaignId,
     name: name.trim().slice(0, 200) || 'Saved state',
+    kind,
     gameTime: snap.gameTime,
     data: enc.data,
     size: enc.size,
-    createdAt: Date.now()
+    createdAt
   }
   db.insert(campaignSaves).values(row).run()
   const { data: _data, ...info } = row
   return info
+}
+
+/**
+ * Keeps the current state before it is replaced: as a named save when the DM asked for one,
+ * otherwise as an autosave (a safety net, pruned to MAX_AUTOSAVES).
+ */
+function keepCurrent(db: WorldDb, campaignId: string, saveAs: string | null, autoName: string) {
+  if (saveAs !== null) insertSave(db, campaignId, saveAs, captureSnapshot(db, campaignId))
+  else autoSave(db, campaignId, autoName)
+}
+
+/** Saves the current state as an autosave and prunes old autosaves. */
+export function autoSave(db: WorldDb, campaignId: string, name: string): CampaignSaveInfo {
+  return db.transaction((tx) => {
+    const info = insertSave(tx, campaignId, name, captureSnapshot(tx, campaignId), 'auto')
+    const old = tx
+      .select({ id: campaignSaves.id })
+      .from(campaignSaves)
+      .where(and(eq(campaignSaves.campaignId, campaignId), eq(campaignSaves.kind, 'auto')))
+      .orderBy(desc(campaignSaves.createdAt))
+      .all()
+      .slice(MAX_AUTOSAVES)
+    for (const { id } of old) tx.delete(campaignSaves).where(eq(campaignSaves.id, id)).run()
+    return info
+  })
+}
+
+/** Snapshot stored in a save (for exporting or branching). */
+export function readSave(db: WorldDb, campaignId: string, saveId: string): { info: CampaignSaveInfo; snapshot: CampaignSnapshot } | null {
+  const row = db
+    .select()
+    .from(campaignSaves)
+    .where(and(eq(campaignSaves.id, saveId), eq(campaignSaves.campaignId, campaignId)))
+    .get()
+  if (!row) return null
+  const { data, ...info } = row
+  return { info, snapshot: { ...decodeSnapshot(data), gameTime: row.gameTime } }
+}
+
+/** All checkpoints of a campaign, decoded (oldest first). */
+export function readCheckpoints(db: WorldDb, campaignId: string): { gameTime: number; snapshot: CampaignSnapshot }[] {
+  return db
+    .select()
+    .from(campaignCheckpoints)
+    .where(eq(campaignCheckpoints.campaignId, campaignId))
+    .orderBy(asc(campaignCheckpoints.gameTime))
+    .all()
+    .map((r) => ({ gameTime: r.gameTime, snapshot: { ...decodeSnapshot(r.data), gameTime: r.gameTime } }))
+}
+
+/** Writes a checkpoint as-is (copying a campaign's history). */
+export function insertCheckpoint(db: WorldDb, campaignId: string, gameTime: number, snapshot: CampaignSnapshot): void {
+  const enc = encodeSnapshot({ ...snapshot, gameTime: null })
+  db.insert(campaignCheckpoints)
+    .values({ id: randomUUID(), campaignId, gameTime, ...enc, createdAt: Date.now() })
+    .onConflictDoNothing()
+    .run()
 }
 
 /**
@@ -316,7 +385,7 @@ export function revertCampaign(db: WorldDb, campaignId: string, time: number, sa
   return db.transaction((tx) => {
     const at = snapshotAt(tx, campaignId, time)
     if (!at) throw new Error('Nothing is recorded for that time yet')
-    if (saveAs !== null) insertSave(tx, campaignId, saveAs, captureSnapshot(tx, campaignId))
+    keepCurrent(tx, campaignId, saveAs, 'Before revert')
     restoreSnapshot(tx, campaignId, at.snapshot)
     tx.delete(campaignCheckpoints)
       .where(and(eq(campaignCheckpoints.campaignId, campaignId), gt(campaignCheckpoints.gameTime, at.snapshot.gameTime ?? 0)))
@@ -333,6 +402,7 @@ export function listSaves(db: WorldDb, campaignId: string): CampaignSaveInfo[] {
       id: campaignSaves.id,
       campaignId: campaignSaves.campaignId,
       name: campaignSaves.name,
+      kind: campaignSaves.kind,
       gameTime: campaignSaves.gameTime,
       size: campaignSaves.size,
       createdAt: campaignSaves.createdAt
@@ -359,8 +429,8 @@ export function restoreSave(db: WorldDb, campaignId: string, saveId: string, sav
       .where(and(eq(campaignSaves.id, saveId), eq(campaignSaves.campaignId, campaignId)))
       .get()
     if (!row) throw new Error('That saved state no longer exists')
-    if (saveAs !== null) insertSave(tx, campaignId, saveAs, captureSnapshot(tx, campaignId))
-    const snap = { ...decode(row.data), gameTime: row.gameTime }
+    keepCurrent(tx, campaignId, saveAs, `Before restoring “${row.name}”`)
+    const snap = { ...decodeSnapshot(row.data), gameTime: row.gameTime }
     restoreSnapshot(tx, campaignId, snap)
     if (row.gameTime !== null) {
       tx.delete(campaignCheckpoints)
@@ -374,8 +444,9 @@ export function restoreSave(db: WorldDb, campaignId: string, saveId: string, sav
 export function renameSave(db: WorldDb, campaignId: string, saveId: string, name: string): void {
   const clean = name.trim().slice(0, 200)
   if (!clean) throw new Error('A name is required')
+  // Naming an autosave keeps it: it becomes a manual save, which is never pruned.
   db.update(campaignSaves)
-    .set({ name: clean })
+    .set({ name: clean, kind: 'manual' })
     .where(and(eq(campaignSaves.id, saveId), eq(campaignSaves.campaignId, campaignId)))
     .run()
 }

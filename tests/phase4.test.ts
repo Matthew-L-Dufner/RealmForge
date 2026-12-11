@@ -54,7 +54,7 @@ describe('phase 4 migration', () => {
     const all = bundledMigrations()
     runMigrations(old, all.slice(0, 4))
     old.exec(`INSERT INTO worlds (id, name) VALUES ('w', 'World'); INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Camp');`)
-    expect(runMigrations(old, all)).toEqual(['0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker', '0007_timeline_saves'])
+    expect(runMigrations(old, all)).toEqual(['0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker', '0007_timeline_saves', '0008_saves_portability'])
     const odb = drizzle(old, { schema })
     expect(repo.getCampaign(odb, 'c')).toMatchObject({ calendar: null, gameTime: null })
     expect(repo.listSessions(odb, 'c')).toEqual([])
