@@ -216,16 +216,18 @@ const SKILL_ABILITY: Record<string, string> = {
 
 /** HTML from Foundry descriptions → plain text. */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<\s*br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h\d)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  let s = html.replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d)>/gi, '\n')
+  // Strip tags until none are left, so nested fragments like "<scr<script>ipt>" can't survive.
+  for (let prev = ''; prev !== s; ) {
+    prev = s
+    s = s.replace(/<[^<>]*>/g, '')
+  }
+  // Whatever angle brackets remain are not markup; the result is plain text.
+  s = s.replace(/[<>]/g, '')
+  // Decode entities in one pass so "&amp;lt;" becomes "&lt;", not "<".
+  const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
+  s = s.replace(/&(nbsp|amp|lt|gt|quot|#39);/g, (_m, e: string) => ENTITIES[e]!)
+  return s
     .replace(/\[\[\/r(?:oll)?\s*([^\]]+)\]\]/g, '$1')
     .replace(/@\w+\[[^\]]*\]\{([^}]*)\}/g, '$1')
     .replace(/[ \t]+/g, ' ')

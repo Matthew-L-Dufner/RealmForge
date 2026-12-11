@@ -177,3 +177,11 @@ ___
     expect(g.stats!.actions[0]!.name).toBe('Scimitar')
   })
 })
+
+describe('htmlToText hardening', () => {
+  it('leaves no tags and decodes entities once', () => {
+    expect(htmlToText('<scr<script>ipt>alert(1)</script>')).not.toMatch(/[<>]/)
+    expect(htmlToText('a &amp;lt; b')).toBe('a &lt; b')
+    expect(htmlToText('1 &lt; 2')).toBe('1 < 2')
+  })
+})
