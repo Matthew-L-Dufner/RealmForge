@@ -70,7 +70,7 @@ import type {
   SessionPatch,
   SessionRecord
 } from '../../shared/domain'
-import { emptyCoins, emptyRoleplay, OPERATION_STATUSES, TRACKER_MODES } from '../../shared/domain'
+import { emptyCoins, emptyRoleplay, OPERATION_STATUSES, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
 import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
 import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
@@ -163,6 +163,7 @@ export function createCampaign(db: WorldDb, input: { name: string; description?:
 
 export function updateCampaign(db: WorldDb, id: string, patch: CampaignPatch): CampaignInfo {
   if (patch.name !== undefined && !patch.name.trim()) throw new Error('Campaign name is required')
+  if (patch.rules !== undefined && !(GAME_RULES as readonly string[]).includes(patch.rules)) throw new Error(`Unknown game rules: ${patch.rules}`)
   const clean: CampaignPatch = { ...patch }
   if (patch.calendar !== undefined) clean.calendar = patch.calendar === null ? null : normalizeCalendar(patch.calendar)
   if (patch.gameTime !== undefined) {
@@ -720,7 +721,8 @@ export function createEncounter(db: WorldDb, campaignId: string, input: Encounte
   const count = db.$count(encounters, eq(encounters.campaignId, campaignId))
   const row = {
     status: 'planned' as const,
-    rules: '2024' as const,
+    // New encounters follow the campaign's game rules (5e → 2014 DMG, 5.5e → 2024 DMG).
+    rules: rulesEdition(getCampaign(db, campaignId)?.rules),
     round: 0,
     turnId: null,
     combatants: [],

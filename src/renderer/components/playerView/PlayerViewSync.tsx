@@ -3,12 +3,13 @@ import { buildPlayerFrame } from '../../lib/playerFrame'
 import { useEncounters, useHandouts, useParty, useTrackers } from '../../stores/codexStores'
 import { useMapState } from '../../stores/mapStateStore'
 import { useMaps } from '../../stores/mapStore'
+import { usePastLock } from '../../stores/pastLock'
 import { usePlayerView } from '../../stores/playerViewStore'
 import { useWorld } from '../../stores/worldStore'
 
 const PUBLISH_DELAY_MS = 80
 
-/** Builds a player-safe frame whenever anything it shows changes and sends it to the Player View. */
+/** Builds a player-safe frame whenever anything it shows changes and sends it to the Player View (paused while the DM views the past). */
 export function PlayerViewSync() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -16,6 +17,8 @@ export function PlayerViewSync() {
     const publish = () => {
       timer = null
       if (!usePlayerView.getState().open) return
+      // Players keep seeing the present while the DM looks at the campaign's past.
+      if (usePastLock.getState().view) return
       const pv = usePlayerView.getState()
       const maps = useMaps.getState()
       const session = useWorld.getState().session
@@ -48,6 +51,7 @@ export function PlayerViewSync() {
       useParty.subscribe(schedule),
       useTrackers.subscribe(schedule),
       useWorld.subscribe(schedule),
+      usePastLock.subscribe(schedule),
       window.api.playerView.onStatus((open) => {
         usePlayerView.getState().setOpen(open)
         if (open) schedule()

@@ -4,13 +4,16 @@ import type { SrdMonster } from '@shared/statblock'
 import { matchesQuery } from '../../lib/entities'
 import { cn } from '../../lib/utils'
 import { SRD_EDITIONS, useSrd, type SrdEdition } from '../../stores/srdStore'
+import { useActiveCampaign } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 
 /** Popover to pick an SRD monster (used to give an NPC combat stats). */
 export function SrdPicker({ onPick, label = 'Copy stats from SRD…' }: { onPick(m: SrdMonster, edition: SrdEdition): void; label?: string }) {
   const [open, setOpen] = useState(false)
-  const [edition, setEdition] = useState<SrdEdition>('5.2')
+  // SRD 5.1 for 5e (and 3.5e, which uses the 5e tools for now), SRD 5.2 for 5.5e.
+  const rules = useActiveCampaign()?.rules
+  const [edition, setEdition] = useState<SrdEdition>(rules && rules !== '5.5e' ? '5.1' : '5.2')
   const [query, setQuery] = useState('')
   const list = useSrd((s) => s.monsters[edition])
   const load = useSrd((s) => s.load)

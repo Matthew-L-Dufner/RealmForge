@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { CampaignInfo, CampaignPatch, RecentWorld, WorldSession } from '@shared/domain'
+import { rulesEdition, type CampaignInfo, type CampaignPatch, type RecentWorld, type WorldSession } from '@shared/domain'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { flushCodex, loadCodex, resetCodex } from './codexStores'
@@ -7,6 +7,7 @@ import { useMaps } from './mapStore'
 import { usePlayerView } from './playerViewStore'
 import { useSessionLog } from './sessionLogStore'
 import { useMapState } from './mapStateStore'
+import { blockedInPast, usePastLock } from './pastLock'
 import { useUi } from './uiStore'
 
 interface WorldState {
@@ -59,9 +60,13 @@ export const useWorld = create<WorldState>((set, get) => {
     setTitle(session)
     const changed = session?.activeCampaignId !== prevCampaign || session?.world.id !== prevWorld
     if (!changed) return
+    // A past view belongs to the campaign it was opened in (Main drops it on its own too).
+    usePastLock.setState({ view: null })
     useUi.getState().closeDrawer()
     if (session?.activeCampaignId) {
       useUi.getState().setPage('maps')
+      const rules = session.campaigns.find((c) => c.id === session.activeCampaignId)?.rules
+      if (rules) useUi.getState().setRulesEdition(rulesEdition(rules))
       resetCodex()
       useMapState.getState().reset()
       usePlayerView.getState().reset()
@@ -217,6 +222,8 @@ export const useWorld = create<WorldState>((set, get) => {
     patchCampaign: (id, patch) => {
       const session = get().session
       if (!session) return
+      // The clock and the stash belong to the timeline; they can't change while viewing the past.
+      if (('gameTime' in patch || 'stashCoins' in patch) && blockedInPast()) return
       set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
       campaignSaver.schedule(id, patch)
     },

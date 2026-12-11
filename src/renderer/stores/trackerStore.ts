@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { formatDate, harptos, minutesToDate, normalizeCalendar } from '@shared/calendar'
 import { errorMessage } from '../lib/utils'
-import { useEncounters, useOperations, useTrackers } from './codexStores'
+import { flushCodex, useOperations, useTrackers } from './codexStores'
+import { useMaps } from './mapStore'
 import { useMapState } from './mapStateStore'
 import { logToLiveSession } from './sessionLogStore'
 import { useUi } from './uiStore'
@@ -13,23 +14,36 @@ export const useTrackerRuntime = create<{ fleeing: string[] }>(() => ({ fleeing:
 let queue: Promise<void> = Promise.resolve()
 
 /**
- * The in-game clock moved from `from` to `to`: Main moves every tracker along its routine and
- * fires operation deadlines. Ticks run one after another so overlapping advances stay in order.
+ * The in-game clock moved forward from `from` to `to`: Main records the campaign's state at
+ * `from` (a timeline checkpoint), moves every tracker along its routine and fires operation
+ * deadlines. Ticks run one after another so overlapping advances stay in order.
  */
 export function runTrackerTick(from: number, to: number): Promise<void> {
   queue = queue.then(() => tick(from, to)).catch(() => undefined)
   return queue
 }
 
+/** Resolves once every queued clock tick has finished. */
+export function clockIdle(): Promise<void> {
+  return queue
+}
+
+/** Writes every pending campaign edit, so Main reads (and checkpoints) the latest state. */
+export async function flushCampaignData(): Promise<void> {
+  await Promise.all([
+    flushCodex(),
+    useMapState.getState().flushAll(),
+    useMaps.getState().flushAll(),
+    useWorld.getState().flushCampaign()
+  ])
+}
+
 async function tick(from: number, to: number) {
   if (!(to > from)) return
-  const trackers = useTrackers.getState()
-  const ops = useOperations.getState()
-  if (trackers.items.length === 0 && ops.items.length === 0) return
   try {
     // Main reads positions, routines, the party token and combat HP from the database.
-    await Promise.all([trackers.flush(), ops.flush(), useMapState.getState().flushAll(), useEncounters.getState().flush()])
-    const res = await window.api.trackers.tick(from, to)
+    await flushCampaignData()
+    const res = await window.api.timeline.advance(from, to)
     for (const t of res.trackers) useTrackers.getState().upsert(t)
     for (const o of res.operations) useOperations.getState().upsert(o)
     useTrackerRuntime.setState({ fleeing: res.fleeing })

@@ -2,6 +2,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import type { Crud } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
+import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 
 export interface CollectionState<R extends { id: string }, C, P extends object> {
@@ -36,8 +37,11 @@ export function createCollectionStore<R extends { id: string }, C, P extends obj
   sort?: (a: R, b: R) => number
   /** Fires after Main confirms a delete, e.g. to clear references in other stores. */
   onRemoved?: (id: string) => void
+  /** Campaign content: read-only while the DM views the past. */
+  campaignScoped?: boolean
 }): CollectionStore<R, C, P> {
   const toastError = (err: unknown) => useUi.getState().toast(errorMessage(err), 'error')
+  const locked = () => !!opts.campaignScoped && blockedInPast()
   const sorted = (items: R[]) => (opts.sort ? [...items].sort(opts.sort) : items)
   const saver = createDebouncedSaver<P>((id, patch) => opts.api().update(id, patch), 400, (err) =>
     useUi.getState().toast(`Auto-save failed: ${errorMessage(err)}`, 'error')
@@ -67,6 +71,7 @@ export function createCollectionStore<R extends { id: string }, C, P extends obj
     select: (selectedId) => set({ selectedId }),
 
     create: async (input) => {
+      if (locked()) return null
       try {
         const record = await opts.api().create(input)
         set({ items: sorted([...get().items, record]) })
@@ -78,6 +83,7 @@ export function createCollectionStore<R extends { id: string }, C, P extends obj
     },
 
     update: (id, patch, immediate = false) => {
+      if (locked()) return
       set({
         items: sorted(get().items.map((i) => (i.id === id ? { ...i, ...patch, updatedAt: Date.now() } : i)))
       })
@@ -86,6 +92,7 @@ export function createCollectionStore<R extends { id: string }, C, P extends obj
     },
 
     remove: async (id) => {
+      if (locked()) return false
       saver.cancel(id)
       try {
         await opts.api().delete(id)

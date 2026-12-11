@@ -4,6 +4,7 @@ import { formatCp } from '@shared/economy'
 import { errorMessage } from '../lib/utils'
 import { useLoot, useParty } from './codexStores'
 import { logToLiveSession } from './sessionLogStore'
+import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
@@ -76,6 +77,7 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
     },
     reset: () => set({ shopId: null, state: null, ledger: [] }),
     updateSettings: async (patch) => {
+      if (blockedInPast()) return
       const { shopId, state } = get()
       if (!shopId || !state) return
       set({ state: { ...state, ...patch } })
@@ -83,6 +85,7 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
       if (next && get().shopId === shopId) set({ state: next })
     },
     restock: async () => {
+      if (blockedInPast()) return
       const shopId = get().shopId
       if (!shopId) return
       const next = await run(() => window.api.shops.restock(shopId))
@@ -92,6 +95,7 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
       }
     },
     buy: async (input, shopName) => {
+      if (blockedInPast()) return false
       const res = await run(async () => {
         await flushPurses()
         return window.api.shops.buy(input)
@@ -105,6 +109,7 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
       return true
     },
     sell: async (input, shopName) => {
+      if (blockedInPast()) return false
       const res = await run(async () => {
         await flushPurses()
         return window.api.shops.sell(input)
@@ -118,6 +123,7 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
       return true
     },
     undo: async (id) => {
+      if (blockedInPast()) return
       const res = await run(async () => {
         await flushPurses()
         return window.api.shops.undo(id)

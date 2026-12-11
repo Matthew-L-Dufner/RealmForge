@@ -45,12 +45,29 @@ export interface CampaignInfo {
   calendar: CalendarConfig | null
   /** In-game time in minutes since the calendar's year 0; null = the calendar's start date. */
   gameTime: number | null
+  /** Rules system the campaign is played with. */
+  rules: GameRules
   lastOpenedAt: number | null
   createdAt: number
   updatedAt: number
 }
 
-export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime'>>
+export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime' | 'rules'>>
+
+/** Game rules a campaign can be set to. 3.5e uses the 5e tools until it gets its own support (PRD). */
+export const GAME_RULES = ['3.5e', '5e', '5.5e'] as const
+export type GameRules = (typeof GAME_RULES)[number]
+
+export const GAME_RULES_META: Record<GameRules, { label: string; hint: string }> = {
+  '3.5e': { label: 'D&D 3.5e', hint: 'Planned: 3.5e rules support. Until then the 5e (2014) tools are used.' },
+  '5e': { label: 'D&D 5e (2014)', hint: '2014 Player’s Handbook, DMG and SRD 5.1.' },
+  '5.5e': { label: 'D&D 5.5e (2024)', hint: '2024 Player’s Handbook, DMG and SRD 5.2.' }
+}
+
+/** Encounter difficulty rules and quick-reference edition that match a campaign's game rules. */
+export function rulesEdition(rules: GameRules | null | undefined): '2014' | '2024' {
+  return rules === '5.5e' ? '2024' : '2014'
+}
 
 /** Everything the renderer needs about the open world. */
 export interface WorldSession {
@@ -886,4 +903,65 @@ export interface TrackerTickResult {
   fired: FiredStep[]
   /** Tracker ids now fleeing. */
   fleeing: string[]
+}
+
+/* ----------------------------- timeline ----------------------------- */
+
+/** Link-index rows of the campaign (restored with the content they come from). */
+export interface SnapshotLink {
+  fromKind: string
+  fromId: string
+  toKind: string
+  toId: string
+  campaignId: string | null
+}
+
+/**
+ * Everything that changes as a campaign is played, at one in-game time: campaign-scoped rows
+ * plus the party's stash. World content, sessions, the session log and handouts are not included.
+ */
+export interface CampaignSnapshot {
+  version: 1
+  gameTime: number | null
+  stashCoins: Coins
+  quests: QuestRecord[]
+  characters: CharacterRecord[]
+  encounters: EncounterRecord[]
+  loot: LootItemRecord[]
+  xpAwards: XpAwardRecord[]
+  mapStates: MapStateRecord[]
+  calendarEvents: CalendarEventRecord[]
+  shopStates: ShopStateRecord[]
+  shopTransactions: ShopTransactionRecord[]
+  trackers: TrackerRecord[]
+  operations: OperationRecord[]
+  pins: PinRecord[]
+  zones: ZoneRecord[]
+  links: SnapshotLink[]
+}
+
+/** The campaign shown as it was at `time` (read-only) while the real clock stays at `presentTime`. */
+export interface PastView {
+  time: number
+  presentTime: number
+  /** In-game time of the checkpoint the view is built from (≤ time). */
+  recordedAt: number
+  /** The requested time was before anything was recorded, so the view starts at `recordedAt`. */
+  clamped: boolean
+  stashCoins: Coins
+}
+
+export interface CampaignSaveInfo {
+  id: string
+  campaignId: string
+  name: string
+  gameTime: number | null
+  size: number
+  createdAt: number
+}
+
+export interface TimelineInfo {
+  /** Recorded checkpoints of the campaign (in-game times, oldest first). */
+  checkpoints: number[]
+  saves: CampaignSaveInfo[]
 }

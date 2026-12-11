@@ -1,0 +1,178 @@
+import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, ShopStateRecord } from '../../shared/domain'
+import { harptos, normalizeCalendar } from '../../shared/calendar'
+import { connection } from '../db/client'
+import * as repo from '../db/repo'
+import * as timeline from '../db/timeline'
+import { handle, setIpcInterceptor } from './handle'
+import type { MainContext } from './context'
+
+interface Past {
+  dir: string
+  campaignId: string
+  view: PastView
+  snapshot: CampaignSnapshot
+}
+
+/** Campaign data whose writes are refused while the DM views the past. */
+const CAMPAIGN_DOMAINS = new Set([
+  'quests',
+  'characters',
+  'encounters',
+  'loot',
+  'xp',
+  'mapState',
+  'calendarEvents',
+  'shops',
+  'trackers',
+  'operations',
+  'pins',
+  'zones',
+  'portrait'
+])
+
+/** Other channels that change campaign content. */
+const CAMPAIGN_WRITES = new Set(['importer:apply', 'timeline:advance'])
+
+export const PAST_READ_ONLY = 'You are viewing the past. Return to the present (or revert the campaign to this time) to make changes.'
+
+/** Answers campaign reads from a past snapshot. */
+const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> = {
+  'quests:list': (s) => s.quests,
+  'characters:list': (s) => s.characters,
+  'encounters:list': (s) => s.encounters,
+  'loot:list': (s) => s.loot,
+  'xp:list': (s) => [...s.xpAwards].sort((a, b) => b.createdAt - a.createdAt),
+  'calendarEvents:list': (s) => s.calendarEvents,
+  'trackers:list': (s) => s.trackers,
+  'operations:list': (s) => s.operations,
+  'pins:list': (s, [mapId]) => [
+    ...repo.listPins(connection.db, String(mapId), null),
+    ...s.pins.filter((p) => p.mapId === mapId)
+  ].sort((a, b) => a.createdAt - b.createdAt),
+  'zones:list': (s, [mapId]) => [
+    ...repo.listZones(connection.db, String(mapId), null),
+    ...s.zones.filter((z) => z.mapId === mapId)
+  ],
+  'mapState:get': (s, [mapId]): MapStateRecord =>
+    s.mapStates.find((m) => m.mapId === mapId) ?? {
+      campaignId: '',
+      mapId: String(mapId),
+      fogEnabled: false,
+      fog: [],
+      partyX: null,
+      partyY: null,
+      updatedAt: 0
+    },
+  'shops:state': (s, [shopId]): ShopStateRecord =>
+    s.shopStates.find((x) => x.shopId === shopId) ?? {
+      campaignId: '',
+      shopId: String(shopId),
+      attitudePct: 100,
+      buyPct: 50,
+      restockDays: 0,
+      lastRestock: null,
+      sold: {},
+      extra: [],
+      updatedAt: 0
+    },
+  'shops:transactions': (s, [shopId]) =>
+    s.shopTransactions
+      .filter((t) => t.shopId === shopId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 50)
+}
+
+/** Clock and stash changes are timeline state; names, notes, XP mode and rules are settings. */
+const isTimelinePatch = (patch: CampaignPatch | undefined) => !!patch && ('gameTime' in patch || 'stashCoins' in patch)
+
+/**
+ * Campaign timeline: checkpoints, the read-only past view, reverts and named saves.
+ * While the past view is on, Main answers campaign reads from the snapshot and refuses
+ * campaign writes, so nothing the DM does can change the present by accident.
+ */
+export function registerTimelineIpc(ctx: MainContext): void {
+  const { worlds } = ctx
+  let past: Past | null = null
+
+  const requireCampaign = () => {
+    const id = worlds.activeCampaignId
+    if (!id) throw new Error('No campaign is open')
+    return id
+  }
+  /** The past view, if it belongs to the open world and campaign. */
+  const current = (): Past | null => {
+    if (past && (past.dir !== worlds.dir || past.campaignId !== worlds.activeCampaignId)) past = null
+    return past
+  }
+
+  setIpcInterceptor((channel, args) => {
+    const p = current()
+    if (!p) return undefined
+    const read = READS[channel]
+    if (read) return { value: read(p.snapshot, args) }
+    const domain = channel.slice(0, channel.indexOf(':'))
+    const blocked =
+      CAMPAIGN_DOMAINS.has(domain) ||
+      CAMPAIGN_WRITES.has(channel) ||
+      (channel === 'campaign:update' && isTimelinePatch(args[1] as CampaignPatch | undefined))
+    if (blocked) throw new Error(PAST_READ_ONLY)
+    return undefined
+  })
+
+  handle('timeline:info', () => timeline.timelineInfo(connection.db, requireCampaign()))
+
+  handle('timeline:advance', (_e, from, to) => {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Expected two in-game times')
+    const campaignId = requireCampaign()
+    if (to > from) timeline.recordCheckpoint(connection.db, campaignId, from)
+    return repo.tickTrackers(connection.db, campaignId, from, to)
+  })
+
+  handle('timeline:view', (_e, time) => {
+    if (!Number.isFinite(time)) throw new Error('Expected an in-game time')
+    const campaignId = requireCampaign()
+    const campaign = repo.getCampaign(connection.db, campaignId)
+    // Present time: what the clock says outside the past view.
+    const presentTime =
+      current()?.view.presentTime ?? campaign?.gameTime ?? normalizeCalendar(campaign?.calendar ?? harptos()).start
+    if (time >= presentTime) {
+      past = null
+      return null
+    }
+    const at = timeline.snapshotAt(connection.db, campaignId, time)
+    if (!at) {
+      past = null
+      return null
+    }
+    const view: PastView = {
+      time: at.snapshot.gameTime ?? time,
+      presentTime,
+      recordedAt: at.recordedAt,
+      clamped: at.clamped,
+      stashCoins: at.snapshot.stashCoins
+    }
+    past = { dir: worlds.requireDir(), campaignId, view, snapshot: at.snapshot }
+    return view
+  })
+
+  handle('timeline:present', () => {
+    past = null
+  })
+
+  handle('timeline:revert', (_e, time, saveAs) => {
+    const campaignId = requireCampaign()
+    past = null
+    return timeline.revertCampaign(connection.db, campaignId, time, typeof saveAs === 'string' ? saveAs : null)
+  })
+
+  handle('timeline:save', (_e, name) => timeline.saveCampaign(connection.db, requireCampaign(), String(name ?? '')))
+
+  handle('timeline:restore', (_e, saveId, saveAs) => {
+    const campaignId = requireCampaign()
+    past = null
+    return timeline.restoreSave(connection.db, campaignId, saveId, typeof saveAs === 'string' ? saveAs : null)
+  })
+
+  handle('timeline:renameSave', (_e, saveId, name) => timeline.renameSave(connection.db, requireCampaign(), saveId, name))
+  handle('timeline:deleteSave', (_e, saveId) => timeline.deleteSave(connection.db, requireCampaign(), saveId))
+}

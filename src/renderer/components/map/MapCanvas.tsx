@@ -19,6 +19,7 @@ import {
 } from '../../lib/mapMath'
 import { useMapState } from '../../stores/mapStateStore'
 import { usePlayerView } from '../../stores/playerViewStore'
+import { usePastLock } from '../../stores/pastLock'
 import { useMaps, type ViewState } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
 import { useTrackers } from '../../stores/codexStores'
@@ -55,6 +56,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const createZone = useMaps((s) => s.createZone)
   const updateZone = useMaps((s) => s.updateZone)
   const tool = useMaps((s) => s.tool)
+  // Nothing on the map moves while the DM views the campaign's past.
+  const viewingPast = usePastLock((s) => !!s.view)
+  const editable = tool === 'select' && !viewingPast
   const pathTrackerId = useMaps((s) => s.pathTrackerId)
   const allTrackers = useTrackers((s) => s.items)
   const trackers = useMemo(() => allTrackers.filter((t) => t.mapId === map.id), [allTrackers, map.id])
@@ -601,7 +605,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             zones={zones}
             scale={scale}
             selectedId={selectedZoneId}
-            draggable={tool === 'select'}
+            draggable={editable}
             listening={tool === 'select'}
             draft={tool === 'zone' ? zoneDraft : []}
             hover={tool === 'zone' ? hover : null}
@@ -613,7 +617,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             pins={pins}
             scale={scale}
             selectedId={selectedPinId}
-            draggable={tool === 'select'}
+            draggable={editable}
             listening={tool === 'select' || tool === 'pin'}
             onSelect={onPinSelect}
             onOpenLinked={onOpenLinked}
@@ -629,7 +633,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             hover={tool === 'path' ? hover : null}
             fleeing={fleeing}
             listening={tool === 'select'}
-            draggable={tool === 'select'}
+            draggable={editable}
             onSelect={onTrackerSelect}
             onMove={onTrackerMove}
           />
@@ -640,7 +644,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
                 x={mapState.partyX}
                 y={mapState.partyY}
                 scale={scale}
-                draggable={tool === 'select'}
+                draggable={editable}
                 onMove={(x, y) => useMapState.getState().update(map.id, { partyX: x, partyY: y }, true)}
               />
             </Layer>

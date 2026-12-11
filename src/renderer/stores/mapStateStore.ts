@@ -3,6 +3,7 @@ import type { FogShape, MapStatePatch, MapStateRecord } from '@shared/domain'
 import { createDebouncedSaver } from '../lib/debounce'
 import { addFogShape } from '../lib/fog'
 import { errorMessage } from '../lib/utils'
+import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 
 /** Fog of war and party token per map, for the active campaign. */
@@ -53,6 +54,7 @@ export const useMapState = create<MapStateState>((set, get) => {
     },
 
     update: (mapId, patch, immediate = false) => {
+      if (blockedInPast()) return
       const cur = get().states[mapId]
       if (!cur) return
       set({ states: { ...get().states, [mapId]: { ...cur, ...patch, updatedAt: Date.now() } } })
@@ -61,6 +63,7 @@ export const useMapState = create<MapStateState>((set, get) => {
     },
 
     addFog: (mapId, shape, width, height) => {
+      if (blockedInPast()) return
       const cur = get().states[mapId]
       if (!cur) return
       pushHistory(mapId)
@@ -68,12 +71,14 @@ export const useMapState = create<MapStateState>((set, get) => {
     },
 
     setFog: (mapId, fog) => {
+      if (blockedInPast()) return
       if (!get().states[mapId]) return
       pushHistory(mapId)
       get().update(mapId, { fog }, true)
     },
 
     undoFog: (mapId) => {
+      if (blockedInPast()) return
       const stack = get().history[mapId] ?? []
       const prev = stack[stack.length - 1]
       if (!prev) return

@@ -9,6 +9,9 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  CampaignSaveInfo,
+  PastView,
+  TimelineInfo,
   OperationCreate,
   OperationPatch,
   OperationRecord,
@@ -243,6 +246,21 @@ export interface IpcContract {
   'trackers:delete': (id: string) => void
   /** The clock moved from `from` to `to`: moves trackers along their routines and fires operation deadlines. */
   'trackers:tick': (from: number, to: number) => TrackerTickResult
+
+  /** Recorded checkpoints and named saves of the active campaign. */
+  'timeline:info': () => TimelineInfo
+  /** The clock moves forward: records the state at `from`, then runs the tracker tick. */
+  'timeline:advance': (from: number, to: number) => TrackerTickResult
+  /** Shows the campaign as it was at `time` (campaign reads come from the past, writes are refused). Null when nothing is recorded. */
+  'timeline:view': (time: number) => PastView | null
+  /** Leaves the past view. */
+  'timeline:present': () => void
+  /** Reverts the campaign to `time`; `saveAs` keeps the current state as a named save first. */
+  'timeline:revert': (time: number, saveAs: string | null) => CampaignInfo
+  'timeline:save': (name: string) => CampaignSaveInfo
+  'timeline:restore': (saveId: string, saveAs: string | null) => CampaignInfo
+  'timeline:renameSave': (saveId: string, name: string) => void
+  'timeline:deleteSave': (saveId: string) => void
   'operations:list': () => OperationRecord[]
   'operations:create': (input: OperationCreate) => OperationRecord
   'operations:update': (id: string, patch: OperationPatch) => OperationRecord
@@ -393,6 +411,17 @@ export interface RealmForgeApi {
     tick(from: number, to: number): Promise<TrackerTickResult>
   }
   operations: Crud<OperationRecord, OperationCreate, OperationPatch>
+  timeline: {
+    info(): Promise<TimelineInfo>
+    advance(from: number, to: number): Promise<TrackerTickResult>
+    view(time: number): Promise<PastView | null>
+    present(): Promise<void>
+    revert(time: number, saveAs: string | null): Promise<CampaignInfo>
+    save(name: string): Promise<CampaignSaveInfo>
+    restore(saveId: string, saveAs: string | null): Promise<CampaignInfo>
+    renameSave(saveId: string, name: string): Promise<void>
+    deleteSave(saveId: string): Promise<void>
+  }
   shops: {
     state(shopId: string): Promise<ShopStateRecord>
     update(shopId: string, patch: ShopStatePatch): Promise<ShopStateRecord>

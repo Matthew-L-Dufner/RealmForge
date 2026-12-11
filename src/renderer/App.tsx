@@ -7,6 +7,7 @@ import { CommandPalette } from './components/layout/CommandPalette'
 import { NavRail } from './components/layout/NavRail'
 import { Toaster } from './components/layout/Toaster'
 import { TopBar } from './components/layout/TopBar'
+import { PastBanner } from './components/timeline/PastBanner'
 import { EntityDrawer } from './components/codex/EntityDrawer'
 import { LinkSuggestMenu } from './components/editor/LinkSuggestMenu'
 import { PinDetailDrawer } from './components/map/PinDetailDrawer'
@@ -61,6 +62,7 @@ function Shell() {
       <NavRail />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
+        <PastBanner />
         <main className="relative min-h-0 flex-1">
           {/* Maps stays mounted so zoom/pan survives navigating to other pages. */}
           <div className="h-full" hidden={page !== 'maps'}>

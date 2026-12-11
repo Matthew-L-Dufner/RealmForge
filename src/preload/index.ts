@@ -171,6 +171,17 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('operations:update', id, patch),
     delete: (id) => invoke('operations:delete', id)
   },
+  timeline: {
+    info: () => invoke('timeline:info'),
+    advance: (from, to) => invoke('timeline:advance', from, to),
+    view: (time) => invoke('timeline:view', time),
+    present: () => invoke('timeline:present'),
+    revert: (time, saveAs) => invoke('timeline:revert', time, saveAs),
+    save: (name) => invoke('timeline:save', name),
+    restore: (saveId, saveAs) => invoke('timeline:restore', saveId, saveAs),
+    renameSave: (saveId, name) => invoke('timeline:renameSave', saveId, name),
+    deleteSave: (saveId) => invoke('timeline:deleteSave', saveId)
+  },
   shops: {
     state: (shopId) => invoke('shops:state', shopId),
     update: (shopId, patch) => invoke('shops:update', shopId, patch),

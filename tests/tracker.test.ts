@@ -183,7 +183,7 @@ describe('phase 6 migration', () => {
     old.pragma('foreign_keys = ON')
     const all = bundledMigrations()
     runMigrations(old, all.slice(0, 6))
-    expect(runMigrations(old, all)).toEqual(['0006_phase6_tracker'])
+    expect(runMigrations(old, all)).toEqual(['0006_phase6_tracker', '0007_timeline_saves'])
     old.close()
   })
 })

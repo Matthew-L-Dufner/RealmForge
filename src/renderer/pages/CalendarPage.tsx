@@ -13,6 +13,7 @@ import {
   partOfDay,
   type CalendarConfig
 } from '@shared/calendar'
+import { TimelinePanel } from '../components/timeline/TimelinePanel'
 import { Button } from '../components/ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
 import { Switch } from '../components/ui/switch'
@@ -21,6 +22,12 @@ import { cn } from '../lib/utils'
 import { useCalendarEvents } from '../stores/codexStores'
 import { advanceTime, setCalendar, setGameTime, useGameClock } from '../stores/gameClock'
 import { useUi } from '../stores/uiStore'
+
+/** Going back opens the past view (read-only) instead of changing the campaign. */
+const BACK: { label: string; minutes: number }[] = [
+  { label: '−1 hour', minutes: -60 },
+  { label: '−1 day', minutes: -MINUTES_PER_DAY }
+]
 
 const QUICK: { label: string; minutes: number; reason?: string }[] = [
   { label: '+10 min', minutes: 10 },
@@ -90,6 +97,11 @@ export function CalendarPage() {
           </div>
           <span className="flex-1" />
           <div className="flex flex-wrap items-center gap-1.5">
+            {BACK.map((q) => (
+              <Button key={q.label} size="sm" variant="ghost" title="Show the campaign as it was then" onClick={() => advanceTime(q.minutes)}>
+                {q.label}
+              </Button>
+            ))}
             {QUICK.map((q) => (
               <Button key={q.label} size="sm" variant="secondary" onClick={() => advanceTime(q.minutes, q.reason)}>
                 {q.label}
@@ -132,6 +144,8 @@ export function CalendarPage() {
           {/* Day panel */}
           <DayPanel cal={cal} day={selectedDay} today={today} minuteOfDay={date.minuteOfDay} />
         </div>
+
+        <TimelinePanel cal={cal} minutes={minutes} />
       </div>
     </div>
   )

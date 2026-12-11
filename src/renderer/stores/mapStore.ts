@@ -6,6 +6,7 @@ import { createDebouncedSaver } from '../lib/debounce'
 import type { FogBrush } from '../lib/fog'
 import type { Vec } from '../lib/mapMath'
 import { errorMessage } from '../lib/utils'
+import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
@@ -166,7 +167,7 @@ export const useMaps = create<MapState>((set, get) => {
 
     createPin: async (x, y) => {
       const mapId = get().activeMapId
-      if (!mapId) return null
+      if (!mapId || blockedInPast()) return null
       try {
         const category = get().newPinCategory
         // World-building pins (places, shops, NPCs) are shared by every campaign in the world;
@@ -182,6 +183,7 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     updatePin: (id, patch, immediate = false) => {
+      if (blockedInPast()) return
       set({ pins: get().pins.map((p) => (p.id === id ? { ...p, ...patch } : p)) })
       pinSaver.schedule(id, patch)
       if (immediate) void pinSaver.flush(id)
@@ -189,7 +191,7 @@ export const useMaps = create<MapState>((set, get) => {
 
     createZone: async (points) => {
       const mapId = get().activeMapId
-      if (!mapId || points.length < 6) return null
+      if (!mapId || points.length < 6 || blockedInPast()) return null
       try {
         // Encounter zones belong to the campaign being played (toggle in the zone drawer).
         const campaignId = useWorld.getState().session?.activeCampaignId ?? null
@@ -204,12 +206,14 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     updateZone: (id, patch, immediate = false) => {
+      if (blockedInPast()) return
       set({ zones: get().zones.map((z) => (z.id === id ? { ...z, ...patch } : z)) })
       zoneSaver.schedule(id, patch)
       if (immediate) void zoneSaver.flush(id)
     },
 
     deleteZone: async (id) => {
+      if (blockedInPast()) return
       zoneSaver.cancel(id)
       set({ zones: get().zones.filter((z) => z.id !== id) })
       const drawer = useUi.getState().drawer
@@ -222,6 +226,7 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     deletePin: async (id) => {
+      if (blockedInPast()) return
       pinSaver.cancel(id)
       set({ pins: get().pins.filter((p) => p.id !== id) })
       const drawer = useUi.getState().drawer

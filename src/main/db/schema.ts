@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { CalendarConfig } from '../../shared/calendar'
 import type {
+  GameRules,
   OperationStatus,
   OperationStep,
   TrackerMode,
@@ -62,6 +63,8 @@ export const campaigns = sqliteTable(
       .default(sql`'{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}'`),
     calendar: text('calendar', { mode: 'json' }).$type<CalendarConfig>(),
     gameTime: integer('game_time'),
+    /** Rules system the campaign is played with (Settings › Game rules). */
+    rules: text('rules').$type<GameRules>().notNull().default('5.5e'),
     ...timestamps
   },
   (t) => [index('campaigns_world_idx').on(t.worldId)]
@@ -544,4 +547,43 @@ export const operations = sqliteTable(
     updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
   },
   (t) => [index('operations_campaign_idx').on(t.campaignId)]
+)
+
+/**
+ * Campaign state as it was at an in-game time, recorded each time the clock moves forward
+ * (label = the time being left). Used to view the past and to revert (campaign content).
+ */
+export const campaignCheckpoints = sqliteTable(
+  'campaign_checkpoints',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    gameTime: integer('game_time').notNull(),
+    /** SHA-1 of the uncompressed snapshot JSON (skips identical consecutive checkpoints). */
+    hash: text('hash').notNull(),
+    /** Deflated JSON `CampaignSnapshot`. */
+    data: blob('data', { mode: 'buffer' }).notNull(),
+    size: integer('size').notNull(),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [uniqueIndex('campaign_checkpoints_time_idx').on(t.campaignId, t.gameTime)]
+)
+
+/** Named campaign states the DM saved (e.g. before a revert) and can restore later. */
+export const campaignSaves = sqliteTable(
+  'campaign_saves',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    gameTime: integer('game_time'),
+    data: blob('data', { mode: 'buffer' }).notNull(),
+    size: integer('size').notNull(),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('campaign_saves_campaign_idx').on(t.campaignId)]
 )

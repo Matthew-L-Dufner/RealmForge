@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) and 6 (NPC & monster tracker: routines, operations) are complete. Phases 7–10 are planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) and 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting) are complete. Phases 7–12 are planned in `PRD.md`.
 
 ---
 
@@ -66,16 +66,18 @@ realmforge/
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
 │   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
 │   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait),
-│   │   │                        # play.ts (encounters/tables/loot/xp/shops/trackers/operations), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
+│   │   │                        # play.ts (encounters/tables/loot/xp/shops/trackers/operations), timeline.ts (timeline:* + the past-view IPC interceptor), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
 │   │   ├── db/
 │   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
 │   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links,
 │   │   │   │                    #   encounters, random_tables, loot_items, xp_awards,
 │   │   │                    #   map_states, handouts, calendar_events, sessions, session_log,
-│   │   │                    #   shop_states, shop_transactions, trackers, operations)
+│   │   │                    #   shop_states, shop_transactions, trackers, operations,
+│   │   │                    #   campaign_checkpoints, campaign_saves)
 │   │   │   ├── client.ts        # Single active connection (ConnectionManager)
 │   │   │   ├── migrate.ts       # Bundled-SQL migration runner
 │   │   │   ├── repo.ts          # All queries; take `db` as a parameter (unit-testable)
+│   │   │   ├── timeline.ts      # Campaign snapshots: checkpoints, snapshotAt (past view), revertCampaign, named saves
 │   │   │   └── migrations/      # drizzle-kit output — never hand-edit applied files
 │   │   └── services/            # Electron-free, unit-tested logic
 │   │       ├── worldManager.ts     # worlds (create/quick-start/open/close/backup), campaigns, recent list
@@ -99,13 +101,14 @@ realmforge/
 │   │   │                        #   useEncounters/useTables/useLoot/useXpLog), tableRollStore,
 │   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow),
 │   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession),
-│   │   │                        #   shopStore (shop counter: trades applied from Main's results), trackerStore (runTrackerTick)
+│   │   │                        #   shopStore (shop counter: trades applied from Main's results), trackerStore (runTrackerTick),
+│   │   │                        #   pastLock (past view flag, blockedInPast), timeTravel (viewAt, returnToPresent, revert, saves)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview,
 │   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,import,playerView,reference}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,import,playerView,reference}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
 │   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, TrackerPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
@@ -175,8 +178,14 @@ realmforge/
 ### NPC & monster tracker
 * Tracker tokens (`trackers`) and operations (`operations`) are campaign content. A token has a position on one map, a `mode` and a `routine` JSON (patrol path + loop, schedule stops by minute of day, anchor, zone, wander radius, follow distance, flee-when-Bloodied). Speeds are feet per in-game minute; map pixels per foot come from the grid calibration (`pxPerFoot`).
 * Movement is computed by `stepTracker()` in `shared/tracker.ts` (pure, unit-tested) and applied in Main by `tickTrackers()` in one transaction, which also fires operation steps whose deadline the clock passed (`dueSteps`, each step fires once via `firedAt`). Main reads party tokens, zones and running encounters (Bloodied creatures) from the database, so the renderer flushes those stores before a tick.
-* `advanceTime()` / `setGameTime()` call `runTrackerTick(from, to)` (queued, so overlapping advances stay in order). Time going backwards moves nothing and fires nothing. Wander targets are seeded by token id and in-game hour, so results are deterministic.
+* `advanceTime()` / `setGameTime()` call `runTrackerTick(from, to)` (queued, so overlapping advances stay in order; it goes through `timeline:advance`, which checkpoints first). Taking the clock back moves nothing and fires nothing: it opens the past view (see Campaign timeline). Wander targets are seeded by token id and in-game hour, so results are deterministic.
 * The Player View gets only `playerVisible` tokens outside the fog, as `{ id, x, y, color, label }` where `label` is the token's `playerLabel` — never its DM name, notes or routine.
+
+### Campaign timeline (past view, revert, saves)
+* Each forward clock move goes through `timeline:advance(from, to)`: Main records a **checkpoint** of the campaign at `from` (`recordCheckpoint`: deflated JSON `CampaignSnapshot` of every campaign-scoped table plus the stash; identical consecutive states are skipped, checkpoints after `from` are dropped, at most `MAX_CHECKPOINTS`), then runs the tracker tick. The renderer flushes every campaign store first (`flushCampaignData`).
+* Taking the clock back (`advanceTime` with a negative amount, `setGameTime` to an earlier time) never changes the campaign: `useTimeTravel.viewAt(t)` asks Main for `timeline:view`. Main builds the state at `t` (`snapshotAt`: latest checkpoint ≤ t, trackers stepped and operation deadlines fired up to t) and, until `timeline:present`, an **IPC interceptor** in `handle()` answers campaign reads (`quests:list`, `pins:list`, `mapState:get`, …) from it and refuses campaign writes. The renderer reloads its stores, shows the past time on the clock and `PastBanner`; edits are refused early by `blockedInPast()` (collection stores created with `campaignScoped: true`, map state, pins/zones, trades, XP, timeline fields of `patchCampaign`), map dragging is off and the Player View keeps showing the present.
+* **Revert** (`timeline:revert`) and **restore a save** (`timeline:restore`) replace the campaign's rows in one transaction (`PRAGMA defer_foreign_keys`), dropping rows whose map or shop page was deleted since and clearing references to deleted NPCs/wiki pages; both can save the current state first (`SaveFirstDialog`). Sessions, the session log and handouts are not part of snapshots. When you add a campaign table, add it to `TABLES` in `db/timeline.ts`, the snapshot type, the interceptor's reads/blocked domains and the restore sanitising.
+* **Game rules** (`campaigns.rules`: 3.5e / 5e / 5.5e, default 5.5e) set new encounters' difficulty rules (`rulesEdition`), the quick reference edition and the SRD picker's default. 3.5e uses the 5e tools until Phase 12.
 
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.
