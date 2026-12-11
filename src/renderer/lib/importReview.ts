@@ -6,6 +6,10 @@
 import { emptyRoleplay, type WikiType } from '@shared/domain'
 import {
   emptyBundle,
+  type BundleCharacter,
+  type BundleEncounter,
+  type BundleEvent,
+  type BundleHandout,
   type BundleCreature,
   type BundleMap,
   type BundleQuest,
@@ -15,7 +19,22 @@ import {
 } from '@shared/importBundle'
 import type { AnalysisNote } from './docAnalyzer'
 
-export const REVIEW_KINDS = ['location', 'faction', 'lore', 'shop', 'item', 'npc', 'monster', 'quest', 'table', 'map'] as const
+export const REVIEW_KINDS = [
+  'location',
+  'faction',
+  'lore',
+  'shop',
+  'item',
+  'npc',
+  'monster',
+  'quest',
+  'table',
+  'map',
+  'pc',
+  'encounter',
+  'event',
+  'handout'
+] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
 export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
@@ -28,13 +47,20 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   monster: 'Monster',
   quest: 'Quest',
   table: 'Random table',
-  map: 'Map'
+  map: 'Map',
+  pc: 'Player character',
+  encounter: 'Encounter',
+  event: 'Calendar event',
+  handout: 'Handout'
 }
 
-/** Kinds a row can be switched to (tables and maps have their own structure). */
+/** Kinds with their own structure: a row of one of these can't be switched to another kind. */
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout']
+
+/** Kinds a row can be switched to. */
 export function kindOptions(kind: ReviewKind): ReviewKind[] {
-  if (kind === 'table' || kind === 'map') return [kind]
-  return REVIEW_KINDS.filter((k) => k !== 'table' && k !== 'map')
+  if (FIXED_KINDS.includes(kind)) return [kind]
+  return REVIEW_KINDS.filter((k) => !FIXED_KINDS.includes(k))
 }
 
 export interface ReviewItem {
@@ -48,7 +74,17 @@ export interface ReviewItem {
   reason: string
   /** Something with this name already exists in the world (unchecked by default). */
   exists: boolean
-  source: { wiki?: BundleWikiPage; creature?: BundleCreature; quest?: BundleQuest; table?: BundleTable; map?: BundleMap }
+  source: {
+    wiki?: BundleWikiPage
+    creature?: BundleCreature
+    quest?: BundleQuest
+    table?: BundleTable
+    map?: BundleMap
+    character?: BundleCharacter
+    encounter?: BundleEncounter
+    event?: BundleEvent
+    handout?: BundleHandout
+  }
 }
 
 export interface ExistingNames {
@@ -57,6 +93,9 @@ export interface ExistingNames {
   quest: Set<string>
   table: Set<string>
   map: Set<string>
+  /** Optional: older callers don't know characters and encounters. */
+  character?: Set<string>
+  encounter?: Set<string>
 }
 
 const norm = (s: string) => s.trim().toLowerCase()
@@ -74,12 +113,16 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...bundle.quests.map((q) => row('quest', q.title, q.notes, existing.quest.has(norm(q.title)), { quest: q })),
     ...bundle.wiki.map((w) => row(w.type, w.title, w.content, existing.wiki.has(norm(w.title)), { wiki: w })),
     ...bundle.tables.map((t) => row('table', t.name, t.description, existing.table.has(norm(t.name)), { table: t })),
-    ...bundle.maps.map((m) => row('map', m.name, '', existing.map.has(norm(m.name)), { map: m }))
+    ...bundle.maps.map((m) => row('map', m.name, '', existing.map.has(norm(m.name)), { map: m })),
+    ...bundle.characters.map((c) => row('pc', c.name, c.notes, !!existing.character?.has(norm(c.name)), { character: c })),
+    ...bundle.encounters.map((e) => row('encounter', e.name, e.notes, !!existing.encounter?.has(norm(e.name)), { encounter: e })),
+    ...bundle.events.map((e) => row('event', e.title, e.notes, false, { event: e })),
+    ...bundle.handouts.map((h) => row('handout', h.title, h.text, false, { handout: h }))
   ]
 }
 
 const firstLine = (text: string) => {
-  const flat = text.replace(/[#>*_[\]]/g, '').replace(/\s+/g, ' ').trim()
+  const flat = text.replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1').replace(/[#>*_[\]]/g, '').replace(/\s+/g, ' ').trim()
   const m = /^(.{10,}?[.!?])(\s|$)/.exec(flat)
   return (m ? m[1]! : flat).slice(0, 200)
 }
@@ -90,7 +133,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
@@ -138,6 +181,18 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'map':
         if (map) out.maps.push({ ...map, name: title })
         break
+      case 'pc':
+        if (character) out.characters.push({ ...character, name: title, notes: it.text })
+        break
+      case 'encounter':
+        if (encounter) out.encounters.push({ ...encounter, name: title, notes: it.text })
+        break
+      case 'event':
+        if (event) out.events.push({ ...event, title, notes: it.text })
+        break
+      case 'handout':
+        if (handout) out.handouts.push({ ...handout, title, text: it.text })
+        break
     }
   }
   return out
@@ -151,9 +206,18 @@ export function reviewSummary(it: ReviewItem): string {
     return `CR ${s.cr} · AC ${s.ac} · HP ${s.hp} · ${s.actions.length} action${s.actions.length === 1 ? '' : 's'}`
   }
   if (it.kind === 'npc' && creature?.roleplay.role) return creature.roleplay.role
-  if (it.kind === 'quest' && quest) return [quest.giver && `from ${quest.giver}`, quest.stages.length && `${quest.stages.length} stages`, quest.xp && `${quest.xp} XP`].filter(Boolean).join(' · ')
+  if (it.kind === 'quest' && quest) return [quest.giver && `from ${quest.giver}`, quest.stages.length && `${quest.stages.length} stage${quest.stages.length === 1 ? '' : 's'}`, quest.xp && `${quest.xp} XP`].filter(Boolean).join(' · ')
   if (it.kind === 'table' && table) return `${table.dice || 'd' + table.entries.reduce((s, e) => s + e.weight, 0)} · ${table.entries.length} entries`
   if (it.kind === 'map' && map) return `${map.pins.length} pins · ${map.zones.length} zones`
+  const { character, encounter, event, handout } = it.source
+  if (it.kind === 'pc' && character) {
+    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.player && `played by ${character.player}`]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  if (it.kind === 'encounter' && encounter) return encounter.creatures.map((g) => (g.count > 1 ? `${g.count} × ${g.name}` : g.name)).join(', ')
+  if (it.kind === 'event' && event) return `${event.day} ${event.month}${event.year !== null ? ` ${event.year}` : ''}${event.yearly ? ' · every year' : ''}`
+  if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')
   return firstLine(it.text)

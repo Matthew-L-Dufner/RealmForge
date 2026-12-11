@@ -53,10 +53,13 @@ node node_modules/electron/install.js
 - **Quick reference** (top bar or `Ctrl+K`): conditions, combat actions, cover, death saves, concentration, DCs, travel pace, resting, light and vision, falling, suffocation, jumping, object AC/HP and improvised damage, for both 2014 and 2024 rules.
 - **Import** (top bar, `Ctrl+K`, or Settings): drop in a PDF, Word (`.docx`), text or markdown file. RealmForge finds the following, and you review every entry (change its kind, rename it, edit it, untick it) before anything is added:
   - NPCs and roleplay notes
-  - 2014 and 2024 stat blocks
+  - 2014 and 2024 stat blocks (also Homebrewery markdown)
   - quests with stages, rewards and XP
   - locations, factions, lore, shops with price lists, magic items
   - random tables
+  - encounters in adventure text ("4 goblins and a bugbear"), with stat blocks from your world or the SRD
+
+  It also reads **Obsidian vaults and markdown notes folders** (each note becomes a page, NPC or quest and `[[links]]` keep working), **D&D Beyond PDF character sheets** (form fields, offline), and **monster files** from 5etools, Foundry VTT and Improved Initiative.
 
   Names you already have are unticked, and names in the text become `[[links]]`. Analysis runs offline. For loosely written notes, an optional **Analyze with Claude** button uses your own Anthropic API key, which is stored encrypted and used only when you click.
 - **Build with Claude chat**: copy the RealmForge prompt into a Claude conversation and ask for a town, a dungeon, a cast of NPCs or a quest line. Claude answers with a `.rforge.json` bundle: an SVG map with linked pins and encounter zones, plus the wiki pages, NPCs, quests and tables it refers to. Import the bundle in one step. See [docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md).

@@ -113,6 +113,8 @@ export interface IpcContract {
   'import:openFile': () => ImportFile | null
   /** Reads a dropped / known file path the same way. */
   'import:readPath': (path: string) => ImportFile
+  /** Picks a notes folder (Obsidian vault or any folder of .md files). */
+  'import:openFolder': () => ImportFile | null
   /** Writes a reviewed bundle into the open world (and the active campaign for quests). */
   'import:apply': (bundle: ImportBundle) => BundleApplyResult
   /** Saves a bundle as .rforge.json (e.g. to share an analyzed document). */
@@ -319,6 +321,8 @@ export type ImportFile =
   | { kind: 'document'; fileName: string; blocks: DocBlock[] }
   /** PDF bytes: text is extracted in the renderer with pdf.js. */
   | { kind: 'pdf'; fileName: string; data: Uint8Array }
+  /** A folder of markdown notes (e.g. an Obsidian vault); turned into a bundle in the renderer. */
+  | { kind: 'notes'; fileName: string; notes: { path: string; text: string }[]; skipped: string[] }
 
 export interface AiStatus {
   hasKey: boolean
@@ -348,6 +352,7 @@ export interface RealmForgeApi {
   importer: {
     openFile(): Promise<ImportFile | null>
     readPath(path: string): Promise<ImportFile>
+    openFolder(): Promise<ImportFile | null>
     apply(bundle: ImportBundle): Promise<BundleApplyResult>
     saveBundle(bundle: ImportBundle): Promise<boolean>
   }

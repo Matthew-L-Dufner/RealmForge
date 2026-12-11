@@ -7,7 +7,18 @@
  * Guesses are reviewed by the DM before anything is imported.
  */
 import { emptyRoleplay, type Roleplay } from '@shared/domain'
-import { emptyBundle, type BundleCreature, type BundleQuest, type BundleTable, type BundleWikiPage, type DocBlock, type ImportBundle } from '@shared/importBundle'
+import {
+  emptyBundle,
+  type BundleCreature,
+  type BundleEncounter,
+  type BundleEncounterGroup,
+  type BundleQuest,
+  type BundleTable,
+  type BundleWikiPage,
+  type DocBlock,
+  type ImportBundle,
+  nameVariants
+} from '@shared/importBundle'
 import type { StatBlock } from '@shared/statblock'
 import { cleanStatText, findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 import { parseTableText } from './tables'
@@ -24,7 +35,7 @@ interface Section {
   lines: Line[]
 }
 
-export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'table'
+export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter'
 
 export interface AnalysisNote {
   /** Bundle entry name this note is about. */
@@ -257,7 +268,95 @@ export function autoLink(text: string, names: string[], self: string): string {
 /* -------------------------------- analyze -------------------------------- */
 
 /** Analyzes extracted document text into a bundle plus per-entry hints for the review screen. */
-export function analyzeDocument(blocks: DocBlock[], name = ''): AnalysisResult {
+/** A creature the analyzer can recognise in encounter text (world NPCs & monsters, SRD monsters). */
+export interface KnownCreature {
+  name: string
+  stats: StatBlock | null
+}
+
+export interface AnalyzeOptions {
+  /** Creatures to look for in encounter text besides the document's own stat blocks. */
+  creatures?: KnownCreature[]
+}
+
+const COUNT_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, 'a pair of': 2, 'a dozen': 12, 'a band of': 0, 'a group of': 0, 'a pack of': 0
+}
+const COMBAT_WORDS = /\b(attack|attacks|ambush|ambushes|hostile|fight|fights|guard|guards|guarding|lair|lurk|lurks|lurking|hide|hides|hiding|wait|waits|waiting|encounter|combat|patrol|patrols|initiative|surprise|charge|charges)\b/i
+
+/** Plural spellings of a creature name ("wolf" → "wolves", "goblin" → "goblins"). */
+export function pluralForms(name: string): string[] {
+  const n = name.toLowerCase()
+  const out = new Set([n])
+  if (/man$/.test(n)) out.add(n.slice(0, -3) + 'men')
+  if (/(f|fe)$/.test(n)) out.add(n.replace(/(f|fe)$/, 'ves'))
+  if (/[^aeiou]y$/.test(n)) out.add(n.slice(0, -1) + 'ies')
+  if (/(s|x|z|ch|sh)$/.test(n)) out.add(n + 'es')
+  else out.add(n + 's')
+  return [...out]
+}
+
+/**
+ * Finds encounters in a section's text: counted creatures such as "4 goblins and a bugbear".
+ * A section qualifies when it names at least two of some creature, or mentions a creature next
+ * to a combat word (attack, ambush, guard, lair…). Counts are the most mentioned at once, not a sum.
+ */
+export function findEncounterGroups(text: string, creatures: KnownCreature[]): BundleEncounterGroup[] {
+  if (!creatures.length) return []
+  const byForm = new Map<string, KnownCreature>()
+  for (const c of creatures) for (const f of pluralForms(c.name)) if (!byForm.has(f)) byForm.set(f, c)
+  const forms = [...byForm.keys()].sort((a, b) => b.length - a.length).map(escapeRe)
+  const counts = Object.keys(COUNT_WORDS).sort((a, b) => b.length - a.length).map(escapeRe)
+  const re = new RegExp(`\\b(\\d{1,2}|${counts.join('|')})\\s+(?:(${forms.join('|')})|[a-z-]+\\s+(${forms.join('|')}))\\b`, 'gi')
+  const found = new Map<KnownCreature, number>()
+  let qualifies = false
+  for (const sentence of text.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+/)) {
+    const hits: [KnownCreature, number][] = []
+    for (const m of sentence.matchAll(re)) {
+      const word = m[1]!.toLowerCase()
+      const form = (m[2] ?? m[3])!.toLowerCase()
+      const c = byForm.get(form)
+      if (!c) continue
+      const plural = form !== c.name.toLowerCase()
+      let n = /^\d+$/.test(word) ? Number(word) : (COUNT_WORDS[word] ?? 1)
+      if (n === 0) n = plural ? 2 : 1
+      // "a goblins" / "4 goblin" don't happen in prose; trust the number.
+      if (n < 1 || n > 50) continue
+      hits.push([c, n])
+    }
+    if (!hits.length) continue
+    if (hits.some(([, n]) => n >= 2) || COMBAT_WORDS.test(sentence)) qualifies = true
+    for (const [c, n] of hits) found.set(c, Math.max(found.get(c) ?? 0, n))
+  }
+  if (!qualifies) return []
+  return [...found].map(([c, count]) => ({ name: c.name, count, stats: c.stats }))
+}
+
+/**
+ * Gives encounter groups that name a known creature (e.g. an SRD monster) its stat block, unless
+ * the bundle has a creature of that name (Main links those). Returns a new bundle.
+ */
+export function fillEncounterStats(bundle: ImportBundle, creatures: KnownCreature[]): ImportBundle {
+  if (!bundle.encounters.length) return bundle
+  const lower = (x: string) => x.trim().toLowerCase()
+  const own = new Set(bundle.creatures.map((c) => lower(c.name)))
+  const byName = new Map(creatures.filter((c) => c.stats).map((c) => [lower(c.name), c] as const))
+  return {
+    ...bundle,
+    encounters: bundle.encounters.map((e) => ({
+      ...e,
+      creatures: e.creatures.map((g) => {
+        const variants = nameVariants(g.name).map(lower)
+        if (g.stats || variants.some((v) => own.has(v))) return g
+        const hit = variants.map((v) => byName.get(v)).find(Boolean)
+        return hit ? { ...g, stats: hit.stats } : g
+      })
+    }))
+  }
+}
+
+export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOptions = {}): AnalysisResult {
   const bundle = emptyBundle(name)
   const notes: AnalysisNote[] = []
 
@@ -386,7 +485,25 @@ export function analyzeDocument(blocks: DocBlock[], name = ''): AnalysisResult {
     }
   }
 
-  // 5. Link first mentions of everything else found.
+  // 5. Encounters: counted creatures in the remaining sections ("4 goblins and a bugbear").
+  const known: KnownCreature[] = [
+    ...bundle.creatures.map((c) => ({ name: c.name, stats: null })),
+    ...(opts.creatures ?? []).filter((c) => c.name.trim().length >= 3)
+  ]
+  for (const { sec, body, c } of classified) {
+    if (c.kind === 'npc' || c.kind === 'table' || c.kind === 'item' || c.kind === 'shop') continue
+    const groups = findEncounterGroups(body, known)
+    if (!groups.length) continue
+    const title = sec.title.replace(/\s+/g, ' ').trim()
+    let nm = title
+    for (let n = 2; bundle.encounters.some((e) => key(e.name) === key(nm)); n++) nm = `${title} (${n})`
+    const enc: BundleEncounter = { name: nm, creatures: groups, notes: `Found in [[${title}]].` }
+    bundle.encounters.push(enc)
+    const total = groups.reduce((sum, g) => sum + g.count, 0)
+    notes.push({ name: nm, kind: 'encounter', confidence: 'medium', reason: `${total} creature${total === 1 ? '' : 's'} mentioned in “${title}”` })
+  }
+
+  // 6. Link first mentions of everything else found.
   const allNames = [...bundle.wiki.map((w) => w.title), ...bundle.creatures.map((c) => c.name), ...bundle.quests.map((q) => q.title)]
   for (const w of bundle.wiki) w.content = autoLink(w.content, allNames, w.title)
   for (const c of bundle.creatures as BundleCreature[]) c.notes = autoLink(c.notes, allNames, c.name)

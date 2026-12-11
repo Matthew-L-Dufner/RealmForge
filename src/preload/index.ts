@@ -24,6 +24,7 @@ const api: RealmForgeApi = {
   importer: {
     openFile: () => invoke('import:openFile'),
     readPath: (path) => invoke('import:readPath', path),
+    openFolder: () => invoke('import:openFolder'),
     apply: (bundle) => invoke('import:apply', bundle),
     saveBundle: (bundle) => invoke('import:saveBundle', bundle)
   },

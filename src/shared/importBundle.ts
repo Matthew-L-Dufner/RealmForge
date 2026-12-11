@@ -2,6 +2,9 @@
  * The RealmForge import bundle (`.rforge.json`): one JSON file holding wiki pages, NPCs and
  * monsters (with stat blocks), quests, random tables and maps (with pins and zones).
  *
+ * Campaign content (quests, player characters, encounters, calendar events) needs an open
+ * campaign; the rest is world content.
+ *
  * Every import path produces this shape: a bundle written by Claude in a chat, the offline
  * PDF/DOCX analyzer and the optional Claude API analysis. `normalizeBundle()` is the single
  * gatekeeper: it accepts loosely-typed JSON, drops what it can't use and reports why.
@@ -9,9 +12,9 @@
  * Cross references are by **name** (`giver`, `parent`, `link`, `table`, `[[Name]]` in text)
  * and are resolved when the bundle is applied.
  */
-import { CREATURE_SIZES, type AbilityKey, type StatBlock, type StatEntry, emptyStatBlock } from './statblock'
+import { ABILITIES, CREATURE_SIZES, type AbilityKey, type StatBlock, type StatEntry, emptyStatBlock } from './statblock'
 import { PIN_CATEGORIES, QUEST_STATUSES, WIKI_TYPES, emptyRoleplay } from './domain'
-import type { GridType, PinCategory, QuestStatus, Roleplay, WikiType } from './domain'
+import type { Coins, GridType, PinCategory, QuestStatus, Roleplay, WikiType } from './domain'
 
 export const BUNDLE_FORMAT = 'realmforge'
 export const BUNDLE_VERSION = 1
@@ -101,6 +104,75 @@ export interface BundleMap {
   zones: BundleZone[]
 }
 
+/** A player character (campaign content), e.g. read from a D&D Beyond character sheet. */
+export interface BundleCharacter {
+  name: string
+  player: string
+  species: string
+  /** e.g. "Wizard 5" or "Fighter 3 / Rogue 2". */
+  classes: string
+  /** null = from the classes, else 1. */
+  level: number | null
+  ac: number
+  hpMax: number
+  speed: number
+  /** null = from Dexterity. */
+  initiativeBonus: number | null
+  /** null = 10 + Wisdom / Intelligence modifier. */
+  passivePerception: number | null
+  passiveInsight: number | null
+  passiveInvestigation: number | null
+  spellSaveDc: number | null
+  senses: string
+  abilities: Record<AbilityKey, number>
+  xp: number
+  coins: Coins
+  notes: string
+}
+
+/** One kind of foe in an encounter: "4 goblins". */
+export interface BundleEncounterGroup {
+  /** Creature name: matched to NPCs & monsters in the bundle or the world; else `stats` is used. */
+  name: string
+  count: number
+  /** Stat block for creatures that aren't in the world (e.g. SRD monsters found during import). */
+  stats: StatBlock | null
+}
+
+/** A prepared encounter (campaign content). */
+export interface BundleEncounter {
+  name: string
+  creatures: BundleEncounterGroup[]
+  notes: string
+}
+
+/** A calendar event (campaign content). */
+export interface BundleEvent {
+  title: string
+  /** null = the campaign's current year. */
+  year: number | null
+  /** Month name (any unambiguous prefix) or 1-based number, in the campaign's calendar. */
+  month: string
+  day: number
+  /** Repeats every year (holidays, birthdays). */
+  yearly: boolean
+  notes: string
+}
+
+/** A player handout: text, or an image with a caption. */
+export interface BundleHandout {
+  title: string
+  kind: 'text' | 'image'
+  /** Shown to the players (the text, or the image's caption). */
+  text: string
+  /** DM-only notes. */
+  notes: string
+  /** PNG/JPEG/WebP/GIF data URL (image handouts). */
+  image: { dataUrl: string } | null
+  /** true = only the open campaign has it; false = shared by the world. */
+  campaignOnly: boolean
+}
+
 export interface ImportBundle {
   format: typeof BUNDLE_FORMAT
   version: typeof BUNDLE_VERSION
@@ -111,17 +183,46 @@ export interface ImportBundle {
   quests: BundleQuest[]
   tables: BundleTable[]
   maps: BundleMap[]
+  characters: BundleCharacter[]
+  encounters: BundleEncounter[]
+  events: BundleEvent[]
+  handouts: BundleHandout[]
 }
 
 export function emptyBundle(name = ''): ImportBundle {
-  return { format: BUNDLE_FORMAT, version: BUNDLE_VERSION, name, wiki: [], creatures: [], quests: [], tables: [], maps: [] }
+  return {
+    format: BUNDLE_FORMAT,
+    version: BUNDLE_VERSION,
+    name,
+    wiki: [],
+    creatures: [],
+    quests: [],
+    tables: [],
+    maps: [],
+    characters: [],
+    encounters: [],
+    events: [],
+    handouts: []
+  }
 }
 
 /** What `applyBundle` created. */
 export interface BundleApplyResult {
-  counts: { wiki: number; creatures: number; quests: number; tables: number; maps: number; pins: number; zones: number }
-  /** Everything created, in bundle order (wiki, creatures, quests, tables, maps). */
-  created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map'; id: string }[]
+  counts: {
+    wiki: number
+    creatures: number
+    quests: number
+    tables: number
+    maps: number
+    pins: number
+    zones: number
+    characters: number
+    encounters: number
+    events: number
+    handouts: number
+  }
+  /** Linkable entries created, in bundle order (wiki, creatures, quests, tables, maps, characters, encounters). */
+  created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map' | 'character' | 'encounter'; id: string }[]
   warnings: string[]
 }
 
@@ -439,7 +540,157 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     })
   }
 
+  const characterSources = [...arr(raw.characters), ...arr(raw.pcs), ...arr(raw.party)]
+  for (const c of characterSources) {
+    if (!isObj(c)) continue
+    const ch = normalizeCharacter(c)
+    if (ch) bundle.characters.push(ch)
+    else warnings.push('Skipped a player character without a name.')
+  }
+
+  for (const e of arr(raw.encounters)) {
+    if (!isObj(e)) continue
+    const name = str(e.name ?? e.title, 200)
+    const creatures = arr(e.creatures ?? e.monsters)
+      .map((g): BundleEncounterGroup | null => {
+        if (typeof g === 'string') return parseEncounterGroup(g)
+        if (!isObj(g)) return null
+        const n = str(g.name, 200)
+        if (!n) return null
+        return { name: n, count: Math.max(1, Math.min(50, Math.round(num(g.count ?? g.qty, 1)))), stats: normalizeStatBlock(g.stats ?? g.statBlock) }
+      })
+      .filter((g): g is BundleEncounterGroup => !!g)
+      .slice(0, 30)
+    if (!name || creatures.length === 0) {
+      warnings.push(`Skipped encounter "${name || 'untitled'}" without creatures.`)
+      continue
+    }
+    bundle.encounters.push({ name, creatures, notes: longText(e.notes ?? e.description) })
+  }
+
+  for (const ev of arr(raw.events ?? raw.calendarEvents)) {
+    if (!isObj(ev)) continue
+    const title = str(ev.title ?? ev.name, 200)
+    const date = isObj(ev.date) ? ev.date : ev
+    const day = Math.round(num(date.day, NaN))
+    const month = str(date.month, 40)
+    if (!title || !month || !(day >= 1 && day <= 400)) {
+      warnings.push(`Skipped calendar event "${title || 'untitled'}": it needs a title, a month and a day.`)
+      continue
+    }
+    const year = Math.round(num(date.year, NaN))
+    bundle.events.push({
+      title,
+      year: Number.isFinite(year) && year >= 0 ? year : null,
+      month,
+      day,
+      yearly: bool(ev.yearly ?? ev.repeatsYearly, false),
+      notes: str(ev.notes ?? ev.description, 4000)
+    })
+  }
+
+  for (const h of arr(raw.handouts)) {
+    if (!isObj(h)) continue
+    const title = str(h.title ?? h.name, 200)
+    const img = isObj(h.image) ? h.image : {}
+    const dataUrl = typeof img.dataUrl === 'string' ? img.dataUrl : typeof h.dataUrl === 'string' ? h.dataUrl : ''
+    const image = /^data:image\/(png|jpeg|webp|gif);base64,/i.test(dataUrl) ? { dataUrl } : null
+    const text = longText(h.text ?? h.content)
+    if (!title || (!image && !text)) {
+      warnings.push(`Skipped handout "${title || 'untitled'}": it needs a title and text or an image (PNG/JPEG/WebP/GIF data URL).`)
+      continue
+    }
+    bundle.handouts.push({
+      title,
+      kind: image ? 'image' : 'text',
+      text,
+      notes: str(h.notes, 4000),
+      image,
+      campaignOnly: bool(h.campaignOnly, false)
+    })
+  }
+
   return { bundle, warnings }
+}
+
+const WORD_NUMBERS: Record<string, number> = {
+  a: 1, an: 1, one: 1, single: 1, lone: 1, two: 2, pair: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12
+}
+
+/** "4 goblins", "a bugbear", "two Wolves (2d4)" → a group with a singular-ish name. */
+export function parseEncounterGroup(text: string): BundleEncounterGroup | null {
+  const t = text.trim().replace(/\s*\([^)]*\)\s*$/, '')
+  const m = /^(\d{1,2}|[a-z]+)\s+(.{2,80})$/i.exec(t)
+  let count = 1
+  let name = t
+  if (m) {
+    const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : WORD_NUMBERS[m[1]!.toLowerCase()]
+    if (n !== undefined) {
+      count = n
+      name = m[2]!
+    }
+  }
+  name = name.replace(/^(of\s+)/i, '').trim()
+  if (!name || name.length > 80) return null
+  return { name, count: Math.max(1, Math.min(50, count)), stats: null }
+}
+
+/** A name and its likely singular forms, for matching "goblins" or "wolves" to "Goblin" / "Wolf". */
+export function nameVariants(name: string): string[] {
+  const n = name.trim()
+  const out = [n]
+  const add = (v: string) => v && !out.includes(v) && out.push(v)
+  const lower = n.toLowerCase()
+  if (/men$/.test(lower)) add(n.slice(0, -3) + 'man')
+  if (/ves$/.test(lower)) {
+    add(n.slice(0, -3) + 'f')
+    add(n.slice(0, -3) + 'fe')
+  }
+  if (/ies$/.test(lower)) add(n.slice(0, -3) + 'y')
+  if (/(ches|shes|sses|xes|zes)$/.test(lower)) add(n.slice(0, -2))
+  if (/s$/.test(lower) && !/ss$/.test(lower)) add(n.slice(0, -1))
+  return out
+}
+
+function normalizeCharacter(c: Obj): BundleCharacter | null {
+  const name = str(c.name, 200)
+  if (!name) return null
+  const abilities = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } as Record<AbilityKey, number>
+  const rawAbilities = isObj(c.abilities) ? c.abilities : c
+  for (const [k, val] of Object.entries(rawAbilities)) {
+    const key = ABILITY_ALIASES[k.toLowerCase()]
+    if (key) abilities[key] = Math.max(1, Math.min(30, Math.round(num(val, 10))))
+  }
+  const optNum = (v: unknown, min: number, max: number) => {
+    if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) return null
+    const n = Math.round(num(v, NaN))
+    return Number.isFinite(n) && n >= min && n <= max ? n : null
+  }
+  const coins = { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 }
+  const rawCoins = isObj(c.coins) ? c.coins : {}
+  for (const k of Object.keys(coins) as (keyof Coins)[]) coins[k] = Math.max(0, Math.round(num(rawCoins[k], 0)))
+  const classes = str(c.classes ?? c.class ?? c.className, 200)
+  return {
+    name,
+    player: str(c.player ?? c.playerName, 120),
+    species: str(c.species ?? c.race, 120),
+    classes,
+    level: optNum(c.level, 1, 30),
+    ac: optNum(c.ac, 0, 40) ?? 10,
+    hpMax: optNum(c.hpMax ?? c.hp ?? c.maxHp, 1, 2000) ?? 10,
+    speed: optNum(String(c.speed ?? '').replace(/\s*ft\.?$/i, ''), 0, 500) ?? 30,
+    initiativeBonus: optNum(String(c.initiativeBonus ?? c.initiative ?? '').replace(/^\+/, ''), -10, 30),
+    passivePerception: optNum(c.passivePerception, 0, 50),
+    passiveInsight: optNum(c.passiveInsight, 0, 50),
+    passiveInvestigation: optNum(c.passiveInvestigation, 0, 50),
+    spellSaveDc: optNum(c.spellSaveDc, 1, 40),
+    senses: str(c.senses, 400),
+    abilities,
+    xp: Math.max(0, optNum(c.xp, 0, 10_000_000) ?? 0),
+    coins,
+    notes: longText(c.notes ?? c.description)
+  }
 }
 
 /** Merges several bundles (e.g. one per chunk of a long document). Later duplicates by name merge into earlier ones. */
@@ -463,10 +714,24 @@ export function mergeBundles(name: string, parts: ImportBundle[]): ImportBundle 
     for (const q of p.quests) if (!out.quests.some((x) => key(x.title) === key(q.title))) out.quests.push(q)
     for (const t of p.tables) if (!out.tables.some((x) => key(x.name) === key(t.name))) out.tables.push(t)
     out.maps.push(...p.maps)
+    for (const c of p.characters) if (!out.characters.some((x) => key(x.name) === key(c.name))) out.characters.push(c)
+    for (const e of p.encounters) if (!out.encounters.some((x) => key(x.name) === key(e.name))) out.encounters.push(e)
+    out.events.push(...p.events)
+    out.handouts.push(...p.handouts)
   }
   return out
 }
 
 export function bundleItemCount(b: ImportBundle): number {
-  return b.wiki.length + b.creatures.length + b.quests.length + b.tables.length + b.maps.length
+  return (
+    b.wiki.length +
+    b.creatures.length +
+    b.quests.length +
+    b.tables.length +
+    b.maps.length +
+    b.characters.length +
+    b.encounters.length +
+    b.events.length +
+    b.handouts.length
+  )
 }

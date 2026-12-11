@@ -61,6 +61,17 @@ const ENTRY_SHAPES = `{
                 "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>" } ],
     "zones": [ { "name": "Wolf Woods", "points": [100,100, 400,80, 420,300, 90,320], "color": "#f59e0b",
                  "notes": "", "playerVisible": false, "table": "<name of a random table>" } ]
+  } ],
+  "encounters": [ {                                // prepared fights for the open campaign
+    "name": "Goblin Ambush", "notes": "<markdown: tactics, terrain, treasure>",
+    "creatures": [ { "name": "Goblin", "count": 4 }, { "name": "Bugbear", "count": 1 } ]   // names of creatures in this bundle, the world or the SRD
+  } ],
+  "events": [ { "title": "Greengrass festival", "year": 1492 or null, "month": "Greengrass" or 3, "day": 1, "yearly": true, "notes": "" } ],   // campaign calendar
+  "handouts": [ { "title": "Letter from Sildar", "text": "<what the players read>", "notes": "<DM-only>", "campaignOnly": false } ],
+  "characters": [ {                                 // player characters for the open campaign
+    "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
+    "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
+    "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>"
   } ]
 }`
 
@@ -88,6 +99,8 @@ Extract every distinct, reusable entry the text describes:
 - creatures: every NPC and monster. Copy printed stat blocks faithfully into "stats" (numbers as numbers, actions verbatim). NPCs without a stat block get "stats": null. Fill "roleplay" from personality, appearance, ideals, bonds, flaws, motivations and secrets in the text; put backstory and DM guidance in "notes".
 - quests: hooks, missions, jobs and adventure objectives, with giver (exact NPC name), stages (DM-only steps "hidden": true), rewards and XP.
 - tables: every random/rollable table, with weights equal to the number of die faces each row covers.
+- encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
+- events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
 - wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore.
 
 Rules:
@@ -171,5 +184,7 @@ export const ANALYSIS_JSON_SCHEMA = obj({
       notes: S
     })
   ),
-  tables: list(obj({ name: S, dice: S, folder: S, description: S, entries: list(obj({ text: S, weight: I })) }))
+  tables: list(obj({ name: S, dice: S, folder: S, description: S, entries: list(obj({ text: S, weight: I })) })),
+  encounters: list(obj({ name: S, notes: S, creatures: list(obj({ name: S, count: I })) })),
+  events: list(obj({ title: S, year: NI, month: S, day: I, yearly: { type: 'boolean' }, notes: S }))
 })

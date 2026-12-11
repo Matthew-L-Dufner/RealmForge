@@ -1,7 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import type { EntityKind, EntityRef, PinCategory } from '../../shared/domain'
-import { MAX_BUNDLE_IMAGE_BYTES, type BundleApplyResult, type BundleMap, type ImportBundle } from '../../shared/importBundle'
+import { harptos, normalizeCalendar, minutesToDate, dateToDay, type CalendarConfig } from '../../shared/calendar'
+import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory } from '../../shared/domain'
+import {
+  MAX_BUNDLE_IMAGE_BYTES,
+  type BundleApplyResult,
+  type BundleCharacter,
+  type BundleEncounter,
+  type BundleEvent,
+  type BundleHandout,
+  type BundleMap,
+  type ImportBundle,
+  nameVariants
+} from '../../shared/importBundle'
 import { markdownToDoc, type LinkResolver } from '../../shared/markdown'
+import type { StatBlock } from '../../shared/statblock'
+import { abilityMod, levelFromClasses } from '../../renderer/lib/dnd'
+import { blankCombatant, combatantFromStats, copyNames } from '../../renderer/lib/encounter'
 import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
 import { deleteAssetFile, writeAssetBuffer } from './assetStore'
@@ -34,6 +48,65 @@ export function decodeMapImage(image: BundleMap['image']): { data: Buffer; ext: 
   return { data, ext: info.format, width: info.width, height: info.height }
 }
 
+/** Decodes a handout image data URL (PNG/JPEG/WebP/GIF; never SVG). Throws with a user-facing message. */
+export function decodeHandoutImage(image: NonNullable<BundleHandout['image']>): { data: Buffer; ext: string } {
+  const b64 = image.dataUrl.slice(image.dataUrl.indexOf(',') + 1)
+  if (b64.length > (MAX_BUNDLE_IMAGE_BYTES * 4) / 3 + 4) throw new Error('the image is larger than 40 MB')
+  const data = Buffer.from(b64, 'base64')
+  const info = readImageInfo(data)
+  if (!info || info.format === 'svg') throw new Error('the image is not a PNG, JPEG, WebP or GIF file')
+  return { data, ext: info.format }
+}
+
+/** Month index for a month name (unambiguous prefix) or 1-based number; null if not found. */
+export function resolveMonth(cal: CalendarConfig, month: string): number | null {
+  const m = month.trim().toLowerCase()
+  if (/^\d{1,2}$/.test(m)) {
+    const n = Number(m) - 1
+    return n >= 0 && n < cal.months.length ? n : null
+  }
+  const exact = cal.months.findIndex((x) => x.name.toLowerCase() === m)
+  if (exact >= 0) return exact
+  const starts = cal.months.map((x, i) => [x.name.toLowerCase(), i] as const).filter(([name]) => name.startsWith(m) || m.startsWith(name.split(/[\s,(]/)[0]!))
+  return starts.length === 1 ? starts[0]![1] : null
+}
+
+/** Absolute day of a bundle event in the campaign's calendar, or an error message. */
+export function eventDay(cal: CalendarConfig, currentYear: number, ev: BundleEvent): number | string {
+  const monthIndex = resolveMonth(cal, ev.month)
+  if (monthIndex === null) return `month "${ev.month}" is not in the ${cal.name} calendar`
+  const year = ev.year ?? currentYear
+  const days = cal.months[monthIndex]!.days + (cal.months[monthIndex]!.leapDays ?? 0)
+  if (ev.day > Math.max(1, days)) return `${cal.months[monthIndex]!.name} has only ${days} day${days === 1 ? '' : 's'}`
+  return dateToDay(cal, year, monthIndex, ev.day)
+}
+
+/** Builds a character row from a bundle entry, filling derived numbers (level, initiative, passives). */
+export function characterInput(c: BundleCharacter) {
+  const mod = (k: keyof BundleCharacter['abilities']) => abilityMod(c.abilities[k])
+  const level = c.level ?? levelFromClasses(c.classes) ?? 1
+  return {
+    name: c.name,
+    player: c.player,
+    species: c.species,
+    classes: c.classes,
+    level,
+    ac: c.ac,
+    hpMax: c.hpMax,
+    hpCurrent: c.hpMax,
+    speed: c.speed,
+    initiativeBonus: c.initiativeBonus ?? mod('dex'),
+    passivePerception: c.passivePerception ?? 10 + mod('wis'),
+    passiveInsight: c.passiveInsight ?? 10 + mod('wis'),
+    passiveInvestigation: c.passiveInvestigation ?? 10 + mod('int'),
+    spellSaveDc: c.spellSaveDc,
+    senses: c.senses,
+    abilities: c.abilities,
+    xp: c.xp,
+    coins: c.coins
+  }
+}
+
 /**
  * Writes a (reviewed) bundle into the open world. All database rows are created in one
  * transaction: an error part-way leaves the world unchanged (and removes copied images).
@@ -41,7 +114,7 @@ export function decodeMapImage(image: BundleMap['image']): { data: Buffer; ext: 
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0 },
     created: [],
     warnings: []
   }
@@ -59,6 +132,18 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       result.warnings.push(`Map "${m.name}" was skipped: ${err instanceof Error ? err.message : String(err)}.`)
     }
   }
+  const handoutImages = new Map<BundleHandout, string>()
+  for (const h of bundle.handouts) {
+    if (!h.image || (h.campaignOnly && !campaignId)) continue
+    try {
+      const img = decodeHandoutImage(h.image)
+      const path = writeAssetBuffer(worldDir, img.data, 'handouts', img.ext)
+      written.push(path)
+      handoutImages.set(h, path)
+    } catch (err) {
+      result.warnings.push(`Handout "${h.title}": ${err instanceof Error ? err.message : String(err)}; imported without its image.`)
+    }
+  }
 
   try {
     db.transaction(() => {
@@ -70,7 +155,11 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       for (const c of repo.listCreatures(db)) add('creature', c.id, c.name)
       for (const t of repo.listRandomTables(db)) add('table', t.id, t.name)
       for (const m of repo.listMaps(db)) add('map', m.id, m.name)
-      if (campaignId) for (const q of repo.listQuests(db, campaignId)) add('quest', q.id, q.title)
+      if (campaignId) {
+        for (const q of repo.listQuests(db, campaignId)) add('quest', q.id, q.title)
+        for (const c of repo.listCharacters(db, campaignId)) add('character', c.id, c.name)
+        for (const e of repo.listEncounters(db, campaignId)) add('encounter', e.id, e.name)
+      }
       const resolve: LinkResolver = (name) => index.get(key(name)) ?? null
       const find = (name: string | null, kind?: EntityKind) => {
         if (!name) return null
@@ -127,6 +216,54 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           })
         : []
       if (!campaignId && bundle.quests.length) result.warnings.push('Quests were skipped: open a campaign to import quests.')
+      const campaign = campaignId ? repo.getCampaign(db, campaignId) : undefined
+      const characters = campaignId
+        ? bundle.characters.map((c) => {
+            const rec = repo.createCharacter(db, campaignId, characterInput(c))
+            add('character', rec.id, rec.name)
+            result.counts.characters++
+            return rec
+          })
+        : []
+      if (!campaignId && bundle.characters.length) result.warnings.push('Player characters were skipped: open a campaign to import them.')
+      const encounters = campaignId
+        ? bundle.encounters.map((e) => {
+            const rec = repo.createEncounter(db, campaignId, { name: e.name, rules: rulesEdition(campaign?.rules) })
+            add('encounter', rec.id, rec.name)
+            result.counts.encounters++
+            return rec
+          })
+        : []
+      if (!campaignId && bundle.encounters.length) result.warnings.push('Encounters were skipped: open a campaign to import them.')
+      if (campaignId && campaign) {
+        const cal = normalizeCalendar(campaign.calendar ?? harptos())
+        const year = minutesToDate(cal, campaign.gameTime ?? cal.start).year
+        for (const ev of bundle.events) {
+          const day = eventDay(cal, year, ev)
+          if (typeof day === 'string') {
+            result.warnings.push(`Calendar event "${ev.title}" was skipped: ${day}.`)
+            continue
+          }
+          repo.createCalendarEvent(db, campaignId, { title: ev.title, day, yearly: ev.yearly, notes: ev.notes })
+          result.counts.events++
+        }
+      } else if (bundle.events.length) result.warnings.push('Calendar events were skipped: open a campaign to import them.')
+      for (const h of bundle.handouts) {
+        if (h.campaignOnly && !campaignId) {
+          result.warnings.push(`Handout "${h.title}" was skipped: it belongs to a campaign, so open one first.`)
+          continue
+        }
+        const imagePath = handoutImages.get(h) ?? null
+        repo.createHandout(db, {
+          title: h.title,
+          kind: imagePath ? 'image' : 'text',
+          text: h.text,
+          notes: h.notes,
+          campaignId: h.campaignOnly ? campaignId : null,
+          imagePath
+        })
+        result.counts.handouts++
+      }
       const maps = bundle.maps.flatMap((m) => {
         const img = images.get(m)
         if (!img) return []
@@ -171,6 +308,23 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         const giver = find(q.giver, 'creature')
         if (q.giver && !giver) result.warnings.push(`"${q.title}": quest giver "${q.giver}" was not found.`)
         repo.updateQuest(db, rec.id, { notes: markdownToDoc(q.notes, resolve), giverId: giver?.id ?? null })
+      })
+      characters.forEach((rec, i) => {
+        const c = bundle.characters[i]!
+        if (c.notes) repo.updateCharacter(db, rec.id, { notes: markdownToDoc(c.notes, resolve) })
+      })
+      encounters.forEach((rec, i) => {
+        const e = bundle.encounters[i]!
+        // Groups named after NPCs & monsters (from this bundle or the world) use their stat blocks.
+        const combatants = encounterCombatants(e, (name) => {
+          for (const v of nameVariants(name)) {
+            const ref = find(v, 'creature')
+            const creature = ref ? repo.getCreature(db, ref.id) : undefined
+            if (creature) return creature
+          }
+          return undefined
+        })
+        repo.updateEncounter(db, rec.id, { combatants, ...(e.notes ? { notes: markdownToDoc(e.notes, resolve) } : {}) })
       })
       for (const { src, rec } of maps) {
         const parent = find(src.parent, 'map')
@@ -218,7 +372,9 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         ...creatures.map((c) => ({ kind: 'creature' as const, id: c.id })),
         ...quests.map((q) => ({ kind: 'quest' as const, id: q.id })),
         ...tables.map((t) => ({ kind: 'table' as const, id: t.id })),
-        ...maps.map((m) => ({ kind: 'map' as const, id: m.rec.id }))
+        ...maps.map((m) => ({ kind: 'map' as const, id: m.rec.id })),
+        ...characters.map((c) => ({ kind: 'character' as const, id: c.id })),
+        ...encounters.map((e) => ({ kind: 'encounter' as const, id: e.id }))
       ]
     })
   } catch (err) {
@@ -226,4 +382,27 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
     throw err
   }
   return result
+}
+
+/**
+ * Combatants for an encounter: groups named after an NPC or monster use its stat block (and stay
+ * linked to it); others use the stat block the bundle carries (e.g. an SRD monster) or a blank entry.
+ * Copies are numbered: "Goblin 1", "Goblin 2"…
+ */
+export function encounterCombatants(
+  e: BundleEncounter,
+  findCreature: (name: string) => { id: string; name: string; stats: StatBlock | null } | undefined
+): Combatant[] {
+  const out: Combatant[] = []
+  for (const g of e.creatures) {
+    const creature = findCreature(g.name)
+    const base = creature?.name ?? g.name
+    for (const name of copyNames(base, g.count, out.map((c) => c.name))) {
+      if (creature?.stats) out.push(combatantFromStats(name, creature.stats, { refId: creature.id }))
+      else if (creature) out.push(blankCombatant({ kind: 'creature', refId: creature.id, name }))
+      else if (g.stats) out.push(combatantFromStats(name, g.stats))
+      else out.push(blankCombatant({ kind: 'custom', name }))
+    }
+  }
+  return out
 }
