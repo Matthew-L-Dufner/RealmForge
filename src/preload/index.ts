@@ -158,6 +158,15 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('loot:update', id, patch),
     delete: (id) => invoke('loot:delete', id)
   },
+  shops: {
+    state: (shopId) => invoke('shops:state', shopId),
+    update: (shopId, patch) => invoke('shops:update', shopId, patch),
+    restock: (shopId) => invoke('shops:restock', shopId),
+    transactions: (shopId) => invoke('shops:transactions', shopId),
+    buy: (input) => invoke('shops:buy', input),
+    sell: (input) => invoke('shops:sell', input),
+    undo: (id) => invoke('shops:undo', id)
+  },
   xp: {
     list: () => invoke('xp:list'),
     award: (input) => invoke('xp:award', input),

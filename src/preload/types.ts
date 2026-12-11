@@ -9,6 +9,12 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  ShopBuyInput,
+  ShopSellInput,
+  ShopStatePatch,
+  ShopStateRecord,
+  ShopTradeResult,
+  ShopTransactionRecord,
   CalendarEventCreate,
   CalendarEventPatch,
   CalendarEventRecord,
@@ -214,6 +220,15 @@ export interface IpcContract {
   'loot:update': (id: string, patch: LootItemPatch) => LootItemRecord
   'loot:delete': (id: string) => void
 
+  /** Shop counter: per-campaign stock, prices and trades for a shop wiki page. */
+  'shops:state': (shopId: string) => ShopStateRecord
+  'shops:update': (shopId: string, patch: ShopStatePatch) => ShopStateRecord
+  'shops:restock': (shopId: string) => ShopStateRecord
+  'shops:transactions': (shopId: string) => ShopTransactionRecord[]
+  'shops:buy': (input: ShopBuyInput) => ShopTradeResult
+  'shops:sell': (input: ShopSellInput) => ShopTradeResult
+  'shops:undo': (transactionId: string) => ShopTradeResult
+
   /** XP log of the active campaign, newest first. */
   'xp:list': () => XpAwardRecord[]
   /** Splits XP between characters and logs it. */
@@ -355,6 +370,15 @@ export interface RealmForgeApi {
   encounters: Crud<EncounterRecord, EncounterCreate, EncounterPatch>
   tables: Crud<RandomTableRecord, RandomTableCreate, RandomTablePatch>
   loot: Crud<LootItemRecord, LootItemCreate, LootItemPatch>
+  shops: {
+    state(shopId: string): Promise<ShopStateRecord>
+    update(shopId: string, patch: ShopStatePatch): Promise<ShopStateRecord>
+    restock(shopId: string): Promise<ShopStateRecord>
+    transactions(shopId: string): Promise<ShopTransactionRecord[]>
+    buy(input: ShopBuyInput): Promise<ShopTradeResult>
+    sell(input: ShopSellInput): Promise<ShopTradeResult>
+    undo(transactionId: string): Promise<ShopTradeResult>
+  }
   xp: {
     list(): Promise<XpAwardRecord[]>
     award(input: XpAwardCreate): Promise<XpAwardResult>

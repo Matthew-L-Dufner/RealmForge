@@ -10,6 +10,14 @@ import type {
   LootItemCreate,
   LootItemPatch,
   LootItemRecord,
+  ShopBuyInput,
+  ShopItem,
+  ShopSellInput,
+  ShopStatePatch,
+  ShopStateRecord,
+  ShopTradeResult,
+  ShopTransactionRecord,
+  Coins,
   RandomTableCreate,
   RandomTablePatch,
   RandomTableRecord,
@@ -55,6 +63,7 @@ import type {
 } from '../../shared/domain'
 import { emptyCoins, emptyRoleplay } from '../../shared/domain'
 import { normalizeCalendar } from '../../shared/calendar'
+import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import type { WorldDb } from './client'
 import {
@@ -76,6 +85,8 @@ import {
   handouts,
   mapStates,
   sessionLog,
+  shopStates,
+  shopTransactions,
   sessions
 } from './schema'
 
@@ -1178,4 +1189,328 @@ export function updateSessionLog(db: WorldDb, id: string, patch: SessionLogPatch
 
 export function deleteSessionLog(db: WorldDb, id: string): void {
   db.delete(sessionLog).where(eq(sessionLog.id, id)).run()
+}
+
+/* --------------------------------- shops --------------------------------- */
+
+const pctClamp = (n: unknown, lo: number, hi: number, fallback: number) => {
+  const v = Math.round(Number(n))
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback
+}
+
+function requireShop(db: WorldDb, shopId: string): WikiPageRecord {
+  const page = db.select().from(wikiPages).where(eq(wikiPages.id, shopId)).get()
+  if (!page || page.type !== 'shop') throw new Error('That shop no longer exists')
+  return page
+}
+
+function writeShopState(db: WorldDb, state: ShopStateRecord): ShopStateRecord {
+  const row = { ...state, updatedAt: Date.now() }
+  db.insert(shopStates)
+    .values(row)
+    .onConflictDoUpdate({
+      target: [shopStates.campaignId, shopStates.shopId],
+      set: {
+        attitudePct: row.attitudePct,
+        buyPct: row.buyPct,
+        restockDays: row.restockDays,
+        lastRestock: row.lastRestock,
+        sold: row.sold,
+        extra: row.extra,
+        updatedAt: row.updatedAt
+      }
+    })
+    .run()
+  return row
+}
+
+/**
+ * A shop's state in a campaign. `now` (in-game minutes) applies a due restock: sold counts
+ * reset, items bought from the party stay.
+ */
+export function getShopState(db: WorldDb, campaignId: string, shopId: string, now: number | null = null): ShopStateRecord {
+  const row = db
+    .select()
+    .from(shopStates)
+    .where(and(eq(shopStates.campaignId, campaignId), eq(shopStates.shopId, shopId)))
+    .get()
+  const state: ShopStateRecord = row ?? {
+    campaignId,
+    shopId,
+    attitudePct: 100,
+    buyPct: 50,
+    restockDays: 0,
+    lastRestock: null,
+    sold: {},
+    extra: [],
+    updatedAt: 0
+  }
+  if (now !== null && row) {
+    if (state.lastRestock === null) return writeShopState(db, { ...state, lastRestock: now })
+    if (restockDue(state.lastRestock, state.restockDays, now)) {
+      const periods = Math.floor((now - state.lastRestock) / (state.restockDays * 1440))
+      return writeShopState(db, { ...state, sold: {}, lastRestock: state.lastRestock + periods * state.restockDays * 1440 })
+    }
+  }
+  return state
+}
+
+export function updateShopState(db: WorldDb, campaignId: string, shopId: string, patch: ShopStatePatch, now: number | null): ShopStateRecord {
+  requireShop(db, shopId)
+  const cur = getShopState(db, campaignId, shopId, now)
+  return writeShopState(db, {
+    ...cur,
+    ...(patch.attitudePct !== undefined ? { attitudePct: pctClamp(patch.attitudePct, 10, 500, 100) } : {}),
+    ...(patch.buyPct !== undefined ? { buyPct: pctClamp(patch.buyPct, 0, 200, 50) } : {}),
+    ...(patch.restockDays !== undefined ? { restockDays: pctClamp(patch.restockDays, 0, 3650, 0) } : {}),
+    lastRestock: cur.lastRestock ?? now
+  })
+}
+
+export function restockShop(db: WorldDb, campaignId: string, shopId: string, now: number | null): ShopStateRecord {
+  requireShop(db, shopId)
+  const cur = getShopState(db, campaignId, shopId, now)
+  return writeShopState(db, { ...cur, sold: {}, lastRestock: now ?? cur.lastRestock })
+}
+
+export function listShopTransactions(db: WorldDb, campaignId: string, shopId: string, limit = 50): ShopTransactionRecord[] {
+  return db
+    .select()
+    .from(shopTransactions)
+    .where(and(eq(shopTransactions.campaignId, campaignId), eq(shopTransactions.shopId, shopId)))
+    .orderBy(desc(shopTransactions.createdAt))
+    .limit(limit)
+    .all()
+}
+
+interface PurseRef {
+  characterId: string | null
+  coins: Coins
+}
+
+function readPurse(db: WorldDb, campaignId: string, characterId: string | null): PurseRef {
+  if (characterId) {
+    const c = getCharacter(db, characterId)
+    if (!c || c.campaignId !== campaignId) throw new Error('That character is not in this campaign')
+    return { characterId, coins: c.coins }
+  }
+  const camp = getCampaign(db, campaignId)
+  if (!camp) throw new Error('Campaign not found')
+  return { characterId: null, coins: camp.stashCoins }
+}
+
+function writePurse(db: WorldDb, campaignId: string, characterId: string | null, coins: Coins, out: Pick<ShopTradeResult, 'characters' | 'stashCoins'>) {
+  if (!isValidPurse(coins)) throw new Error('Not enough coins')
+  if (characterId) out.characters.push(updateCharacter(db, characterId, { coins }))
+  else {
+    updateCampaign(db, campaignId, { stashCoins: coins })
+    out.stashCoins = coins
+  }
+}
+
+function insertTransaction(db: WorldDb, t: Omit<ShopTransactionRecord, 'id' | 'createdAt' | 'undone'>): ShopTransactionRecord {
+  const row: ShopTransactionRecord = { ...t, id: randomUUID(), undone: false, createdAt: Date.now() }
+  db.insert(shopTransactions).values(row).run()
+  return row
+}
+
+const positiveInt = (n: unknown, what: string) => {
+  const v = Math.floor(Number(n))
+  if (!Number.isFinite(v) || v < 1) throw new Error(`${what} must be at least 1`)
+  return v
+}
+
+const priceInt = (n: unknown) => {
+  const v = Math.round(Number(n))
+  if (!Number.isFinite(v) || v < 0) throw new Error('Price must be zero or more')
+  return v
+}
+
+/** Buys from a shop: pays from a purse (with change), adds the item to loot, runs the stock down. */
+export function shopBuy(db: WorldDb, campaignId: string, input: ShopBuyInput, gameTime: number | null): ShopTradeResult {
+  return db.transaction((tx) => {
+    const page = requireShop(tx, input.shopId)
+    const qty = positiveInt(input.qty, 'Quantity')
+    const unitCp = priceInt(input.unitCp)
+    const state = getShopState(tx, campaignId, input.shopId, gameTime)
+    const base = (page.data.inventory ?? []).find((i) => i.id === input.itemId)
+    const extra = state.extra.find((i) => i.id === input.itemId)
+    const item: ShopItem | undefined = base ?? extra
+    if (!item) throw new Error('That item is no longer in the shop')
+    const left = base ? stockLeft(base.qty, state.sold[base.id] ?? 0) : stockLeft(extra!.qty, 0)
+    if (left !== null && left < qty) throw new Error(left === 0 ? `${item.name} is sold out` : `Only ${left} ${item.name} left`)
+
+    const total = unitCp * qty
+    const purse = readPurse(tx, campaignId, input.characterId)
+    const pay = payFromPurse(purse.coins, total)
+    if (!pay) throw new Error('Not enough coins')
+    const out: ShopTradeResult = {
+      state,
+      transaction: null as never,
+      characters: [],
+      stashCoins: null,
+      loot: { upserted: [], removed: [] }
+    }
+    writePurse(tx, campaignId, input.characterId, pay.purse, out)
+
+    // Stack onto the same item already carried by the buyer, else a new loot row.
+    const valueGp = unitCp / 100
+    const existing = tx
+      .select()
+      .from(lootItems)
+      .where(and(eq(lootItems.campaignId, campaignId), eq(lootItems.name, item.name.trim() || 'Item')))
+      .all()
+      .find((l) => l.ownerId === input.characterId && !l.attuned)
+    const loot = existing
+      ? updateLootItem(tx, existing.id, { qty: existing.qty + qty })
+      : createLootItem(tx, campaignId, { name: item.name, qty, valueGp, ownerId: input.characterId, notes: `Bought at ${page.title}` })
+    out.loot.upserted.push(loot)
+
+    const next: ShopStateRecord = base
+      ? { ...state, sold: { ...state.sold, [base.id]: (state.sold[base.id] ?? 0) + qty } }
+      : {
+          ...state,
+          extra: state.extra
+            .map((x) => (x.id === extra!.id ? { ...x, qty: String(Math.max(0, (Number.parseInt(x.qty, 10) || 0) - qty)) } : x))
+            .filter((x) => x.qty !== '0')
+        }
+    out.state = writeShopState(tx, next)
+    out.transaction = insertTransaction(tx, {
+      campaignId,
+      shopId: page.id,
+      kind: 'buy',
+      itemId: item.id,
+      itemName: item.name,
+      qty,
+      totalCp: total,
+      characterId: input.characterId,
+      coins: pay.delta,
+      lootItemId: loot.id,
+      lootSnapshot: null,
+      gameTime
+    })
+    return out
+  })
+}
+
+/** Sells party loot to a shop: coins go to the item's owner (or the stash), the shop puts it up for sale. */
+export function shopSell(db: WorldDb, campaignId: string, input: ShopSellInput, gameTime: number | null): ShopTradeResult {
+  return db.transaction((tx) => {
+    const page = requireShop(tx, input.shopId)
+    const qty = positiveInt(input.qty, 'Quantity')
+    const unitCp = priceInt(input.unitCp)
+    const loot = getLootItem(tx, input.lootItemId)
+    if (!loot || loot.campaignId !== campaignId) throw new Error('That item is no longer with the party')
+    if (qty > loot.qty) throw new Error(`The party only has ${loot.qty} ${loot.name}`)
+
+    const total = unitCp * qty
+    const delta = cpToCoins(total)
+    const purse = readPurse(tx, campaignId, loot.ownerId)
+    const out: ShopTradeResult = {
+      state: null as never,
+      transaction: null as never,
+      characters: [],
+      stashCoins: null,
+      loot: { upserted: [], removed: [] }
+    }
+    writePurse(tx, campaignId, loot.ownerId, addDelta(purse.coins, delta), out)
+
+    if (qty === loot.qty) {
+      deleteLootItem(tx, loot.id)
+      out.loot.removed.push(loot.id)
+    } else out.loot.upserted.push(updateLootItem(tx, loot.id, { qty: loot.qty - qty }))
+
+    const state = getShopState(tx, campaignId, page.id, gameTime)
+    const price = `${Math.round(loot.valueGp * 100) / 100} gp`
+    const same = state.extra.find((x) => x.name.toLowerCase() === loot.name.toLowerCase())
+    const extra = same
+      ? state.extra.map((x) => (x === same ? { ...x, qty: String((Number.parseInt(x.qty, 10) || 0) + qty) } : x))
+      : [...state.extra, { id: randomUUID(), name: loot.name, price, qty: String(qty), notes: 'Bought from the party' }]
+    out.state = writeShopState(tx, { ...state, extra })
+    out.transaction = insertTransaction(tx, {
+      campaignId,
+      shopId: page.id,
+      kind: 'sell',
+      itemId: null,
+      itemName: loot.name,
+      qty,
+      totalCp: total,
+      characterId: loot.ownerId,
+      coins: delta,
+      lootItemId: loot.id,
+      lootSnapshot: loot,
+      gameTime
+    })
+    return out
+  })
+}
+
+/** Reverses a trade: coins back, the item back, the shop's stock back. */
+export function undoShopTransaction(db: WorldDb, campaignId: string, id: string): ShopTradeResult {
+  return db.transaction((tx) => {
+    const t = tx.select().from(shopTransactions).where(eq(shopTransactions.id, id)).get()
+    if (!t || t.campaignId !== campaignId) throw new Error('Trade not found')
+    if (t.undone) throw new Error('That trade was already undone')
+    const page = requireShop(tx, t.shopId)
+    const out: ShopTradeResult = {
+      state: null as never,
+      transaction: null as never,
+      characters: [],
+      stashCoins: null,
+      loot: { upserted: [], removed: [] }
+    }
+    const state = getShopState(tx, campaignId, t.shopId)
+
+    if (t.kind === 'buy') {
+      const loot = t.lootItemId ? getLootItem(tx, t.lootItemId) : undefined
+      if (!loot || loot.qty < t.qty) throw new Error(`The party no longer has the ${t.itemName} from this trade; change it by hand`)
+      const purse = readPurse(tx, campaignId, t.characterId)
+      writePurse(tx, campaignId, t.characterId, addDelta(purse.coins, t.coins, -1), out)
+      if (loot.qty === t.qty) {
+        deleteLootItem(tx, loot.id)
+        out.loot.removed.push(loot.id)
+      } else out.loot.upserted.push(updateLootItem(tx, loot.id, { qty: loot.qty - t.qty }))
+      const isBase = (page.data.inventory ?? []).some((i) => i.id === t.itemId)
+      const sold = { ...state.sold }
+      if (isBase && t.itemId) sold[t.itemId] = Math.max(0, (sold[t.itemId] ?? 0) - t.qty)
+      let extra = state.extra
+      if (!isBase) {
+        const cur = extra.find((x) => x.id === t.itemId)
+        extra = cur
+          ? extra.map((x) => (x === cur ? { ...x, qty: String((Number.parseInt(x.qty, 10) || 0) + t.qty) } : x))
+          : [...extra, { id: t.itemId ?? randomUUID(), name: t.itemName, price: '', qty: String(t.qty), notes: 'Bought from the party' }]
+      }
+      out.state = writeShopState(tx, { ...state, sold, extra })
+    } else {
+      const purse = readPurse(tx, campaignId, t.characterId)
+      let coins = addDelta(purse.coins, t.coins, -1)
+      if (!isValidPurse(coins)) {
+        // The exact coins were spent or split; take the same value with change instead.
+        const pay = payFromPurse(purse.coins, t.totalCp)
+        if (!pay) throw new Error('The party no longer has the coins from this sale')
+        coins = pay.purse
+      }
+      writePurse(tx, campaignId, t.characterId, coins, out)
+      const loot = t.lootItemId ? getLootItem(tx, t.lootItemId) : undefined
+      if (loot) out.loot.upserted.push(updateLootItem(tx, loot.id, { qty: loot.qty + t.qty }))
+      else if (t.lootSnapshot) {
+        const snap = t.lootSnapshot
+        const ownerOk = !snap.ownerId || getCharacter(tx, snap.ownerId)
+        tx.insert(lootItems)
+          .values({ ...snap, ownerId: ownerOk ? snap.ownerId : null, qty: t.qty, updatedAt: Date.now() })
+          .run()
+        out.loot.upserted.push(getLootItem(tx, snap.id)!)
+      }
+      const cur = state.extra.find((x) => x.name.toLowerCase() === t.itemName.toLowerCase())
+      const extra = cur
+        ? state.extra
+            .map((x) => (x === cur ? { ...x, qty: String(Math.max(0, (Number.parseInt(x.qty, 10) || 0) - t.qty)) } : x))
+            .filter((x) => x.qty !== '0')
+        : state.extra
+      out.state = writeShopState(tx, { ...state, extra })
+    }
+    tx.update(shopTransactions).set({ undone: true }).where(eq(shopTransactions.id, id)).run()
+    out.transaction = { ...t, undone: true }
+    return out
+  })
 }

@@ -29,6 +29,10 @@ interface WorldState {
   updateCampaign(id: string, patch: CampaignPatch): Promise<void>
   /** Optimistic, debounced campaign edit (coins, XP mode). */
   patchCampaign(id: string, patch: CampaignPatch): void
+  /** Writes pending campaign edits now (before Main changes the same row, e.g. a shop trade). */
+  flushCampaign(): Promise<void>
+  /** Applies a campaign change Main already saved (no save scheduled). */
+  applyCampaign(id: string, patch: CampaignPatch): void
   deleteCampaign(id: string): Promise<void>
 }
 
@@ -215,6 +219,14 @@ export const useWorld = create<WorldState>((set, get) => {
       if (!session) return
       set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
       campaignSaver.schedule(id, patch)
+    },
+
+    flushCampaign: () => campaignSaver.flush(),
+
+    applyCampaign: (id, patch) => {
+      const session = get().session
+      if (!session) return
+      set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
     },
 
     deleteCampaign: async (id) => {

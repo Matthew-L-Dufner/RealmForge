@@ -681,3 +681,84 @@ export interface SessionLogRecord {
 
 export type SessionLogCreate = Pick<SessionLogRecord, 'sessionId' | 'kind' | 'text'> & Partial<Pick<SessionLogRecord, 'gameTime'>>
 export type SessionLogPatch = Partial<Pick<SessionLogRecord, 'text' | 'kind'>>
+
+/* ------------------------------ Shops (Phase 5) ------------------------------ */
+
+/** How a shop stands in one campaign: stock sold, prices, restocking and items bought from the party. */
+export interface ShopStateRecord {
+  campaignId: string
+  /** Wiki page of type `shop`. */
+  shopId: string
+  /** Price multiplier in percent for what the shop sells (shopkeeper attitude). */
+  attitudePct: number
+  /** Percent of an item's value the shop pays when buying from the party. */
+  buyPct: number
+  /** Restock every N in-game days; 0 = never. */
+  restockDays: number
+  /** In-game minutes of the last restock; null = not tracked yet. */
+  lastRestock: number | null
+  /** Units sold per inventory item id since the last restock. */
+  sold: Record<string, number>
+  /** Items the shop bought from the party, now for sale (qty is a number in text, like inventory). */
+  extra: ShopItem[]
+  updatedAt: number
+}
+
+export type ShopStatePatch = Partial<Pick<ShopStateRecord, 'attitudePct' | 'buyPct' | 'restockDays'>>
+
+export const TRADE_KINDS = ['buy', 'sell'] as const
+export type TradeKind = (typeof TRADE_KINDS)[number]
+
+/** One purchase or sale, kept so it can be shown and undone. */
+export interface ShopTransactionRecord {
+  id: string
+  campaignId: string
+  shopId: string
+  kind: TradeKind
+  /** Inventory or extra item id (buy); null for sales. */
+  itemId: string | null
+  itemName: string
+  qty: number
+  /** Total price in copper. */
+  totalCp: number
+  /** Character whose purse paid or received; null = party stash. */
+  characterId: string | null
+  /** Signed change applied to the purse, so undo restores the exact coins. */
+  coins: Coins
+  /** Loot row created or changed by the trade. */
+  lootItemId: string | null
+  /** The loot row before a sale (to restore it on undo). */
+  lootSnapshot: LootItemRecord | null
+  gameTime: number | null
+  undone: boolean
+  createdAt: number
+}
+
+export interface ShopBuyInput {
+  shopId: string
+  itemId: string
+  qty: number
+  /** Agreed price per item in copper (after attitude and haggling). */
+  unitCp: number
+  /** Paying character; null = party stash. */
+  characterId: string | null
+}
+
+export interface ShopSellInput {
+  shopId: string
+  lootItemId: string
+  qty: number
+  /** Agreed price per item in copper. */
+  unitCp: number
+}
+
+/** Everything a trade changed, for the renderer's stores. */
+export interface ShopTradeResult {
+  state: ShopStateRecord
+  transaction: ShopTransactionRecord
+  /** Characters whose coins changed. */
+  characters: CharacterRecord[]
+  /** New party stash when it changed. */
+  stashCoins: Coins | null
+  loot: { upserted: LootItemRecord[]; removed: string[] }
+}

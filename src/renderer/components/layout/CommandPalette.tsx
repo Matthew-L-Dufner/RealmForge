@@ -21,6 +21,7 @@ import {
   BookMarked,
   Clock,
   NotebookPen,
+  Store,
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -67,6 +68,8 @@ export function CommandPalette() {
   const session = useWorld((s) => s.session)
   const entities = useEntities()
   const tables = useTables((s) => s.items)
+  const wikiPages = useWiki((s) => s.items)
+  const shops = useMemo(() => wikiPages.filter((p) => p.type === 'shop'), [wikiPages])
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -206,6 +209,15 @@ export function CommandPalette() {
         icon: MonitorPlay,
         run: () => void window.api.playerView.open()
       },
+      ...(session?.activeCampaignId
+        ? shops.map((p) => ({
+            id: `shop:${p.id}`,
+            label: `Trade at ${p.title}`,
+            group: 'Shops',
+            icon: Store,
+            run: () => openDrawer({ kind: 'shop', shopId: p.id })
+          }))
+        : []),
       { id: 'reference', label: 'Rules quick reference', group: 'Tools', icon: BookMarked, run: () => openDrawer({ kind: 'reference' }) },
       ...RULE_SECTIONS.map((r) => ({
         id: `reference:${r.id}`,
@@ -291,7 +303,7 @@ export function CommandPalette() {
       }
     ]
     return list
-  }, [maps, tables, session, setPage, openDrawer, toggleNav])
+  }, [maps, tables, shops, session, setPage, openDrawer, toggleNav])
 
   const results = useMemo(() => {
     const q = query.trim()

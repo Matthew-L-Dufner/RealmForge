@@ -1,3 +1,4 @@
+import { ShopCounterDrawer } from './components/shops/ShopCounterDrawer'
 import { useEffect } from 'react'
 import { DiceTray } from './components/dice/DiceTray'
 import { CommandPalette } from './components/layout/CommandPalette'
@@ -80,6 +81,7 @@ function Shell() {
           {drawer?.kind === 'tables' && <TableRollerDrawer />}
           {drawer?.kind === 'playerView' && <PlayerViewDrawer />}
           {drawer?.kind === 'reference' && <QuickReferenceDrawer key={`${drawer.section ?? ''}:${drawer.query ?? ''}`} section={drawer.section} query={drawer.query} />}
+          {drawer?.kind === 'shop' && <ShopCounterDrawer key={drawer.shopId} shopId={drawer.shopId} />}
           {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>
       </div>

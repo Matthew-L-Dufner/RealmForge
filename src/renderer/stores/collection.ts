@@ -18,6 +18,8 @@ export interface CollectionState<R extends { id: string }, C, P extends object> 
   remove(id: string): Promise<boolean>
   /** Replaces/inserts a record returned by Main (e.g. after duplicate). */
   upsert(record: R): void
+  /** Drops a record Main already deleted. */
+  drop(id: string): void
   flush(): Promise<void>
 }
 
@@ -102,6 +104,11 @@ export function createCollectionStore<R extends { id: string }, C, P extends obj
     upsert: (record) => {
       const exists = get().items.some((i) => i.id === record.id)
       set({ items: sorted(exists ? get().items.map((i) => (i.id === record.id ? record : i)) : [...get().items, record]) })
+    },
+
+    drop: (id) => {
+      saver.cancel(id)
+      set({ items: get().items.filter((i) => i.id !== id), selectedId: get().selectedId === id ? null : get().selectedId })
     },
 
     flush: () => saver.flush()

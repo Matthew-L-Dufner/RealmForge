@@ -22,6 +22,30 @@ export function registerPlayIpc(ctx: MainContext): void {
   handle('tables:update', (_e, id, patch) => repo.updateRandomTable(connection.db, id, patch))
   handle('tables:delete', (_e, id) => repo.deleteRandomTable(connection.db, id))
 
+  const gameTime = (campaignId: string) => repo.getCampaign(connection.db, campaignId)?.gameTime ?? null
+  handle('shops:state', (_e, shopId) => {
+    const c = requireCampaign()
+    return repo.getShopState(connection.db, c, shopId, gameTime(c))
+  })
+  handle('shops:update', (_e, shopId, patch) => {
+    const c = requireCampaign()
+    return repo.updateShopState(connection.db, c, shopId, patch, gameTime(c))
+  })
+  handle('shops:restock', (_e, shopId) => {
+    const c = requireCampaign()
+    return repo.restockShop(connection.db, c, shopId, gameTime(c))
+  })
+  handle('shops:transactions', (_e, shopId) => repo.listShopTransactions(connection.db, requireCampaign(), shopId))
+  handle('shops:buy', (_e, input) => {
+    const c = requireCampaign()
+    return repo.shopBuy(connection.db, c, input, gameTime(c))
+  })
+  handle('shops:sell', (_e, input) => {
+    const c = requireCampaign()
+    return repo.shopSell(connection.db, c, input, gameTime(c))
+  })
+  handle('shops:undo', (_e, id) => repo.undoShopTransaction(connection.db, requireCampaign(), id))
+
   handle('loot:list', () => repo.listLootItems(connection.db, requireCampaign()))
   handle('loot:create', (_e, input) => repo.createLootItem(connection.db, requireCampaign(), input))
   handle('loot:update', (_e, id, patch) => repo.updateLootItem(connection.db, id, patch))

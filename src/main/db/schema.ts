@@ -3,6 +3,9 @@ import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm
 import type { CalendarConfig } from '../../shared/calendar'
 import type {
   Coins,
+  LootItemRecord,
+  ShopItem,
+  TradeKind,
   FogShape,
   HandoutKind,
   LogKind,
@@ -436,4 +439,54 @@ export const sessionLog = sqliteTable(
     text: text('text').notNull()
   },
   (t) => [index('session_log_session_idx').on(t.sessionId, t.at)]
+)
+
+/* ------------------------------ Phase 5 ------------------------------ */
+
+/** Campaign state of a shop (a `shop` wiki page): stock sold, prices, restocking, items bought from the party. */
+export const shopStates = sqliteTable(
+  'shop_states',
+  {
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    shopId: text('shop_id')
+      .notNull()
+      .references(() => wikiPages.id, { onDelete: 'cascade' }),
+    attitudePct: integer('attitude_pct').notNull().default(100),
+    buyPct: integer('buy_pct').notNull().default(50),
+    restockDays: integer('restock_days').notNull().default(0),
+    lastRestock: integer('last_restock'),
+    sold: text('sold', { mode: 'json' }).$type<Record<string, number>>().notNull().default(sql`'{}'`),
+    extra: text('extra', { mode: 'json' }).$type<ShopItem[]>().notNull().default(sql`'[]'`),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.shopId] })]
+)
+
+/** Purchases and sales at shops, newest last; undo marks a row undone. */
+export const shopTransactions = sqliteTable(
+  'shop_transactions',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    shopId: text('shop_id')
+      .notNull()
+      .references(() => wikiPages.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<TradeKind>().notNull(),
+    itemId: text('item_id'),
+    itemName: text('item_name').notNull(),
+    qty: integer('qty').notNull(),
+    totalCp: integer('total_cp').notNull(),
+    characterId: text('character_id').references(() => characters.id, { onDelete: 'set null' }),
+    coins: text('coins', { mode: 'json' }).$type<Coins>().notNull(),
+    lootItemId: text('loot_item_id'),
+    lootSnapshot: text('loot_snapshot', { mode: 'json' }).$type<LootItemRecord | null>(),
+    gameTime: integer('game_time'),
+    undone: integer('undone', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('shop_transactions_shop_idx').on(t.campaignId, t.shopId)]
 )

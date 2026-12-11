@@ -1,8 +1,8 @@
 /** Pure treasure & XP helpers (no DOM/React): coins, splitting, attunement and level thresholds. */
 import { COIN_KINDS, emptyCoins, type CoinKind, type Coins, type LootItemRecord } from '@shared/domain'
+import { COIN_CP, coinsToCp } from '@shared/economy'
 
-/** Value of each coin in copper. */
-export const COIN_CP: Record<CoinKind, number> = { pp: 1000, gp: 100, ep: 50, sp: 10, cp: 1 }
+export { COIN_CP, coinsToCp }
 
 export const COIN_META: Record<CoinKind, { label: string; color: string }> = {
   pp: { label: 'Platinum', color: '#c8d3e6' },
@@ -10,10 +10,6 @@ export const COIN_META: Record<CoinKind, { label: string; color: string }> = {
   ep: { label: 'Electrum', color: '#9fc6b8' },
   sp: { label: 'Silver', color: '#aeb4c2' },
   cp: { label: 'Copper', color: '#d08a57' }
-}
-
-export function coinsToCp(c: Coins): number {
-  return COIN_KINDS.reduce((sum, k) => sum + (c[k] ?? 0) * COIN_CP[k], 0)
 }
 
 export function coinsToGp(c: Coins): number {

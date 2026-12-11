@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) and 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) are complete.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) and 5 (Shops & economy) are complete. Phases 6–10 are planned in `PRD.md`.
 
 ---
 
@@ -57,6 +57,7 @@ realmforge/
 │   │   ├── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
 │   │   ├── importBundle.ts      # .rforge.json bundle types, normalizeBundle (validation), mergeBundles
 │   │   ├── markdown.ts          # light markdown → TipTap doc (bundle content/notes, [[links]])
+│   │   ├── economy.ts           # coins ↔ copper, price parsing, paying with change, shop pricing/haggle/stock/restock
 │   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates, formatting
 │   │   ├── playerView.ts        # PlayerFrame: the player-safe data the Player View window renders
 │   │   └── bundleGuide.ts       # Claude chat prompt, API system prompt + JSON schema for bundles
@@ -64,12 +65,13 @@ realmforge/
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
 │   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
 │   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait),
-│   │   │                        # play.ts (encounters/tables/loot/xp), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
+│   │   │                        # play.ts (encounters/tables/loot/xp/shops), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
 │   │   ├── db/
 │   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
 │   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links,
 │   │   │   │                    #   encounters, random_tables, loot_items, xp_awards,
-│   │   │                    #   map_states, handouts, calendar_events, sessions, session_log)
+│   │   │                    #   map_states, handouts, calendar_events, sessions, session_log,
+│   │   │                    #   shop_states, shop_transactions)
 │   │   │   ├── client.ts        # Single active connection (ConnectionManager)
 │   │   │   ├── migrate.ts       # Bundled-SQL migration runner
 │   │   │   ├── repo.ts          # All queries; take `db` as a parameter (unit-testable)
@@ -95,13 +97,14 @@ realmforge/
 │   │   │                        #   collection.ts (factory) → codexStores (useWiki/useCreatures/useQuests/useParty/
 │   │   │                        #   useEncounters/useTables/useLoot/useXpLog), tableRollStore,
 │   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow),
-│   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession)
+│   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession),
+│   │   │                        #   shopStore (shop counter: trades applied from Main's results)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview,
-│   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference
+│   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,import,playerView,reference}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,import,playerView,reference}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
 │   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
@@ -162,6 +165,11 @@ realmforge/
 ### Calendar & sessions
 * In-game time is whole minutes since year 0 in `campaigns.game_time`; the calendar config is JSON in `campaigns.calendar` (null = Harptos). Change time with `advanceTime()` / `setGameTime()` (`stores/gameClock.ts`), never by patching the campaign directly, so the live session log stays complete.
 * Only one session per campaign is `live` (`updateSession` ends the others). Use `logToLiveSession(kind, text)` for automatic log entries (combat start/end, XP, quest status, time); it is a no-op when no session is live.
+
+### Shops & economy
+* A shop is a wiki page of type `shop`; its `data.inventory` is the world's base stock and list prices (free text such as "50 gp", read with `parsePriceCp`). Per-campaign stock (`sold` counts), shopkeeper attitude, buy rate, restock period and items bought from the party (`extra`) live in `shop_states` (campaign + shop). Trades go in `shop_transactions`.
+* Trades run in Main (`shopBuy` / `shopSell` / `undoShopTransaction` in `repo.ts`), each in one transaction that moves coins (stash or a character's purse), loot rows and stock together. Each trade stores the signed coin change (and a loot snapshot when selling) so it can be undone exactly. The renderer flushes pending party, loot and campaign saves before a trade, then applies the returned records without saving them again (`useShopCounter`).
+* Restock is lazy: `getShopState` with the current game time resets `sold` when `restockDays` have passed. Coin math lives in `shared/economy.ts`; `lib/loot.ts` re-exports `COIN_CP`/`coinsToCp` from it.
 
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.

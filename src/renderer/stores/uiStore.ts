@@ -12,6 +12,8 @@ export type DrawerState =
   | { kind: 'playerView' }
   /** DM quick reference (rules summaries), optionally scrolled to a section or searched. */
   | { kind: 'reference'; section?: string; query?: string }
+  /** Shop counter: buy, sell and haggle at a shop wiki page. */
+  | { kind: 'shop'; shopId: string }
   /** A wiki page / NPC / quest / PC opened over the current page (e.g. from a [[link]]). */
   | { kind: 'entity'; ref: EntityRef }
   | null
