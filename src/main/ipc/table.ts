@@ -1,0 +1,129 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { BrowserWindow, dialog } from 'electron'
+import { isPlayerFrame } from '../../shared/playerView'
+import { connection } from '../db/client'
+import * as repo from '../db/repo'
+import { deleteAssetFile, importAssetFile } from '../services/assetStore'
+import { detectImageFormat } from '../services/imageInfo'
+import { handle } from './handle'
+import type { MainContext } from './context'
+
+const HANDOUT_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
+const MAX_HANDOUT_BYTES = 60 * 1024 * 1024
+
+/** Throws unless `file` is an absolute path to a PNG/JPEG/WebP/GIF image of a sane size. */
+export function checkHandoutImage(file: string): void {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('Expected an absolute file path')
+  const stat = fs.statSync(file)
+  if (!stat.isFile()) throw new Error(`${path.basename(file)} is not a file`)
+  if (stat.size > MAX_HANDOUT_BYTES) throw new Error(`${path.basename(file)} is larger than 60 MB`)
+  const fd = fs.openSync(file, 'r')
+  try {
+    const head = Buffer.alloc(64)
+    fs.readSync(fd, head, 0, 64, 0)
+    const format = detectImageFormat(head)
+    if (!format || format === 'svg') throw new Error(`${path.basename(file)} is not a PNG, JPEG, WebP or GIF image`)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+const titleFromFile = (file: string) =>
+  path
+    .basename(file, path.extname(file))
+    .replace(/[_-]+/g, ' ')
+    .trim() || 'Handout'
+
+/** Player View relay, fog of war, handouts, calendar and sessions (Phase 4). */
+export function registerTableIpc(ctx: MainContext): void {
+  const { worlds } = ctx
+  const requireCampaign = () => {
+    const id = worlds.activeCampaignId
+    if (!id) throw new Error('No campaign is open')
+    return id
+  }
+
+  /* ----------------------------- Player View ----------------------------- */
+
+  handle('playerView:isOpen', () => ctx.isPlayerViewOpen())
+  handle('playerView:publish', (_e, frame) => {
+    if (!isPlayerFrame(frame)) throw new Error('Invalid Player View frame')
+    ctx.publishPlayerFrame(frame)
+  })
+  handle('playerView:current', () => ctx.playerFrame())
+  handle('playerView:toggleFullscreen', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    if (win) win.setFullScreen(!win.isFullScreen())
+  })
+
+  /* ------------------------------ Map state ------------------------------ */
+
+  handle('mapState:get', (_e, mapId) => repo.getMapState(connection.db, requireCampaign(), mapId))
+  handle('mapState:update', (_e, mapId, patch) => repo.updateMapState(connection.db, requireCampaign(), mapId, patch))
+
+  /* ------------------------------- Handouts ------------------------------ */
+
+  handle('handouts:list', () => repo.listHandouts(connection.db, worlds.activeCampaignId))
+  handle('handouts:create', (_e, input) => repo.createHandout(connection.db, input))
+  handle('handouts:update', (_e, id, patch) => repo.updateHandout(connection.db, id, patch))
+  handle('handouts:delete', (_e, id) => {
+    const removed = repo.deleteHandout(connection.db, id)
+    if (removed?.imagePath) deleteAssetFile(worlds.requireDir(), removed.imagePath)
+  })
+  handle('handouts:chooseImage', async (e, id) => {
+    const dir = worlds.requireDir()
+    const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Choose Handout Image',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: HANDOUT_IMAGE_EXTENSIONS }]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    const src = res.filePaths[0]
+    if (res.canceled || !src) return null
+    checkHandoutImage(src)
+    const prev = repo.getHandout(connection.db, id)
+    if (!prev) throw new Error('Handout not found')
+    const rel = importAssetFile(dir, src, 'handouts')
+    const updated = repo.setHandoutImage(connection.db, id, rel)
+    if (prev.imagePath) deleteAssetFile(dir, prev.imagePath)
+    return updated
+  })
+  handle('handouts:importPaths', (_e, paths) => {
+    const dir = worlds.requireDir()
+    if (!Array.isArray(paths)) throw new Error('Expected a list of files')
+    const created = []
+    for (const file of paths.slice(0, 50)) {
+      checkHandoutImage(file)
+      const rel = importAssetFile(dir, file, 'handouts')
+      created.push(
+        repo.createHandout(connection.db, {
+          title: titleFromFile(file),
+          kind: 'image',
+          imagePath: rel,
+          campaignId: worlds.activeCampaignId
+        })
+      )
+    }
+    return created
+  })
+
+  /* ------------------------------- Calendar ------------------------------ */
+
+  handle('calendarEvents:list', () => repo.listCalendarEvents(connection.db, requireCampaign()))
+  handle('calendarEvents:create', (_e, input) => repo.createCalendarEvent(connection.db, requireCampaign(), input))
+  handle('calendarEvents:update', (_e, id, patch) => repo.updateCalendarEvent(connection.db, id, patch))
+  handle('calendarEvents:delete', (_e, id) => repo.deleteCalendarEvent(connection.db, id))
+
+  /* ------------------------------- Sessions ------------------------------ */
+
+  handle('sessions:list', () => repo.listSessions(connection.db, requireCampaign()))
+  handle('sessions:create', (_e, input) => repo.createSession(connection.db, requireCampaign(), input))
+  handle('sessions:update', (_e, id, patch) => repo.updateSession(connection.db, id, patch))
+  handle('sessions:delete', (_e, id) => repo.deleteSession(connection.db, id))
+  handle('sessionLog:list', (_e, sessionId) => repo.listSessionLog(connection.db, sessionId))
+  handle('sessionLog:add', (_e, input) => repo.addSessionLog(connection.db, input))
+  handle('sessionLog:update', (_e, id, patch) => repo.updateSessionLog(connection.db, id, patch))
+  handle('sessionLog:delete', (_e, id) => repo.deleteSessionLog(connection.db, id))
+}

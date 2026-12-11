@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
 import { connection } from '../db/client'
+import { deleteAssetFile } from './assetStore'
 import * as repo from '../db/repo'
 import { ASSET_FOLDERS } from './assetStore'
 
@@ -170,8 +171,11 @@ export class WorldManager {
   }
 
   deleteCampaign(id: string): WorldSession {
-    this.requireDir()
+    const dir = this.requireDir()
+    // The campaign's own handout images go with it (rows cascade with the campaign).
+    const images = repo.campaignHandoutImages(connection.db, id)
     repo.deleteCampaign(connection.db, id)
+    for (const rel of images) deleteAssetFile(dir, rel)
     if (this.activeCampaign === id) this.activeCampaign = null
     const session = this.session()!
     // Forget it as the "resume" target for this world.

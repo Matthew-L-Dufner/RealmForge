@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks) and 3 (Combat, Random Tables, Loot & XP, encounter zones) are complete. Next is Phase 4 (Player View sync, Calendar, Session logger, Quick-reference).
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) and 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) are complete.
 
 ---
 
@@ -57,16 +57,19 @@ realmforge/
 │   │   ├── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
 │   │   ├── importBundle.ts      # .rforge.json bundle types, normalizeBundle (validation), mergeBundles
 │   │   ├── markdown.ts          # light markdown → TipTap doc (bundle content/notes, [[links]])
+│   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates, formatting
+│   │   ├── playerView.ts        # PlayerFrame: the player-safe data the Player View window renders
 │   │   └── bundleGuide.ts       # Claude chat prompt, API system prompt + JSON schema for bundles
 │   ├── main/                    # Electron Main (Node.js)
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
 │   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
 │   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait),
-│   │   │                        # play.ts (encounters/tables/loot/xp), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
+│   │   │                        # play.ts (encounters/tables/loot/xp), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
 │   │   ├── db/
 │   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
 │   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links,
-│   │   │   │                    #   encounters, random_tables, loot_items, xp_awards)
+│   │   │   │                    #   encounters, random_tables, loot_items, xp_awards,
+│   │   │                    #   map_states, handouts, calendar_events, sessions, session_log)
 │   │   │   ├── client.ts        # Single active connection (ConnectionManager)
 │   │   │   ├── migrate.ts       # Bundled-SQL migration runner
 │   │   │   ├── repo.ts          # All queries; take `db` as a parameter (unit-testable)
@@ -91,15 +94,17 @@ realmforge/
 │   │   ├── stores/              # zustand: uiStore, worldStore, mapStore, diceStore, srdStore,
 │   │   │                        #   collection.ts (factory) → codexStores (useWiki/useCreatures/useQuests/useParty/
 │   │   │                        #   useEncounters/useTables/useLoot/useXpLog), tableRollStore,
-│   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow)
+│   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow),
+│   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
-│   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview
+│   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview,
+│   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,import}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,import,playerView,reference}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
-│   │                            #   CombatPage, TablesPage, LootPage, SettingsPage
-│   └── player-view/             # Second window (stub until the Player View phase)
+│   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, SettingsPage
+│   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
 ├── scripts/build-srd.mjs        # Regenerates src/renderer/data/srd-*.json from 5e-bits/5e-database
 └── tests/                       # Vitest
 ```
@@ -148,6 +153,16 @@ realmforge/
 * Collections loaded over IPC use `createCollectionStore()` (optimistic update + debounced save). `worldStore` loads/resets/flushes them via `loadCodex`/`resetCodex`/`flushCodex`.
 * **SRD data** is bundled JSON (lazy-loaded chunk, never fetched at runtime). Keep the CC-BY-4.0 attribution in `data/SRD-NOTICE.md` and the Settings › Licenses section.
 
+### Player View
+* The player window never reads the database. The DM window builds a **player-safe** `PlayerFrame` with `buildPlayerFrame()` (`renderer/lib/playerFrame.ts`, unit-tested) and `PlayerViewSync` publishes it (debounced ~80 ms) through `playerView:publish`; Main keeps the latest frame and forwards it as `playerView:frame`. Main sends `playerView:status` when the window opens or closes.
+* Anything DM-only is filtered in `buildPlayerFrame`: pins that aren't `playerVisible` or sit under fog, hidden combatants, monster HP (players get `healthOf()` descriptions), notes. When you add data to the frame, add a test that DM-only fields stay out.
+* Fog of war is an ordered list of `FogShape` edits over a fully fogged map (`reveal` cuts with `destination-out` in its own Konva layer, `hide` paints back). It lives in `map_states` per campaign + map with the party token. `addFogShape` collapses whole-map edits; the DM sees fog at 50 %, players opaque.
+* Handout images are copied into `handouts/` (checked to be real PNG/JPEG/WebP/GIF, no SVG). A handout is world-scoped unless `campaign_id` is set.
+
+### Calendar & sessions
+* In-game time is whole minutes since year 0 in `campaigns.game_time`; the calendar config is JSON in `campaigns.calendar` (null = Harptos). Change time with `advanceTime()` / `setGameTime()` (`stores/gameClock.ts`), never by patching the campaign directly, so the live session log stays complete.
+* Only one session per campaign is `live` (`updateSession` ends the others). Use `logToLiveSession(kind, text)` for automatic log entries (combat start/end, XP, quest status, time); it is a no-op when no session is live.
+
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.
 * `worldStore` flushes pending saves (`useMaps.getState().flushAll()`) before switching campaigns or worlds; do the same for any new store with a debounced saver.
@@ -160,7 +175,7 @@ realmforge/
 ### UI & UX
 * **Dark mode first:** tokens in `index.css` (`--color-background #0f1117`, `--color-card #1a1d27`, amber `--color-primary #f5b544`). Use token classes (`bg-card`, `text-muted-foreground`, `border-border`, `text-primary`), not raw hex, in components.
 * **Non-destructive navigation:** details open in the right-hand `SlideOverDrawer` (`uiStore.drawer`) over the current page. The Maps page stays mounted (hidden) when switching pages, so zoom/pan survive.
-* **Keyboard:** `Ctrl+K` command palette (also rolls dice expressions), `Esc` closes drawers. Combat: `N` next turn, `B` back. Map tools: `V` select, `P` pin, `R` ruler, `C` calibrate, `Z` encounter zone (click points; Enter, double-click or the first point closes it; right-click undoes a point), `G` grid panel, `W` VTT walls, `F` fit, `+`/`-` zoom. Map-local `Esc` (clear ruler / zone draft) is handled in the capture phase before the global handler.
+* **Keyboard:** `Ctrl+K` command palette (also rolls dice expressions), `Esc` closes drawers. Combat: `N` next turn, `B` back. Map tools: `V` select, `P` pin, `R` ruler, `C` calibrate, `Z` encounter zone (click points; Enter, double-click or the first point closes it; right-click undoes a point), `G` grid panel, `W` VTT walls, `O` fog of war (`1` box, `2` brush, `3` polygon, `Alt` inverts reveal/hide, `Ctrl+Z` undo), `T` place the party token, `F` fit, `+`/`-` zoom. Player View window: double-click or `F11` full screen, `Esc` leaves it. Map-local `Esc` (clear ruler / zone draft) is handled in the capture phase before the global handler.
 
 ---
 

@@ -7,6 +7,8 @@ import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
+import type { CalendarConfig } from './calendar'
+export type { CalendarConfig } from './calendar'
 
 export type GridType = 'none' | 'square' | 'hex'
 
@@ -39,12 +41,16 @@ export interface CampaignInfo {
   xpMode: XpMode
   /** Coins in the party's shared stash. */
   stashCoins: Coins
+  /** In-game calendar; null = Calendar of Harptos. */
+  calendar: CalendarConfig | null
+  /** In-game time in minutes since the calendar's year 0; null = the calendar's start date. */
+  gameTime: number | null
   lastOpenedAt: number | null
   createdAt: number
   updatedAt: number
 }
 
-export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins'>>
+export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime'>>
 
 /** Everything the renderer needs about the open world. */
 export interface WorldSession {
@@ -551,3 +557,127 @@ export interface RandomTableRecord {
 type TableEditable = 'name' | 'folder' | 'description' | 'dice' | 'entries'
 export type RandomTableCreate = Pick<RandomTableRecord, 'name'> & Partial<Pick<RandomTableRecord, TableEditable>>
 export type RandomTablePatch = Partial<Pick<RandomTableRecord, TableEditable>>
+
+/* ----------------------------- Fog of war ----------------------------- */
+
+/**
+ * One fog edit, applied in order over a fully fogged map: `reveal` cuts the shape out of the fog,
+ * `hide` paints it back. Rect: [x, y, w, h]. Poly: flat [x1, y1, …]. Stroke: a brush path of
+ * width 2 × `radius`.
+ */
+export interface FogShape {
+  mode: 'reveal' | 'hide'
+  type: 'rect' | 'poly' | 'stroke'
+  points: number[]
+  radius?: number
+}
+
+/** Campaign state of one map: fog of war and the party token. */
+export interface MapStateRecord {
+  mapId: string
+  campaignId: string
+  fogEnabled: boolean
+  fog: FogShape[]
+  /** Party token position in map pixels; null = not placed. */
+  partyX: number | null
+  partyY: number | null
+  updatedAt: number
+}
+
+export type MapStatePatch = Partial<Pick<MapStateRecord, 'fogEnabled' | 'fog' | 'partyX' | 'partyY'>>
+
+/* ------------------------------- Handouts ------------------------------- */
+
+export const HANDOUT_KINDS = ['image', 'text'] as const
+export type HandoutKind = (typeof HANDOUT_KINDS)[number]
+
+/** Something to show the players: a picture (letter, portrait, item) or a text. Scoped like pins. */
+export interface HandoutRecord {
+  id: string
+  worldId: string
+  /** null = shared by every campaign in the world. */
+  campaignId: string | null
+  title: string
+  kind: HandoutKind
+  /** Image in the world folder (`handouts/<uuid>.png`). */
+  imagePath: string | null
+  /** Text shown to the players (text handouts, or a caption). */
+  text: string
+  /** DM-only notes. */
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type HandoutEditable = 'title' | 'kind' | 'text' | 'notes' | 'campaignId' | 'sortOrder'
+export type HandoutCreate = Pick<HandoutRecord, 'title' | 'kind'> & Partial<Pick<HandoutRecord, HandoutEditable>>
+export type HandoutPatch = Partial<Pick<HandoutRecord, HandoutEditable>>
+
+/* ------------------------------- Calendar ------------------------------- */
+
+/** Campaign content: something that happens on a day of the in-game calendar. */
+export interface CalendarEventRecord {
+  id: string
+  campaignId: string
+  title: string
+  /** Absolute day number (minutes / 1440). */
+  day: number
+  /** Repeats every year on the same month and day (holidays, birthdays). */
+  yearly: boolean
+  notes: string
+  createdAt: number
+  updatedAt: number
+}
+
+type CalendarEventEditable = 'title' | 'day' | 'yearly' | 'notes'
+export type CalendarEventCreate = Pick<CalendarEventRecord, 'title' | 'day'> & Partial<Pick<CalendarEventRecord, CalendarEventEditable>>
+export type CalendarEventPatch = Partial<Pick<CalendarEventRecord, CalendarEventEditable>>
+
+/* ------------------------------- Sessions ------------------------------- */
+
+export const SESSION_STATUSES = ['planned', 'live', 'done'] as const
+export type SessionStatus = (typeof SESSION_STATUSES)[number]
+
+/** Campaign content: one game session, with its prep notes and a live log. */
+export interface SessionRecord {
+  id: string
+  campaignId: string
+  number: number
+  title: string
+  status: SessionStatus
+  /** Real-world date it was (or will be) played, YYYY-MM-DD; '' = not set. */
+  playedOn: string
+  prep: RichDoc
+  recap: RichDoc
+  /** Real time (ms) the session was started / ended. */
+  startedAt: number | null
+  endedAt: number | null
+  /** In-game time at the start / end. */
+  gameStart: number | null
+  gameEnd: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+type SessionEditable = 'number' | 'title' | 'status' | 'playedOn' | 'prep' | 'recap' | 'startedAt' | 'endedAt' | 'gameStart' | 'gameEnd'
+export type SessionCreate = Partial<Pick<SessionRecord, SessionEditable>>
+export type SessionPatch = Partial<Pick<SessionRecord, SessionEditable>>
+
+export const LOG_KINDS = ['note', 'combat', 'xp', 'quest', 'loot', 'time', 'roll'] as const
+export type LogKind = (typeof LOG_KINDS)[number]
+
+export interface SessionLogRecord {
+  id: string
+  sessionId: string
+  campaignId: string
+  /** Real time (ms). */
+  at: number
+  /** In-game time when it was logged. */
+  gameTime: number | null
+  kind: LogKind
+  text: string
+}
+
+export type SessionLogCreate = Pick<SessionLogRecord, 'sessionId' | 'kind' | 'text'> & Partial<Pick<SessionLogRecord, 'gameTime'>>
+export type SessionLogPatch = Partial<Pick<SessionLogRecord, 'text' | 'kind'>>

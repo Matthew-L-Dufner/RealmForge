@@ -1,6 +1,7 @@
 import { Award } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParty, useXpLog } from '../../stores/codexStores'
+import { logToLiveSession } from '../../stores/sessionLogStore'
 import { useUi } from '../../stores/uiStore'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
@@ -42,6 +43,7 @@ export function AwardXpDialog({
   const submit = async () => {
     const res = await award({ amount, reason, recipientIds: [...chosen], encounterId: encounterId ?? null })
     if (res) {
+      logToLiveSession('xp', `${res.amount.toLocaleString()} XP${res.reason ? ` for ${res.reason}` : ''} (${res.each.toLocaleString()} each)`)
       useUi.getState().toast(`Awarded ${res.each.toLocaleString()} XP to ${res.recipientIds.length} character${res.recipientIds.length === 1 ? '' : 's'}`, 'success')
       onOpenChange(false)
     }

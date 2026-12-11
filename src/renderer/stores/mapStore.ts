@@ -3,12 +3,13 @@ import type { MapPatch, MapRecord, PinCategory, PinPatch, PinRecord, ZonePatch, 
 import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
+import type { FogBrush } from '../lib/fog'
 import type { Vec } from '../lib/mapMath'
 import { errorMessage } from '../lib/utils'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
-export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone'
+export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party'
 
 export interface ViewState {
   scale: number
@@ -33,6 +34,10 @@ interface MapState {
   showWalls: boolean
   /** Remembered zoom/pan per map for the session. */
   views: Record<string, ViewState>
+  /** Fog tool options. `fogRadius` is in screen pixels. */
+  fogMode: 'reveal' | 'hide'
+  fogBrush: FogBrush
+  fogRadius: number
 
   load(): Promise<void>
   reset(): void
@@ -46,6 +51,7 @@ interface MapState {
   setNewPinCategory(category: PinCategory): void
   toggleWalls(): void
   setView(mapId: string, view: ViewState): void
+  setFogOptions(patch: Partial<Pick<MapState, 'fogMode' | 'fogBrush' | 'fogRadius'>>): void
 
   createPin(x: number, y: number): Promise<PinRecord | null>
   /** Optimistic update; `immediate` bypasses the debounce (e.g. drag end). */
@@ -77,6 +83,9 @@ export const useMaps = create<MapState>((set, get) => {
     newPinCategory: 'location',
     showWalls: false,
     views: {},
+    fogMode: 'reveal',
+    fogBrush: 'rect',
+    fogRadius: 40,
 
     load: async () => {
       const maps = await window.api.maps.list()
@@ -146,6 +155,7 @@ export const useMaps = create<MapState>((set, get) => {
     setNewPinCategory: (newPinCategory) => set({ newPinCategory }),
     toggleWalls: () => set({ showWalls: !get().showWalls }),
     setView: (mapId, view) => set({ views: { ...get().views, [mapId]: view } }),
+    setFogOptions: (patch) => set(patch),
 
     createPin: async (x, y) => {
       const mapId = get().activeMapId

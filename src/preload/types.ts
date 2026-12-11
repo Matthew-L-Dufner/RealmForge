@@ -7,7 +7,22 @@
  *   3. Expose it on the matching domain in `src/preload/index.ts`.
  */
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
+import type { PlayerFrame } from '../shared/playerView'
 import type {
+  CalendarEventCreate,
+  CalendarEventPatch,
+  CalendarEventRecord,
+  HandoutCreate,
+  HandoutPatch,
+  HandoutRecord,
+  MapStatePatch,
+  MapStateRecord,
+  SessionCreate,
+  SessionLogCreate,
+  SessionLogPatch,
+  SessionLogRecord,
+  SessionPatch,
+  SessionRecord,
   Backlink,
   CampaignInfo,
   CampaignPatch,
@@ -120,6 +135,43 @@ export interface IpcContract {
 
   'playerView:open': () => void
   'playerView:close': () => void
+  /** Whether the Player View window is open. */
+  'playerView:isOpen': () => boolean
+  /** DM window → Main: the frame to show; Main forwards it to the Player View. */
+  'playerView:publish': (frame: PlayerFrame) => void
+  /** Player View → Main: the latest frame (on load). */
+  'playerView:current': () => PlayerFrame
+  /** Toggles full screen on the window that calls it. */
+  'playerView:toggleFullscreen': () => void
+
+  /** Fog of war and party token of a map in the active campaign. */
+  'mapState:get': (mapId: string) => MapStateRecord
+  'mapState:update': (mapId: string, patch: MapStatePatch) => MapStateRecord
+
+  /** World handouts plus the active campaign's own. */
+  'handouts:list': () => HandoutRecord[]
+  'handouts:create': (input: HandoutCreate) => HandoutRecord
+  'handouts:update': (id: string, patch: HandoutPatch) => HandoutRecord
+  'handouts:delete': (id: string) => void
+  /** Opens an image picker and copies the image into handouts/; null when cancelled. */
+  'handouts:chooseImage': (id: string) => HandoutRecord | null
+  /** Creates image handouts from dropped files (absolute paths). */
+  'handouts:importPaths': (paths: string[]) => HandoutRecord[]
+
+  'calendarEvents:list': () => CalendarEventRecord[]
+  'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
+  'calendarEvents:update': (id: string, patch: CalendarEventPatch) => CalendarEventRecord
+  'calendarEvents:delete': (id: string) => void
+
+  /** Sessions of the active campaign, newest first. */
+  'sessions:list': () => SessionRecord[]
+  'sessions:create': (input: SessionCreate) => SessionRecord
+  'sessions:update': (id: string, patch: SessionPatch) => SessionRecord
+  'sessions:delete': (id: string) => void
+  'sessionLog:list': (sessionId: string) => SessionLogRecord[]
+  'sessionLog:add': (input: SessionLogCreate) => SessionLogRecord
+  'sessionLog:update': (id: string, patch: SessionLogPatch) => SessionLogRecord
+  'sessionLog:delete': (id: string) => void
 
   'wiki:list': () => WikiPageRecord[]
   'wiki:create': (input: WikiPageCreate) => WikiPageRecord
@@ -269,6 +321,30 @@ export interface RealmForgeApi {
   playerView: {
     open(): Promise<void>
     close(): Promise<void>
+    isOpen(): Promise<boolean>
+    publish(frame: PlayerFrame): Promise<void>
+    current(): Promise<PlayerFrame>
+    toggleFullscreen(): Promise<void>
+    /** Player View window: called with every new frame. Returns an unsubscribe function. */
+    onFrame(cb: (frame: PlayerFrame) => void): () => void
+    /** DM window: called when the Player View window opens or closes. */
+    onStatus(cb: (open: boolean) => void): () => void
+  }
+  mapState: {
+    get(mapId: string): Promise<MapStateRecord>
+    update(mapId: string, patch: MapStatePatch): Promise<MapStateRecord>
+  }
+  handouts: Crud<HandoutRecord, HandoutCreate, HandoutPatch> & {
+    chooseImage(id: string): Promise<HandoutRecord | null>
+    importPaths(paths: string[]): Promise<HandoutRecord[]>
+  }
+  calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
+  sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
+  sessionLog: {
+    list(sessionId: string): Promise<SessionLogRecord[]>
+    add(input: SessionLogCreate): Promise<SessionLogRecord>
+    update(id: string, patch: SessionLogPatch): Promise<SessionLogRecord>
+    delete(id: string): Promise<void>
   }
   wiki: Crud<WikiPageRecord, WikiPageCreate, WikiPagePatch>
   creatures: Crud<CreatureRecord, CreatureCreate, CreaturePatch> & {
@@ -301,6 +377,10 @@ export interface Crud<R, C, P> {
   update(id: string, patch: P): Promise<R>
   delete(id: string): Promise<void>
 }
+
+/** Events Main pushes to windows (not part of the invoke contract). */
+export const PLAYER_FRAME_EVENT = 'playerView:frame'
+export const PLAYER_STATUS_EVENT = 'playerView:status'
 
 /** Builds the `rforge-asset://` URL for a portable world-relative path. */
 export const ASSET_SCHEME = 'rforge-asset'

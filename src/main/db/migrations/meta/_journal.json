@@ -29,6 +29,13 @@
       "when": 1796868754995,
       "tag": "0003_phase3_combat_loot",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796956780045,
+      "tag": "0004_phase4_table",
+      "breakpoints": true
     }
   ]
 }

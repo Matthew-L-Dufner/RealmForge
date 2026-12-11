@@ -18,12 +18,18 @@ import {
   Table2,
   UserPlus,
   UserRoundPlus,
+  BookMarked,
+  Clock,
+  NotebookPen,
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { RULE_SECTIONS } from '../../lib/rulesReference'
+import { advanceTime } from '../../stores/gameClock'
+import { usePlayerView } from '../../stores/playerViewStore'
 import { validateDice } from '../../lib/diceEngine'
 import { cn } from '../../lib/utils'
-import { useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useParty, useQuests, useSessions, useTables, useWiki } from '../../stores/codexStores'
 import { useDice } from '../../stores/diceStore'
 import { openEntity, useEntities } from '../../stores/entityIndex'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
@@ -195,10 +201,62 @@ export function CommandPalette() {
       })),
       {
         id: 'player-view',
-        label: 'Open Player View',
-        group: 'Tools',
+        label: 'Open Player View window',
+        group: 'Player View',
         icon: MonitorPlay,
         run: () => void window.api.playerView.open()
+      },
+      { id: 'reference', label: 'Rules quick reference', group: 'Tools', icon: BookMarked, run: () => openDrawer({ kind: 'reference' }) },
+      ...RULE_SECTIONS.map((r) => ({
+        id: `reference:${r.id}`,
+        label: `Rules: ${r.title}`,
+        group: 'Rules',
+        icon: BookMarked,
+        run: () => openDrawer({ kind: 'reference', section: r.id })
+      })),
+      ...[...new Set(RULE_SECTIONS.find((r) => r.id === 'conditions')!.entries.map((e) => e.name))].map((name) => ({
+        id: `condition:${name}`,
+        label: `Condition: ${name}`,
+        group: 'Rules',
+        icon: BookMarked,
+        run: () => openDrawer({ kind: 'reference', query: name })
+      })),
+      { id: 'player-view-controls', label: 'Player View controls & handouts', group: 'Player View', icon: MonitorPlay, run: () => openDrawer({ kind: 'playerView' }) },
+      { id: 'player-view-map', label: 'Show the map to players', group: 'Player View', icon: MapIcon, run: () => usePlayerView.getState().showMap() },
+      {
+        id: 'player-view-blank',
+        label: 'Blank the Player View',
+        group: 'Player View',
+        icon: MonitorPlay,
+        run: () => usePlayerView.getState().setSettings({ mode: 'blank' })
+      },
+      ...(
+        [
+          ['10 minutes', 10, undefined],
+          ['1 hour', 60, undefined],
+          ['a short rest (1 hour)', 60, 'short rest'],
+          ['a long rest (8 hours)', 480, 'long rest'],
+          ['1 day', 1440, undefined]
+        ] as const
+      ).map(([label, minutes, reason]) => ({
+        id: `time:${label}`,
+        label: `Advance time by ${label}`,
+        group: 'Time',
+        icon: Clock,
+        run: () => advanceTime(minutes, reason)
+      })),
+      {
+        id: 'new-session',
+        label: 'New Session',
+        group: 'Create',
+        icon: NotebookPen,
+        run: async () => {
+          const s = await useSessions.getState().create({ title: '' })
+          if (s) {
+            useSessions.getState().select(s.id)
+            setPage('sessions')
+          }
+        }
       },
       ...(session?.campaigns ?? [])
         .filter((c) => c.id !== session?.activeCampaignId)

@@ -1,7 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { CalendarConfig } from '../../shared/calendar'
 import type {
   Coins,
+  FogShape,
+  HandoutKind,
+  LogKind,
+  SessionStatus,
   Combatant,
   CreatureKind,
   EncounterRules,
@@ -48,6 +53,8 @@ export const campaigns = sqliteTable(
       .$type<Coins>()
       .notNull()
       .default(sql`'{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}'`),
+    calendar: text('calendar', { mode: 'json' }).$type<CalendarConfig>(),
+    gameTime: integer('game_time'),
     ...timestamps
   },
   (t) => [index('campaigns_world_idx').on(t.worldId)]
@@ -332,4 +339,101 @@ export const entityLinks = sqliteTable(
     primaryKey({ columns: [t.fromKind, t.fromId, t.toKind, t.toId] }),
     index('entity_links_to_idx').on(t.toKind, t.toId)
   ]
+)
+
+/* ------------------------------ Phase 4 ------------------------------ */
+
+/** Campaign state of a map: fog of war and the party token (one row per campaign and map). */
+export const mapStates = sqliteTable(
+  'map_states',
+  {
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    mapId: text('map_id')
+      .notNull()
+      .references(() => maps.id, { onDelete: 'cascade' }),
+    fogEnabled: integer('fog_enabled', { mode: 'boolean' }).notNull().default(false),
+    fog: text('fog', { mode: 'json' }).$type<FogShape[]>().notNull().default(sql`'[]'`),
+    partyX: real('party_x'),
+    partyY: real('party_y'),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.mapId] })]
+)
+
+/** Pictures and texts to show the players. `campaign_id` null = shared by the world (like pins). */
+export const handouts = sqliteTable(
+  'handouts',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    kind: text('kind').$type<HandoutKind>().notNull().default('image'),
+    imagePath: text('image_path'),
+    text: text('text').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('handouts_world_idx').on(t.worldId), index('handouts_campaign_idx').on(t.campaignId)]
+)
+
+export const calendarEvents = sqliteTable(
+  'calendar_events',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    day: integer('day').notNull(),
+    yearly: integer('yearly', { mode: 'boolean' }).notNull().default(false),
+    notes: text('notes').notNull().default(''),
+    ...timestamps
+  },
+  (t) => [index('calendar_events_campaign_idx').on(t.campaignId, t.day)]
+)
+
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    title: text('title').notNull().default(''),
+    status: text('status').$type<SessionStatus>().notNull().default('planned'),
+    playedOn: text('played_on').notNull().default(''),
+    prep: text('prep', { mode: 'json' }).$type<RichDoc>(),
+    recap: text('recap', { mode: 'json' }).$type<RichDoc>(),
+    startedAt: integer('started_at'),
+    endedAt: integer('ended_at'),
+    gameStart: integer('game_start'),
+    gameEnd: integer('game_end'),
+    ...timestamps
+  },
+  (t) => [index('sessions_campaign_idx').on(t.campaignId)]
+)
+
+export const sessionLog = sqliteTable(
+  'session_log',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    at: integer('at').notNull(),
+    gameTime: integer('game_time'),
+    kind: text('kind').$type<LogKind>().notNull().default('note'),
+    text: text('text').notNull()
+  },
+  (t) => [index('session_log_session_idx').on(t.sessionId, t.at)]
 )

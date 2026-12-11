@@ -10,6 +10,9 @@ import { PinDetailDrawer } from './components/map/PinDetailDrawer'
 import { ZoneDrawer } from './components/map/ZoneDrawer'
 import { ImportDialog } from './components/import/ImportDialog'
 import { TableRollerDrawer } from './components/tables/TableRollerDrawer'
+import { PlayerViewDrawer } from './components/playerView/PlayerViewDrawer'
+import { QuickReferenceDrawer } from './components/reference/QuickReferenceDrawer'
+import { PlayerViewSync } from './components/playerView/PlayerViewSync'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
 import { LootPage } from './pages/LootPage'
@@ -18,6 +21,8 @@ import { NpcsPage } from './pages/NpcsPage'
 import { PartyPage } from './pages/PartyPage'
 import { QuestsPage } from './pages/QuestsPage'
 import { TablesPage } from './pages/TablesPage'
+import { CalendarPage } from './pages/CalendarPage'
+import { SessionsPage } from './pages/SessionsPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WelcomePage } from './pages/WelcomePage'
@@ -66,15 +71,20 @@ function Shell() {
           {page === 'combat' && <CombatPage />}
           {page === 'loot' && <LootPage />}
           {page === 'tables' && <TablesPage />}
+          {page === 'calendar' && <CalendarPage />}
+          {page === 'sessions' && <SessionsPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}
           {drawer?.kind === 'zone' && <ZoneDrawer key={drawer.zoneId} zoneId={drawer.zoneId} />}
           {drawer?.kind === 'tables' && <TableRollerDrawer />}
+          {drawer?.kind === 'playerView' && <PlayerViewDrawer />}
+          {drawer?.kind === 'reference' && <QuickReferenceDrawer key={`${drawer.section ?? ''}:${drawer.query ?? ''}`} section={drawer.section} query={drawer.query} />}
           {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>
       </div>
       <CommandPalette />
+      <PlayerViewSync />
       <ImportDialog />
       <LinkSuggestMenu />
     </div>

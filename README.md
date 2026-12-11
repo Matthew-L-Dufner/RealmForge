@@ -41,6 +41,11 @@ node node_modules/electron/install.js
 - **Random Tables**: weighted entries on any die, paste import from books or CSV, nested rolls (`{2d6} goblins`, `{@Weather}`), and a table roller drawer reachable from anywhere.
 - **Loot & XP**: a party stash with an even coin splitter, per-character coins, items with owners, value and attunement (3 slots), and XP or milestone levelling. Every XP award is logged and can be undone.
 - **Encounter zones**: draw polygons on a map (`Z`), colour them, link a random table and roll it from the zone.
+- **Fog of war** (`O`): reveal or hide areas with a box, brush or polygon (`1`/`2`/`3`, hold `Alt` to invert, `Ctrl+Z` undo). Fog and the party token (`T`) are saved per campaign and map.
+- **Player View**: a second window for the TV or table screen (double-click or `F11` for full screen). Show the map with opaque fog, player-visible pins and the party token, an image or text handout, or a blank title card. During combat players see the initiative order: exact HP for the party, "Hurt" or "Bloodied" for monsters, and hidden combatants stay hidden. DM notes never leave the DM window.
+- **Calendar**: Calendar of Harptos (festivals, Shieldmeet), Gregorian or a custom calendar. Advance time with one click (10 minutes, an hour, a short or long rest, a day) or type "3h 20m". Add events, deadlines and festivals, with yearly repeats. The date and time show in the top bar and on the Player View.
+- **Sessions**: prep notes, then **Start session** during play. Combat, XP awards, quest status changes and time passing are logged automatically next to your own notes, and **End session** turns the log into a recap.
+- **Quick reference** (top bar or `Ctrl+K`): conditions, combat actions, cover, death saves, concentration, DCs, travel pace, resting, light and vision, falling, suffocation, jumping, object AC/HP and improvised damage, for both 2014 and 2024 rules.
 - **Import** (top bar, `Ctrl+K`, or Settings): drop in a PDF, Word (`.docx`), text or markdown file. RealmForge finds the following, and you review every entry (change its kind, rename it, edit it, untick it) before anything is added:
   - NPCs and roleplay notes
   - 2014 and 2024 stat blocks
@@ -53,4 +58,4 @@ node node_modules/electron/install.js
 
 ## Licenses
 
-Monster stat blocks include material taken from the System Reference Document 5.1 and 5.2 by Wizards of the Coast LLC, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). See `src/renderer/data/SRD-NOTICE.md`.
+Monster stat blocks and the quick-reference rules summaries include material taken from the System Reference Document 5.1 and 5.2 by Wizards of the Coast LLC, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). See `src/renderer/data/SRD-NOTICE.md`.

@@ -36,9 +36,25 @@ import type {
   PinRecord,
   ZoneCreate,
   ZonePatch,
-  ZoneRecord
+  ZoneRecord,
+  CalendarEventCreate,
+  CalendarEventPatch,
+  CalendarEventRecord,
+  FogShape,
+  HandoutCreate,
+  HandoutPatch,
+  HandoutRecord,
+  MapStatePatch,
+  MapStateRecord,
+  SessionCreate,
+  SessionLogCreate,
+  SessionLogPatch,
+  SessionLogRecord,
+  SessionPatch,
+  SessionRecord
 } from '../../shared/domain'
 import { emptyCoins, emptyRoleplay } from '../../shared/domain'
+import { normalizeCalendar } from '../../shared/calendar'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import type { WorldDb } from './client'
 import {
@@ -55,7 +71,12 @@ import {
   maps,
   quests,
   wikiPages,
-  worlds
+  worlds,
+  calendarEvents,
+  handouts,
+  mapStates,
+  sessionLog,
+  sessions
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -119,8 +140,14 @@ export function createCampaign(db: WorldDb, input: { name: string; description?:
 
 export function updateCampaign(db: WorldDb, id: string, patch: CampaignPatch): CampaignInfo {
   if (patch.name !== undefined && !patch.name.trim()) throw new Error('Campaign name is required')
+  const clean: CampaignPatch = { ...patch }
+  if (patch.calendar !== undefined) clean.calendar = patch.calendar === null ? null : normalizeCalendar(patch.calendar)
+  if (patch.gameTime !== undefined) {
+    const t = Number(patch.gameTime)
+    clean.gameTime = patch.gameTime === null || !Number.isFinite(t) ? null : Math.max(0, Math.round(t))
+  }
   db.update(campaigns)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(campaigns.id, id))
     .run()
   const row = getCampaign(db, id)
@@ -871,4 +898,284 @@ export function undoXpAward(db: WorldDb, id: string): CharacterRecord[] {
     if (award.encounterId) tx.update(encounters).set({ xpAwarded: false }).where(eq(encounters.id, award.encounterId)).run()
   })
   return award.recipientIds.map((cid) => getCharacter(db, cid)).filter((c): c is CharacterRecord => !!c)
+}
+
+/* ------------------------------ map state ------------------------------ */
+
+/** Most fog edits kept per map; older ones are merged away by the renderer's "simplify". */
+export const MAX_FOG_SHAPES = 5000
+
+export function getMapState(db: WorldDb, campaignId: string, mapId: string): MapStateRecord {
+  const row = db
+    .select()
+    .from(mapStates)
+    .where(and(eq(mapStates.campaignId, campaignId), eq(mapStates.mapId, mapId)))
+    .get()
+  return row ?? { campaignId, mapId, fogEnabled: false, fog: [], partyX: null, partyY: null, updatedAt: 0 }
+}
+
+function cleanFog(fog: FogShape[]): FogShape[] {
+  return fog
+    .filter((f) => (f.mode === 'reveal' || f.mode === 'hide') && ['rect', 'poly', 'stroke'].includes(f.type) && Array.isArray(f.points))
+    .map((f) => ({
+      mode: f.mode,
+      type: f.type,
+      points: f.points.filter((n) => Number.isFinite(n)).map((n) => Math.round(n * 10) / 10),
+      ...(f.type === 'stroke' ? { radius: Math.max(1, Number(f.radius) || 1) } : {})
+    }))
+    .slice(-MAX_FOG_SHAPES)
+}
+
+export function updateMapState(db: WorldDb, campaignId: string, mapId: string, patch: MapStatePatch): MapStateRecord {
+  const current = getMapState(db, campaignId, mapId)
+  const next = {
+    ...current,
+    ...patch,
+    ...(patch.fog ? { fog: cleanFog(patch.fog) } : {}),
+    campaignId,
+    mapId,
+    updatedAt: Date.now()
+  }
+  db.insert(mapStates)
+    .values(next)
+    .onConflictDoUpdate({
+      target: [mapStates.campaignId, mapStates.mapId],
+      set: { fogEnabled: next.fogEnabled, fog: next.fog, partyX: next.partyX, partyY: next.partyY, updatedAt: next.updatedAt }
+    })
+    .run()
+  return getMapState(db, campaignId, mapId)
+}
+
+/* ------------------------------- handouts ------------------------------- */
+
+export function listHandouts(db: WorldDb, campaignId: string | null): HandoutRecord[] {
+  return db
+    .select()
+    .from(handouts)
+    .where(campaignId ? or(isNull(handouts.campaignId), eq(handouts.campaignId, campaignId)) : isNull(handouts.campaignId))
+    .orderBy(asc(handouts.sortOrder), asc(handouts.createdAt))
+    .all()
+}
+
+export function getHandout(db: WorldDb, id: string): HandoutRecord | undefined {
+  return db.select().from(handouts).where(eq(handouts.id, id)).get()
+}
+
+export function createHandout(db: WorldDb, input: HandoutCreate & { imagePath?: string | null }): HandoutRecord {
+  const world = getWorldRow(db)
+  if (!world) throw new Error('World row missing')
+  const now = Date.now()
+  const row = {
+    campaignId: null,
+    text: '',
+    notes: '',
+    imagePath: null,
+    ...input,
+    title: input.title.trim() || 'Handout',
+    id: randomUUID(),
+    worldId: world.id,
+    sortOrder: input.sortOrder ?? db.$count(handouts),
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(handouts).values(row).run()
+  return getHandout(db, row.id)!
+}
+
+export function updateHandout(db: WorldDb, id: string, patch: HandoutPatch): HandoutRecord {
+  db.update(handouts)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(handouts.id, id))
+    .run()
+  const row = getHandout(db, id)
+  if (!row) throw new Error(`Handout ${id} not found`)
+  return row
+}
+
+/** Sets the stored image of a handout (Main copies the file first). */
+export function setHandoutImage(db: WorldDb, id: string, imagePath: string): HandoutRecord {
+  db.update(handouts).set({ imagePath, kind: 'image', updatedAt: Date.now() }).where(eq(handouts.id, id)).run()
+  const row = getHandout(db, id)
+  if (!row) throw new Error(`Handout ${id} not found`)
+  return row
+}
+
+/** Returns the deleted row so the caller can remove its image file. */
+export function deleteHandout(db: WorldDb, id: string): HandoutRecord | undefined {
+  const row = getHandout(db, id)
+  db.delete(handouts).where(eq(handouts.id, id)).run()
+  return row
+}
+
+/** Image files of a campaign's own handouts (removed with the campaign). */
+export function campaignHandoutImages(db: WorldDb, campaignId: string): string[] {
+  return db
+    .select({ p: handouts.imagePath })
+    .from(handouts)
+    .where(eq(handouts.campaignId, campaignId))
+    .all()
+    .map((r) => r.p)
+    .filter((p): p is string => !!p)
+}
+
+/* ---------------------------- calendar events ---------------------------- */
+
+export function listCalendarEvents(db: WorldDb, campaignId: string): CalendarEventRecord[] {
+  return db
+    .select()
+    .from(calendarEvents)
+    .where(eq(calendarEvents.campaignId, campaignId))
+    .orderBy(asc(calendarEvents.day), asc(calendarEvents.createdAt))
+    .all()
+}
+
+export function getCalendarEvent(db: WorldDb, id: string): CalendarEventRecord | undefined {
+  return db.select().from(calendarEvents).where(eq(calendarEvents.id, id)).get()
+}
+
+export function createCalendarEvent(db: WorldDb, campaignId: string, input: CalendarEventCreate): CalendarEventRecord {
+  const now = Date.now()
+  const row = {
+    yearly: false,
+    notes: '',
+    ...input,
+    title: input.title.trim() || 'Event',
+    day: Math.max(0, Math.floor(input.day)),
+    id: randomUUID(),
+    campaignId,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(calendarEvents).values(row).run()
+  return getCalendarEvent(db, row.id)!
+}
+
+export function updateCalendarEvent(db: WorldDb, id: string, patch: CalendarEventPatch): CalendarEventRecord {
+  db.update(calendarEvents)
+    .set({ ...patch, ...(patch.day !== undefined ? { day: Math.max(0, Math.floor(patch.day)) } : {}), updatedAt: Date.now() })
+    .where(eq(calendarEvents.id, id))
+    .run()
+  const row = getCalendarEvent(db, id)
+  if (!row) throw new Error(`Event ${id} not found`)
+  return row
+}
+
+export function deleteCalendarEvent(db: WorldDb, id: string): void {
+  db.delete(calendarEvents).where(eq(calendarEvents.id, id)).run()
+}
+
+/* -------------------------------- sessions ------------------------------- */
+
+const emptyDoc = (): RichDoc => ({ type: 'doc', content: [{ type: 'paragraph' }] })
+
+const toSession = (row: typeof sessions.$inferSelect): SessionRecord => ({
+  ...row,
+  prep: row.prep ?? emptyDoc(),
+  recap: row.recap ?? emptyDoc()
+})
+
+export function listSessions(db: WorldDb, campaignId: string): SessionRecord[] {
+  return db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.campaignId, campaignId))
+    .orderBy(desc(sessions.number), desc(sessions.createdAt))
+    .all()
+    .map(toSession)
+}
+
+export function getSession(db: WorldDb, id: string): SessionRecord | undefined {
+  const row = db.select().from(sessions).where(eq(sessions.id, id)).get()
+  return row ? toSession(row) : undefined
+}
+
+export function createSession(db: WorldDb, campaignId: string, input: SessionCreate = {}): SessionRecord {
+  const now = Date.now()
+  const last = db
+    .select({ n: sql<number>`max(${sessions.number})` })
+    .from(sessions)
+    .where(eq(sessions.campaignId, campaignId))
+    .get()
+  const row = {
+    title: '',
+    status: 'planned' as const,
+    playedOn: '',
+    prep: emptyDoc(),
+    recap: emptyDoc(),
+    startedAt: null,
+    endedAt: null,
+    gameStart: null,
+    gameEnd: null,
+    ...input,
+    number: input.number ?? (last?.n ?? 0) + 1,
+    id: randomUUID(),
+    campaignId,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(sessions).values(row).run()
+  return getSession(db, row.id)!
+}
+
+/** Updates a session. Going live ends any other live session of the campaign. */
+export function updateSession(db: WorldDb, id: string, patch: SessionPatch): SessionRecord {
+  return db.transaction((tx) => {
+    const now = Date.now()
+    if (patch.status === 'live') {
+      const current = getSession(tx, id)
+      if (current) {
+        tx.update(sessions)
+          .set({ status: 'done', endedAt: now, updatedAt: now })
+          .where(and(eq(sessions.campaignId, current.campaignId), eq(sessions.status, 'live'), sql`${sessions.id} <> ${id}`))
+          .run()
+      }
+    }
+    tx.update(sessions)
+      .set({ ...patch, updatedAt: now })
+      .where(eq(sessions.id, id))
+      .run()
+    const row = getSession(tx, id)
+    if (!row) throw new Error(`Session ${id} not found`)
+    return row
+  })
+}
+
+export function deleteSession(db: WorldDb, id: string): void {
+  db.delete(sessions).where(eq(sessions.id, id)).run()
+}
+
+export function listSessionLog(db: WorldDb, sessionId: string): SessionLogRecord[] {
+  return db.select().from(sessionLog).where(eq(sessionLog.sessionId, sessionId)).orderBy(asc(sessionLog.at)).all()
+}
+
+export function addSessionLog(db: WorldDb, input: SessionLogCreate): SessionLogRecord {
+  const session = getSession(db, input.sessionId)
+  if (!session) throw new Error('Session not found')
+  const text = input.text.trim()
+  if (!text) throw new Error('Log entry is empty')
+  const row = {
+    id: randomUUID(),
+    sessionId: session.id,
+    campaignId: session.campaignId,
+    at: Date.now(),
+    gameTime: input.gameTime ?? null,
+    kind: input.kind,
+    text: text.slice(0, 4000)
+  }
+  db.insert(sessionLog).values(row).run()
+  return row
+}
+
+export function updateSessionLog(db: WorldDb, id: string, patch: SessionLogPatch): SessionLogRecord {
+  db.update(sessionLog)
+    .set({ ...patch, ...(patch.text !== undefined ? { text: patch.text.trim().slice(0, 4000) } : {}) })
+    .where(eq(sessionLog.id, id))
+    .run()
+  const row = db.select().from(sessionLog).where(eq(sessionLog.id, id)).get()
+  if (!row) throw new Error(`Log entry ${id} not found`)
+  return row
+}
+
+export function deleteSessionLog(db: WorldDb, id: string): void {
+  db.delete(sessionLog).where(eq(sessionLog.id, id)).run()
 }

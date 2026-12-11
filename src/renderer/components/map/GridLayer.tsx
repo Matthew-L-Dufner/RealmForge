@@ -1,9 +1,9 @@
 import { Group, Shape } from 'react-konva'
-import type { MapRecord } from '@shared/domain'
+import type { PlayerGrid } from '@shared/playerView'
 import { hexCenters, hexCorners, squareGridLines } from '../../lib/mapMath'
 
 /** Square / hex grid drawn in one Konva Shape for performance. */
-export function GridOverlay({ map, scale }: { map: MapRecord; scale: number }) {
+export function GridOverlay({ map, scale }: { map: PlayerGrid & { width: number; height: number }; scale: number }) {
   if (!map.gridVisible || map.gridType === 'none' || map.gridSize < 4) return null
   const { width, height, gridSize, gridOffsetX, gridOffsetY } = map
 

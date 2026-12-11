@@ -1,0 +1,64 @@
+import { useEffect } from 'react'
+import { buildPlayerFrame } from '../../lib/playerFrame'
+import { useEncounters, useHandouts, useParty } from '../../stores/codexStores'
+import { useMapState } from '../../stores/mapStateStore'
+import { useMaps } from '../../stores/mapStore'
+import { usePlayerView } from '../../stores/playerViewStore'
+import { useWorld } from '../../stores/worldStore'
+
+const PUBLISH_DELAY_MS = 80
+
+/** Builds a player-safe frame whenever anything it shows changes and sends it to the Player View. */
+export function PlayerViewSync() {
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    const publish = () => {
+      timer = null
+      if (!usePlayerView.getState().open) return
+      const pv = usePlayerView.getState()
+      const maps = useMaps.getState()
+      const session = useWorld.getState().session
+      const frame = buildPlayerFrame({
+        settings: pv.settings,
+        activeMapId: maps.activeMapId,
+        maps: maps.maps,
+        pins: maps.pins,
+        mapStates: useMapState.getState().states,
+        dmViews: pv.dmViews,
+        handouts: useHandouts.getState().items,
+        encounters: useEncounters.getState().items,
+        party: useParty.getState().items,
+        campaign: session?.campaigns.find((c) => c.id === session.activeCampaignId) ?? null
+      })
+      void window.api.playerView.publish(frame).catch(() => undefined)
+    }
+    const schedule = () => {
+      if (timer || !usePlayerView.getState().open) return
+      timer = setTimeout(publish, PUBLISH_DELAY_MS)
+    }
+
+    const unsubs = [
+      usePlayerView.subscribe(schedule),
+      useMaps.subscribe(schedule),
+      useMapState.subscribe(schedule),
+      useHandouts.subscribe(schedule),
+      useEncounters.subscribe(schedule),
+      useParty.subscribe(schedule),
+      useWorld.subscribe(schedule),
+      window.api.playerView.onStatus((open) => {
+        usePlayerView.getState().setOpen(open)
+        if (open) schedule()
+      })
+    ]
+    void window.api.playerView.isOpen().then((open) => {
+      usePlayerView.getState().setOpen(open)
+      if (open) schedule()
+    })
+    return () => {
+      for (const u of unsubs) u()
+      if (timer) clearTimeout(timer)
+    }
+  }, [])
+  return null
+}

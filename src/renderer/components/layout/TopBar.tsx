@@ -1,7 +1,11 @@
-import { Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Table2 } from 'lucide-react'
+import { BookMarked, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Table2 } from 'lucide-react'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { useImport } from '../../stores/importStore'
+import { usePlayerView } from '../../stores/playerViewStore'
 import { useUi } from '../../stores/uiStore'
+import { useGameClock } from '../../stores/gameClock'
+import { useSessions } from '../../stores/codexStores'
+import { formatDate, formatTime, partOfDay } from '@shared/calendar'
 import { Button } from '../ui/button'
 import {
   DropdownMenu,
@@ -18,7 +22,8 @@ export function TopBar() {
   const session = useWorld((s) => s.session)
   const { openCampaign, leaveCampaign, closeWorld } = useWorld()
   const campaign = useActiveCampaign()
-  const { setPaletteOpen, toggleDice, toggleTables, drawer } = useUi()
+  const { setPaletteOpen, toggleDice, toggleTables, togglePlayerView, toggleReference, drawer } = useUi()
+  const playerOpen = usePlayerView((s) => s.open)
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card/40 px-4">
@@ -72,6 +77,7 @@ export function TopBar() {
       </button>
 
       <div className="flex items-center gap-1">
+        <GameClockChip />
         <Tooltip content="Import NPCs, quests, stat blocks & maps from a PDF, Word file or bundle">
           <Button variant="ghost" size="icon-sm" onClick={() => useImport.getState().openDialog()} aria-label="Import">
             <FileUp />
@@ -87,9 +93,21 @@ export function TopBar() {
             <Table2 />
           </Button>
         </Tooltip>
-        <Tooltip content="Open Player View window">
-          <Button variant="ghost" size="icon-sm" onClick={() => void window.api.playerView.open()} aria-label="Player View">
+        <Tooltip content="Rules quick reference">
+          <Button variant={drawer?.kind === 'reference' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleReference} aria-label="Quick reference">
+            <BookMarked />
+          </Button>
+        </Tooltip>
+        <Tooltip content="Player View: what your players see on the second screen">
+          <Button
+            variant={drawer?.kind === 'playerView' ? 'secondary' : 'ghost'}
+            size="icon-sm"
+            onClick={togglePlayerView}
+            aria-label="Player View"
+            className="relative"
+          >
             <MonitorPlay />
+            {playerOpen && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-400" />}
           </Button>
         </Tooltip>
         <Tooltip content="Open world folder">
@@ -104,5 +122,41 @@ export function TopBar() {
         </Tooltip>
       </div>
     </header>
+  )
+}
+
+/** In-game date and time; a dot shows while a session is live. Opens the Calendar. */
+function GameClockChip() {
+  const clock = useGameClock()
+  const live = useSessions((s) => s.items.find((x) => x.status === 'live'))
+  const setPage = useUi((s) => s.setPage)
+  if (!clock) return null
+  const { calendar, date } = clock
+  return (
+    <div className="mr-1 flex items-center gap-1">
+      {live && (
+        <Tooltip content={`Session ${live.number} is live`}>
+          <button
+            onClick={() => setPage('sessions')}
+            className="flex cursor-pointer items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-300"
+            data-testid="live-session-chip"
+          >
+            <span className="size-1.5 animate-pulse rounded-full bg-red-400" /> Live
+          </button>
+        </Tooltip>
+      )}
+      <Tooltip content="In-game date and time: open the Calendar">
+        <button
+          onClick={() => setPage('calendar')}
+          className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground"
+          data-testid="game-clock"
+        >
+          <CalendarDays className="size-3.5" />
+          <span className="max-w-44 truncate">{formatDate(calendar, date)}</span>
+          <span className="tabular-nums text-foreground">{formatTime(date.minuteOfDay)}</span>
+          <span className="hidden 2xl:inline">· {partOfDay(date.minuteOfDay).label}</span>
+        </button>
+      </Tooltip>
+    </div>
   )
 }

@@ -4,6 +4,9 @@ import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { flushCodex, loadCodex, resetCodex } from './codexStores'
 import { useMaps } from './mapStore'
+import { usePlayerView } from './playerViewStore'
+import { useSessionLog } from './sessionLogStore'
+import { useMapState } from './mapStateStore'
 import { useUi } from './uiStore'
 
 interface WorldState {
@@ -56,15 +59,21 @@ export const useWorld = create<WorldState>((set, get) => {
     if (session?.activeCampaignId) {
       useUi.getState().setPage('maps')
       resetCodex()
+      useMapState.getState().reset()
+      usePlayerView.getState().reset()
+      useSessionLog.getState().reset()
       await Promise.all([useMaps.getState().load(), loadCodex()])
     } else {
       useMaps.getState().reset()
+      useMapState.getState().reset()
+      usePlayerView.getState().reset()
+      useSessionLog.getState().reset()
       resetCodex()
     }
   }
 
   const leaveCurrent = async () => {
-    await Promise.all([useMaps.getState().flushAll(), flushCodex(), campaignSaver.flush()])
+    await Promise.all([useMaps.getState().flushAll(), useMapState.getState().flushAll(), flushCodex(), campaignSaver.flush()])
   }
 
   const refreshRecent = async () => set({ recent: await window.api.world.recent() })

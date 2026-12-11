@@ -35,7 +35,7 @@ describe('phase 3 migration', () => {
       INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Camp');
       INSERT INTO characters (id, campaign_id, name, abilities, conditions) VALUES ('pc', 'c', 'Lia', '{}', '[]');
     `)
-    expect(runMigrations(old, all)).toEqual(['0003_phase3_combat_loot'])
+    expect(runMigrations(old, all)).toEqual(['0003_phase3_combat_loot', '0004_phase4_table'])
     const odb = drizzle(old, { schema })
     expect(repo.getCampaign(odb, 'c')).toMatchObject({ xpMode: 'xp', stashCoins: emptyCoins() })
     expect(repo.getCharacter(odb, 'pc')).toMatchObject({ xp: 0, coins: emptyCoins() })

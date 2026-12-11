@@ -1,4 +1,6 @@
 import {
+  CalendarDays,
+  NotebookPen,
   BookOpen,
   ChevronsLeft,
   ChevronsRight,
@@ -24,7 +26,9 @@ export const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon; phase?: n
   { id: 'npcs', label: 'NPCs & Monsters', icon: Users },
   { id: 'party', label: 'Party', icon: Shield },
   { id: 'loot', label: 'Loot & XP', icon: Gem },
-  { id: 'tables', label: 'Random Tables', icon: Table2 }
+  { id: 'tables', label: 'Random Tables', icon: Table2 },
+  { id: 'calendar', label: 'Calendar', icon: CalendarDays },
+  { id: 'sessions', label: 'Sessions', icon: NotebookPen }
 ]
 
 export function NavRail() {

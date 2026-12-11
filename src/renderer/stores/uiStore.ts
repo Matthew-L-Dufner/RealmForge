@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { EntityRef } from '@shared/richtext'
 
-export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'settings'
+export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'calendar' | 'sessions' | 'settings'
 
 export type DrawerState =
   | { kind: 'pin'; pinId: string }
@@ -9,6 +9,9 @@ export type DrawerState =
   | { kind: 'zone'; zoneId: string }
   /** Global random-table roller. */
   | { kind: 'tables' }
+  | { kind: 'playerView' }
+  /** DM quick reference (rules summaries), optionally scrolled to a section or searched. */
+  | { kind: 'reference'; section?: string; query?: string }
   /** A wiki page / NPC / quest / PC opened over the current page (e.g. from a [[link]]). */
   | { kind: 'entity'; ref: EntityRef }
   | null
@@ -36,6 +39,11 @@ interface UiState {
   drawerBack(): void
   toggleDice(): void
   toggleTables(): void
+  togglePlayerView(): void
+  toggleReference(): void
+  /** Edition shown in the quick reference (remembered). */
+  rulesEdition: '2014' | '2024' | 'both'
+  setRulesEdition(e: '2014' | '2024' | 'both'): void
   setPaletteOpen(open: boolean): void
   toast(message: string, tone?: Toast['tone']): void
   dismissToast(id: number): void
@@ -71,6 +79,13 @@ export const useUi = create<UiState>((set, get) => ({
   },
   toggleDice: () => set({ drawer: get().drawer?.kind === 'dice' ? null : { kind: 'dice' } }),
   toggleTables: () => set({ drawer: get().drawer?.kind === 'tables' ? null : { kind: 'tables' } }),
+  togglePlayerView: () => set({ drawer: get().drawer?.kind === 'playerView' ? null : { kind: 'playerView' } }),
+  toggleReference: () => set({ drawer: get().drawer?.kind === 'reference' ? null : { kind: 'reference' } }),
+  rulesEdition: ((v) => (v === '2014' || v === 'both' ? v : '2024'))(localStorage.getItem('rf.rulesEdition')),
+  setRulesEdition: (rulesEdition) => {
+    localStorage.setItem('rf.rulesEdition', rulesEdition)
+    set({ rulesEdition })
+  },
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   toast: (message, tone = 'info') => {
     const id = ++toastId

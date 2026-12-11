@@ -1,5 +1,14 @@
 import { create } from 'zustand'
 import type {
+  CalendarEventCreate,
+  CalendarEventPatch,
+  CalendarEventRecord,
+  HandoutCreate,
+  HandoutPatch,
+  HandoutRecord,
+  SessionCreate,
+  SessionPatch,
+  SessionRecord,
   EncounterCreate,
   EncounterPatch,
   EncounterRecord,
@@ -155,7 +164,24 @@ export const useXpLog = create<XpLogState>((set, get) => ({
   }
 }))
 
-const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot] as const
+/** Handouts: world ones plus the campaign's own (Player View). */
+export const useHandouts = createCollectionStore<HandoutRecord, HandoutCreate, HandoutPatch>({
+  api: () => window.api.handouts,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+export const useCalendarEvents = createCollectionStore<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>({
+  api: () => window.api.calendarEvents,
+  sort: (a, b) => a.day - b.day || a.createdAt - b.createdAt
+})
+
+/** Sessions of the campaign, newest first. */
+export const useSessions = createCollectionStore<SessionRecord, SessionCreate, SessionPatch>({
+  api: () => window.api.sessions,
+  sort: (a, b) => b.number - a.number || b.createdAt - a.createdAt
+})
+
+const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot, useHandouts, useCalendarEvents, useSessions] as const
 
 export async function loadCodex(): Promise<void> {
   await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load()])
