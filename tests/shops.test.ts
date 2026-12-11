@@ -106,7 +106,7 @@ describe('phase 5 migration', () => {
     old.pragma('foreign_keys = ON')
     const all = bundledMigrations()
     runMigrations(old, all.slice(0, 5))
-    expect(runMigrations(old, all)).toEqual(['0005_phase5_shops'])
+    expect(runMigrations(old, all)).toEqual(['0005_phase5_shops', '0006_phase6_tracker'])
     const tables = old.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
     expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(['shop_states', 'shop_transactions']))
     old.close()

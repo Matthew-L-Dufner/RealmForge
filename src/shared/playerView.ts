@@ -22,6 +22,15 @@ export interface PlayerPin {
   category: PinCategory
 }
 
+/** An NPC/monster token the DM made visible; no name, notes or routine, only the player label. */
+export interface PlayerToken {
+  id: string
+  x: number
+  y: number
+  color: string
+  label: string
+}
+
 export interface PlayerMapScene {
   kind: 'map'
   mapId: string
@@ -35,6 +44,7 @@ export interface PlayerMapScene {
   pins: PlayerPin[]
   showPinLabels: boolean
   party: { x: number; y: number } | null
+  tokens: PlayerToken[]
   /** Map rectangle to frame (the DM's view); null = fit the whole map. */
   view: { x: number; y: number; width: number; height: number } | null
 }

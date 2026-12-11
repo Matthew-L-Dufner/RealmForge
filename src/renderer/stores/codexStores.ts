@@ -1,5 +1,11 @@
 import { create } from 'zustand'
 import type {
+  OperationCreate,
+  OperationPatch,
+  OperationRecord,
+  TrackerCreate,
+  TrackerPatch,
+  TrackerRecord,
   CalendarEventCreate,
   CalendarEventPatch,
   CalendarEventRecord,
@@ -181,7 +187,19 @@ export const useSessions = createCollectionStore<SessionRecord, SessionCreate, S
   sort: (a, b) => b.number - a.number || b.createdAt - a.createdAt
 })
 
-const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot, useHandouts, useCalendarEvents, useSessions] as const
+/** NPC & monster tracker tokens of the campaign (every map). */
+export const useTrackers = createCollectionStore<TrackerRecord, TrackerCreate, TrackerPatch>({
+  api: () => window.api.trackers,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+/** Operations: multi-step plans with deadlines. */
+export const useOperations = createCollectionStore<OperationRecord, OperationCreate, OperationPatch>({
+  api: () => window.api.operations,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot, useHandouts, useCalendarEvents, useSessions, useTrackers, useOperations] as const
 
 export async function loadCodex(): Promise<void> {
   await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load()])

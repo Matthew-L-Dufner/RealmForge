@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import type {
+  OperationCreate,
+  OperationPatch,
+  OperationRecord,
+  OperationStep,
+  TrackerCreate,
+  TrackerPatch,
+  TrackerRecord,
+  TrackerRoutine,
+  TrackerTickResult,
   Backlink,
   CampaignInfo,
   CampaignPatch,
@@ -61,7 +70,8 @@ import type {
   SessionPatch,
   SessionRecord
 } from '../../shared/domain'
-import { emptyCoins, emptyRoleplay } from '../../shared/domain'
+import { emptyCoins, emptyRoleplay, OPERATION_STATUSES, TRACKER_MODES } from '../../shared/domain'
+import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
 import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
@@ -87,7 +97,9 @@ import {
   sessionLog,
   shopStates,
   shopTransactions,
-  sessions
+  sessions,
+  trackers,
+  operations
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -1512,5 +1524,244 @@ export function undoShopTransaction(db: WorldDb, campaignId: string, id: string)
     tx.update(shopTransactions).set({ undone: true }).where(eq(shopTransactions.id, id)).run()
     out.transaction = { ...t, undone: true }
     return out
+  })
+}
+
+/* ------------------------ NPC & monster tracker ------------------------ */
+
+const finite = (n: unknown, fallback: number) => (typeof n === 'number' && Number.isFinite(n) ? n : fallback)
+const point = (p: unknown) =>
+  p && typeof p === 'object' && Number.isFinite((p as { x: unknown }).x) && Number.isFinite((p as { y: unknown }).y)
+    ? { x: (p as { x: number }).x, y: (p as { y: number }).y }
+    : null
+
+/** Drops malformed waypoints and stops so a bad patch can't break the simulation. */
+function cleanRoutine(r: Partial<TrackerRoutine> | undefined): TrackerRoutine {
+  const n = normalizeRoutine(r)
+  return {
+    path: (Array.isArray(n.path) ? n.path : []).map(point).filter((p): p is { x: number; y: number } => !!p).slice(0, 200),
+    loop: !!n.loop,
+    schedule: (Array.isArray(n.schedule) ? n.schedule : [])
+      .filter((s) => s && point(s))
+      .slice(0, 48)
+      .map((s) => ({
+        id: typeof s.id === 'string' && s.id ? s.id : randomUUID(),
+        minute: Math.min(1439, Math.max(0, Math.round(finite(s.minute, 0)))),
+        x: s.x,
+        y: s.y,
+        label: String(s.label ?? '').slice(0, 120)
+      })),
+    anchor: point(n.anchor),
+    zoneId: typeof n.zoneId === 'string' && n.zoneId ? n.zoneId : null,
+    wanderRadius: Math.max(0, finite(n.wanderRadius, 60)),
+    followDistance: Math.max(0, finite(n.followDistance, 15)),
+    fleeBloodied: !!n.fleeBloodied
+  }
+}
+
+function cleanTrackerPatch(p: TrackerPatch): TrackerPatch {
+  const out: TrackerPatch = { ...p }
+  if (p.mode !== undefined && !TRACKER_MODES.includes(p.mode)) delete out.mode
+  if (p.x !== undefined) out.x = finite(p.x, 0)
+  if (p.y !== undefined) out.y = finite(p.y, 0)
+  if (p.speed !== undefined) out.speed = Math.min(5000, Math.max(0, finite(p.speed, 264)))
+  if (p.progress !== undefined) out.progress = Math.max(0, finite(p.progress, 0))
+  if (p.routine !== undefined) out.routine = cleanRoutine(p.routine)
+  if (p.name !== undefined) out.name = p.name.trim() || 'Unnamed'
+  return out
+}
+
+export function listTrackers(db: WorldDb, campaignId: string): TrackerRecord[] {
+  return db.select().from(trackers).where(eq(trackers.campaignId, campaignId)).orderBy(asc(trackers.sortOrder), asc(trackers.createdAt)).all()
+}
+
+export function getTracker(db: WorldDb, id: string): TrackerRecord | undefined {
+  return db.select().from(trackers).where(eq(trackers.id, id)).get()
+}
+
+export function createTracker(db: WorldDb, campaignId: string, input: TrackerCreate): TrackerRecord {
+  const now = Date.now()
+  const clean = cleanTrackerPatch(input)
+  const row: TrackerRecord = {
+    creatureId: null,
+    playerLabel: '',
+    color: '#ef4444',
+    playerVisible: false,
+    mode: 'idle',
+    speed: 264,
+    progress: 0,
+    notes: '',
+    ...clean,
+    name: clean.name ?? 'New token',
+    mapId: input.mapId,
+    x: finite(input.x, 0),
+    y: finite(input.y, 0),
+    routine: cleanRoutine(input.routine),
+    id: randomUUID(),
+    campaignId,
+    sortOrder: clean.sortOrder ?? db.select({ n: sql<number>`count(*)` }).from(trackers).where(eq(trackers.campaignId, campaignId)).get()!.n,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(trackers).values(row).run()
+  return getTracker(db, row.id)!
+}
+
+export function updateTracker(db: WorldDb, id: string, patch: TrackerPatch): TrackerRecord {
+  db.update(trackers)
+    .set({ ...cleanTrackerPatch(patch), updatedAt: Date.now() })
+    .where(eq(trackers.id, id))
+    .run()
+  const t = getTracker(db, id)
+  if (!t) throw new Error('Tracker not found')
+  return t
+}
+
+export function deleteTracker(db: WorldDb, id: string): void {
+  db.delete(trackers).where(eq(trackers.id, id)).run()
+}
+
+function cleanSteps(steps: OperationStep[] | undefined): OperationStep[] {
+  return (Array.isArray(steps) ? steps : []).slice(0, 100).map((s) => ({
+    id: typeof s.id === 'string' && s.id ? s.id : randomUUID(),
+    title: String(s.title ?? ''),
+    dueAt: typeof s.dueAt === 'number' && Number.isFinite(s.dueAt) ? Math.max(0, Math.round(s.dueAt)) : null,
+    done: !!s.done,
+    firedAt: typeof s.firedAt === 'number' && Number.isFinite(s.firedAt) ? s.firedAt : null,
+    notes: String(s.notes ?? '')
+  }))
+}
+
+function cleanOperationPatch(p: OperationPatch): OperationPatch {
+  const out: OperationPatch = { ...p }
+  if (p.status !== undefined && !OPERATION_STATUSES.includes(p.status)) delete out.status
+  if (p.steps !== undefined) out.steps = cleanSteps(p.steps)
+  if ((p.ownerKind === null) !== (p.ownerId === null) && (p.ownerKind !== undefined || p.ownerId !== undefined)) {
+    out.ownerKind = null
+    out.ownerId = null
+  }
+  return out
+}
+
+export function listOperations(db: WorldDb, campaignId: string): OperationRecord[] {
+  return db.select().from(operations).where(eq(operations.campaignId, campaignId)).orderBy(asc(operations.sortOrder), asc(operations.createdAt)).all()
+}
+
+export function getOperation(db: WorldDb, id: string): OperationRecord | undefined {
+  return db.select().from(operations).where(eq(operations.id, id)).get()
+}
+
+export function createOperation(db: WorldDb, campaignId: string, input: OperationCreate): OperationRecord {
+  const now = Date.now()
+  const clean = cleanOperationPatch(input)
+  const row: OperationRecord = {
+    ownerKind: null,
+    ownerId: null,
+    status: 'planned',
+    notes: '',
+    ...clean,
+    steps: cleanSteps(input.steps),
+    name: (clean.name ?? '').trim() || 'New operation',
+    id: randomUUID(),
+    campaignId,
+    sortOrder: clean.sortOrder ?? db.select({ n: sql<number>`count(*)` }).from(operations).where(eq(operations.campaignId, campaignId)).get()!.n,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(operations).values(row).run()
+  return getOperation(db, row.id)!
+}
+
+export function updateOperation(db: WorldDb, id: string, patch: OperationPatch): OperationRecord {
+  db.update(operations)
+    .set({ ...cleanOperationPatch(patch), updatedAt: Date.now() })
+    .where(eq(operations.id, id))
+    .run()
+  const o = getOperation(db, id)
+  if (!o) throw new Error('Operation not found')
+  return o
+}
+
+export function deleteOperation(db: WorldDb, id: string): void {
+  db.delete(operations).where(eq(operations.id, id)).run()
+}
+
+/** Creature ids that are Bloodied (at or below half HP, not defeated) in the campaign's running encounter. */
+export function bloodiedCreatureIds(db: WorldDb, campaignId: string): Set<string> {
+  const out = new Set<string>()
+  const running = db
+    .select()
+    .from(encounters)
+    .where(and(eq(encounters.campaignId, campaignId), eq(encounters.status, 'running')))
+    .all()
+  for (const e of running) {
+    for (const c of e.combatants) {
+      if (c.kind === 'creature' && c.refId && !c.defeated && c.hpMax > 0 && c.hpCurrent <= c.hpMax / 2) out.add(c.refId)
+    }
+  }
+  return out
+}
+
+/**
+ * The clock moved from `from` to `to`: move every tracker of the campaign along its routine
+ * and fire operation steps whose deadline passed. One transaction.
+ */
+export function tickTrackers(db: WorldDb, campaignId: string, from: number, to: number): TrackerTickResult {
+  return db.transaction((tx) => {
+    const result: TrackerTickResult = { trackers: [], operations: [], fired: [], fleeing: [] }
+    if (!(to > from)) return result
+    const list = listTrackers(tx, campaignId)
+    if (list.length) {
+      const mapRows = new Map(tx.select().from(maps).all().map((m) => [m.id, m]))
+      const states = new Map(
+        tx
+          .select()
+          .from(mapStates)
+          .where(eq(mapStates.campaignId, campaignId))
+          .all()
+          .map((s) => [s.mapId, s])
+      )
+      const zoneRows = tx
+        .select()
+        .from(mapZones)
+        .where(or(isNull(mapZones.campaignId), eq(mapZones.campaignId, campaignId)))
+        .all()
+      const zonesByMap = new Map<string, Record<string, number[]>>()
+      for (const z of zoneRows) {
+        const rec = zonesByMap.get(z.mapId) ?? {}
+        rec[z.id] = z.points
+        zonesByMap.set(z.mapId, rec)
+      }
+      const bloodied = bloodiedCreatureIds(tx, campaignId)
+      const now = Date.now()
+      for (const t of list) {
+        const map = mapRows.get(t.mapId)
+        if (!map) continue
+        const st = states.get(t.mapId)
+        const party = st && st.partyX !== null && st.partyY !== null ? { x: st.partyX, y: st.partyY } : null
+        const next = stepTracker(t, from, to, {
+          map,
+          party,
+          zones: zonesByMap.get(t.mapId) ?? {},
+          bloodied: !!t.creatureId && bloodied.has(t.creatureId)
+        })
+        if (next.fleeing) result.fleeing.push(t.id)
+        if (next.x === t.x && next.y === t.y && next.progress === t.progress) continue
+        tx.update(trackers).set({ x: next.x, y: next.y, progress: next.progress, updatedAt: now }).where(eq(trackers.id, t.id)).run()
+        result.trackers.push({ ...t, x: next.x, y: next.y, progress: next.progress, updatedAt: now })
+      }
+    }
+
+    const ops = listOperations(tx, campaignId)
+    result.fired = dueSteps(ops, from, to)
+    const byOp = new Map<string, Set<string>>()
+    for (const f of result.fired) byOp.set(f.operationId, (byOp.get(f.operationId) ?? new Set()).add(f.stepId))
+    for (const op of ops) {
+      const ids = byOp.get(op.id)
+      if (!ids) continue
+      const steps = op.steps.map((s) => (ids.has(s.id) ? { ...s, firedAt: s.dueAt } : s))
+      result.operations.push(updateOperation(tx, op.id, { steps, status: op.status === 'planned' ? 'active' : op.status }))
+    }
+    return result
   })
 }

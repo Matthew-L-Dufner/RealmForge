@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { EntityRef } from '@shared/richtext'
 
-export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'calendar' | 'sessions' | 'settings'
+export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'calendar' | 'sessions' | 'tracker' | 'settings'
 
 export type DrawerState =
   | { kind: 'pin'; pinId: string }
@@ -12,6 +12,8 @@ export type DrawerState =
   | { kind: 'playerView' }
   /** DM quick reference (rules summaries), optionally scrolled to a section or searched. */
   | { kind: 'reference'; section?: string; query?: string }
+  /** NPC & monster tracker token: routine, schedule, visibility. */
+  | { kind: 'tracker'; trackerId: string }
   /** Shop counter: buy, sell and haggle at a shop wiki page. */
   | { kind: 'shop'; shopId: string }
   /** A wiki page / NPC / quest / PC opened over the current page (e.g. from a [[link]]). */

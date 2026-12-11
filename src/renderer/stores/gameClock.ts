@@ -1,5 +1,6 @@
 import { formatSpan, harptos, minutesToDate, normalizeCalendar, type CalendarConfig, type CalendarDate } from '@shared/calendar'
 import { logToLiveSession } from './sessionLogStore'
+import { runTrackerTick } from './trackerStore'
 import { useActiveCampaign, useWorld } from './worldStore'
 
 export interface GameClock {
@@ -34,13 +35,16 @@ export function advanceTime(minutes: number, reason?: string): void {
   useWorld.getState().patchCampaign(a.campaign.id, { gameTime: next })
   const span = formatSpan(next - a.minutes)
   logToLiveSession('time', `${next >= a.minutes ? '+' : '−'}${span}${reason ? ` (${reason})` : ''}`)
+  void runTrackerTick(a.minutes, next)
 }
 
 /** Sets the in-game clock to an exact time. */
 export function setGameTime(minutes: number): void {
   const a = active()
   if (!a) return
-  useWorld.getState().patchCampaign(a.campaign.id, { gameTime: Math.max(0, Math.round(minutes)) })
+  const next = Math.max(0, Math.round(minutes))
+  useWorld.getState().patchCampaign(a.campaign.id, { gameTime: next })
+  void runTrackerTick(a.minutes, next)
 }
 
 export function setCalendar(calendar: CalendarConfig): void {

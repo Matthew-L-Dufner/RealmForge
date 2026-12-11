@@ -46,6 +46,19 @@ export function registerPlayIpc(ctx: MainContext): void {
   })
   handle('shops:undo', (_e, id) => repo.undoShopTransaction(connection.db, requireCampaign(), id))
 
+  handle('trackers:list', () => repo.listTrackers(connection.db, requireCampaign()))
+  handle('trackers:create', (_e, input) => repo.createTracker(connection.db, requireCampaign(), input))
+  handle('trackers:update', (_e, id, patch) => repo.updateTracker(connection.db, id, patch))
+  handle('trackers:delete', (_e, id) => repo.deleteTracker(connection.db, id))
+  handle('trackers:tick', (_e, from, to) => {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Expected two in-game times')
+    return repo.tickTrackers(connection.db, requireCampaign(), from, to)
+  })
+  handle('operations:list', () => repo.listOperations(connection.db, requireCampaign()))
+  handle('operations:create', (_e, input) => repo.createOperation(connection.db, requireCampaign(), input))
+  handle('operations:update', (_e, id, patch) => repo.updateOperation(connection.db, id, patch))
+  handle('operations:delete', (_e, id) => repo.deleteOperation(connection.db, id))
+
   handle('loot:list', () => repo.listLootItems(connection.db, requireCampaign()))
   handle('loot:create', (_e, input) => repo.createLootItem(connection.db, requireCampaign(), input))
   handle('loot:update', (_e, id, patch) => repo.updateLootItem(connection.db, id, patch))

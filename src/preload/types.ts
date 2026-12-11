@@ -9,6 +9,13 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  OperationCreate,
+  OperationPatch,
+  OperationRecord,
+  TrackerCreate,
+  TrackerPatch,
+  TrackerRecord,
+  TrackerTickResult,
   ShopBuyInput,
   ShopSellInput,
   ShopStatePatch,
@@ -229,6 +236,18 @@ export interface IpcContract {
   'shops:sell': (input: ShopSellInput) => ShopTradeResult
   'shops:undo': (transactionId: string) => ShopTradeResult
 
+  /** NPC & monster tracker tokens of the active campaign (all maps). */
+  'trackers:list': () => TrackerRecord[]
+  'trackers:create': (input: TrackerCreate) => TrackerRecord
+  'trackers:update': (id: string, patch: TrackerPatch) => TrackerRecord
+  'trackers:delete': (id: string) => void
+  /** The clock moved from `from` to `to`: moves trackers along their routines and fires operation deadlines. */
+  'trackers:tick': (from: number, to: number) => TrackerTickResult
+  'operations:list': () => OperationRecord[]
+  'operations:create': (input: OperationCreate) => OperationRecord
+  'operations:update': (id: string, patch: OperationPatch) => OperationRecord
+  'operations:delete': (id: string) => void
+
   /** XP log of the active campaign, newest first. */
   'xp:list': () => XpAwardRecord[]
   /** Splits XP between characters and logs it. */
@@ -370,6 +389,10 @@ export interface RealmForgeApi {
   encounters: Crud<EncounterRecord, EncounterCreate, EncounterPatch>
   tables: Crud<RandomTableRecord, RandomTableCreate, RandomTablePatch>
   loot: Crud<LootItemRecord, LootItemCreate, LootItemPatch>
+  trackers: Crud<TrackerRecord, TrackerCreate, TrackerPatch> & {
+    tick(from: number, to: number): Promise<TrackerTickResult>
+  }
+  operations: Crud<OperationRecord, OperationCreate, OperationPatch>
   shops: {
     state(shopId: string): Promise<ShopStateRecord>
     update(shopId: string, patch: ShopStatePatch): Promise<ShopStateRecord>

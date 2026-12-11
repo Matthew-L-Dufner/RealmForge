@@ -3,7 +3,8 @@ import { Loader2, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
-import type { FogShape, MapRecord, PinRecord, ZoneRecord } from '@shared/domain'
+import type { FogShape, MapRecord, PinRecord, TrackerRecord, ZoneRecord } from '@shared/domain'
+import { TRACKER_COLORS, normalizeRoutine } from '@shared/tracker'
 import { rectFromCorners, thinPath } from '../../lib/fog'
 import {
   fitToView,
@@ -20,6 +21,9 @@ import { useMapState } from '../../stores/mapStateStore'
 import { usePlayerView } from '../../stores/playerViewStore'
 import { useMaps, type ViewState } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
+import { useTrackers } from '../../stores/codexStores'
+import { useTrackerRuntime } from '../../stores/trackerStore'
+import { TrackerLayer } from './TrackerLayer'
 import { CalibrateDialog } from './CalibrateDialog'
 import { FogDraftOutline, FogLayer } from './FogLayer'
 import { FogPanel } from './FogPanel'
@@ -51,6 +55,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const createZone = useMaps((s) => s.createZone)
   const updateZone = useMaps((s) => s.updateZone)
   const tool = useMaps((s) => s.tool)
+  const pathTrackerId = useMaps((s) => s.pathTrackerId)
+  const allTrackers = useTrackers((s) => s.items)
+  const trackers = useMemo(() => allTrackers.filter((t) => t.mapId === map.id), [allTrackers, map.id])
+  const fleeing = useTrackerRuntime((s) => s.fleeing)
   const setTool = useMaps((s) => s.setTool)
   const showWalls = useMaps((s) => s.showWalls)
   const toggleWalls = useMaps((s) => s.toggleWalls)
@@ -175,6 +183,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
+        if (tool === 'path') {
+          e.stopImmediatePropagation()
+          finishPath()
+          return
+        }
         // Consume Esc for in-progress map gestures before the global handler closes drawers.
         if (ruler.points.length > 0 || calStart || zoneDraft.length > 0 || fogDraft) {
           e.stopImmediatePropagation()
@@ -196,6 +209,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         void finishZone()
         return
       }
+      if (e.key === 'Enter' && tool === 'path') {
+        finishPath()
+        return
+      }
       if (e.key === 'Enter' && tool === 'fog') {
         finishFogPoly()
         return
@@ -212,6 +229,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       else if (k === 'z') setTool('zone')
       else if (k === 'o') setTool(tool === 'fog' ? 'select' : 'fog')
       else if (k === 't') setTool(tool === 'party' ? 'select' : 'party')
+      else if (k === 'a') setTool(tool === 'tracker' ? 'select' : 'tracker')
       else if (k === 'g') setGridOpen((o) => !o)
       else if (k === 'w' && map.vtt) toggleWalls()
       else if (k === 'f') fit()
@@ -265,6 +283,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       onFogPolyClick(w)
     } else if (tool === 'party') {
       placeParty(w)
+    } else if (tool === 'tracker') {
+      await placeTracker(w)
+    } else if (tool === 'path') {
+      addWaypoint(w)
     } else if (tool === 'calibrate') {
       if (!calStart) setCalStart(w)
       else {
@@ -372,6 +394,45 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     setTool('select')
   }
 
+  const inMap = (w: Vec) => w.x >= 0 && w.y >= 0 && w.x <= map.width && w.y <= map.height
+
+  const placeTracker = async (w: Vec) => {
+    if (!inMap(w)) return
+    const n = allTrackers.length
+    const t = await useTrackers.getState().create({
+      mapId: map.id,
+      x: w.x,
+      y: w.y,
+      name: `Token ${n + 1}`,
+      color: TRACKER_COLORS[n % TRACKER_COLORS.length]
+    })
+    if (t) {
+      setTool('select')
+      openDrawer({ kind: 'tracker', trackerId: t.id })
+    }
+  }
+
+  const pathTracker = (): TrackerRecord | undefined => useTrackers.getState().items.find((t) => t.id === pathTrackerId)
+
+  const addWaypoint = (w: Vec) => {
+    const t = pathTracker()
+    if (!t || !inMap(w)) return
+    const r = normalizeRoutine(t.routine)
+    const last = r.path[r.path.length - 1]
+    // A double-click adds the same point twice.
+    if (last && Math.hypot(last.x - w.x, last.y - w.y) * scale < 4) return
+    useTrackers.getState().update(t.id, { routine: { ...r, path: [...r.path, { x: w.x, y: w.y }] } })
+  }
+
+  const finishPath = () => {
+    const id = pathTrackerId
+    setTool('select')
+    if (id) {
+      void useTrackers.getState().flush()
+      openDrawer({ kind: 'tracker', trackerId: id })
+    }
+  }
+
   const finishZone = async () => {
     // A double-click adds the same point twice; drop near-duplicates.
     const draft = zoneDraftRef.current
@@ -408,7 +469,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   }
 
   const onMouseMove = () => {
-    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone') setHover(worldPointer())
+    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone' || tool === 'path') setHover(worldPointer())
     if (tool === 'fog') {
       setHover(worldPointer())
       onFogMove()
@@ -420,12 +481,21 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (tool === 'ruler') setRuler({ points: [], done: false })
     if (tool === 'calibrate') setCalStart(null)
     if (tool === 'zone') setZoneDraft((d) => d.slice(0, -1))
+    if (tool === 'path') {
+      const t = pathTracker()
+      if (t) {
+        const r = normalizeRoutine(t.routine)
+        useTrackers.getState().update(t.id, { routine: { ...r, path: r.path.slice(0, -1) } })
+      }
+    }
     if (tool === 'fog' && fogPoly.current.length > 0) {
       fogPoly.current = fogPoly.current.slice(0, -1)
       setFogDraft(fogPoly.current.length ? { mode: fogMode, type: 'poly', points: fogPoly.current.flatMap((p) => [p.x, p.y]) } : null)
     }
   }
 
+  const onTrackerSelect = useCallback((t: TrackerRecord) => openDrawer({ kind: 'tracker', trackerId: t.id }), [openDrawer])
+  const onTrackerMove = useCallback((t: TrackerRecord, x: number, y: number) => useTrackers.getState().update(t.id, { x, y }, true), [])
   const onPinSelect = useCallback((pin: PinRecord) => openDrawer({ kind: 'pin', pinId: pin.id }), [openDrawer])
   const onPinMove = useCallback((pin: PinRecord, x: number, y: number) => updatePin(pin.id, { x, y }, true), [updatePin])
   const onZoneSelect = useCallback((zone: ZoneRecord) => openDrawer({ kind: 'zone', zoneId: zone.id }), [openDrawer])
@@ -463,6 +533,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   const selectedPinId = drawer?.kind === 'pin' ? drawer.pinId : null
   const selectedZoneId = drawer?.kind === 'zone' ? drawer.zoneId : null
+  const selectedTrackerId = drawer?.kind === 'tracker' ? drawer.trackerId : null
   const crosshair = tool !== 'select'
 
   const hint =
@@ -482,7 +553,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
               : 'Fog is off for this map: turn it on in the panel'
             : tool === 'party'
               ? 'Click the map to place the party token'
-              : null
+              : tool === 'tracker'
+                ? 'Click the map to place an NPC or monster token'
+                : tool === 'path'
+                  ? 'Click to add patrol waypoints · right-click removes the last · Enter or Esc when done'
+                  : null
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#0b0d12]" style={{ cursor: crosshair ? 'crosshair' : undefined }}>
@@ -543,6 +618,20 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             onSelect={onPinSelect}
             onOpenLinked={onOpenLinked}
             onMove={onPinMove}
+          />
+
+          <TrackerLayer
+            trackers={trackers}
+            map={map}
+            scale={scale}
+            selectedId={selectedTrackerId}
+            pathEditId={tool === 'path' ? pathTrackerId : null}
+            hover={tool === 'path' ? hover : null}
+            fleeing={fleeing}
+            listening={tool === 'select'}
+            draggable={tool === 'select'}
+            onSelect={onTrackerSelect}
+            onMove={onTrackerMove}
           />
 
           {mapState && mapState.partyX !== null && mapState.partyY !== null && (

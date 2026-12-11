@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { buildPlayerFrame } from '../../lib/playerFrame'
-import { useEncounters, useHandouts, useParty } from '../../stores/codexStores'
+import { useEncounters, useHandouts, useParty, useTrackers } from '../../stores/codexStores'
 import { useMapState } from '../../stores/mapStateStore'
 import { useMaps } from '../../stores/mapStore'
 import { usePlayerView } from '../../stores/playerViewStore'
@@ -29,6 +29,7 @@ export function PlayerViewSync() {
         handouts: useHandouts.getState().items,
         encounters: useEncounters.getState().items,
         party: useParty.getState().items,
+        trackers: useTrackers.getState().items,
         campaign: session?.campaigns.find((c) => c.id === session.activeCampaignId) ?? null
       })
       void window.api.playerView.publish(frame).catch(() => undefined)
@@ -45,6 +46,7 @@ export function PlayerViewSync() {
       useHandouts.subscribe(schedule),
       useEncounters.subscribe(schedule),
       useParty.subscribe(schedule),
+      useTrackers.subscribe(schedule),
       useWorld.subscribe(schedule),
       window.api.playerView.onStatus((open) => {
         usePlayerView.getState().setOpen(open)

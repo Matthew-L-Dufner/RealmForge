@@ -43,6 +43,13 @@
       "when": 1796962383748,
       "tag": "0005_phase5_shops",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796963156884,
+      "tag": "0006_phase6_tracker",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@
  * Builds the player-safe frame sent to the Player View window. Pure: everything DM-only
  * (hidden pins, fogged pins, hidden combatants, exact monster HP, notes) is filtered here.
  */
-import type { CampaignInfo, CharacterRecord, EncounterRecord, HandoutRecord, MapRecord, MapStateRecord, PinRecord } from '@shared/domain'
+import type { TrackerRecord, CampaignInfo, CharacterRecord, EncounterRecord, HandoutRecord, MapRecord, MapStateRecord, PinRecord } from '@shared/domain'
 import { formatDate, harptos, minutesToDate, normalizeCalendar, partOfDay, formatTime } from '@shared/calendar'
 import { BLANK_FRAME, healthOf, type PlayerCombatant, type PlayerFrame, type PlayerInitiative, type PlayerScene } from '@shared/playerView'
 import { isFogged } from './fog'
@@ -53,6 +53,8 @@ export interface FrameInputs {
   encounters: EncounterRecord[]
   party: CharacterRecord[]
   campaign: CampaignInfo | null
+  /** NPC & monster tracker tokens of the campaign (all maps). */
+  trackers?: TrackerRecord[]
 }
 
 function mapScene(inp: FrameInputs): PlayerScene {
@@ -65,6 +67,9 @@ function mapScene(inp: FrameInputs): PlayerScene {
   const pins = inp.pins
     .filter((p) => p.mapId === map.id && p.playerVisible && !(fogOn && isFogged(fog, p)))
     .map((p) => ({ id: p.id, x: p.x, y: p.y, title: p.title, category: p.category }))
+  const tokens = (inp.trackers ?? [])
+    .filter((t) => t.mapId === map.id && t.playerVisible && !(fogOn && isFogged(fog, t)))
+    .map((t) => ({ id: t.id, x: t.x, y: t.y, color: t.color, label: t.playerLabel }))
   const party =
     state && state.partyX !== null && state.partyY !== null ? { x: state.partyX, y: state.partyY } : null
   return {
@@ -87,6 +92,7 @@ function mapScene(inp: FrameInputs): PlayerScene {
     pins,
     showPinLabels: inp.settings.showPinLabels,
     party,
+    tokens,
     view: inp.settings.followView ? (inp.dmViews[map.id] ?? null) : null
   }
 }

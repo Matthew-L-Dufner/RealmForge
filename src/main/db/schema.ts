@@ -2,6 +2,10 @@ import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { CalendarConfig } from '../../shared/calendar'
 import type {
+  OperationStatus,
+  OperationStep,
+  TrackerMode,
+  TrackerRoutine,
   Coins,
   LootItemRecord,
   ShopItem,
@@ -489,4 +493,55 @@ export const shopTransactions = sqliteTable(
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
   },
   (t) => [index('shop_transactions_shop_idx').on(t.campaignId, t.shopId)]
+)
+
+/** NPC & monster tracker tokens: a position on a map plus a routine (campaign content). */
+export const trackers = sqliteTable(
+  'trackers',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    mapId: text('map_id')
+      .notNull()
+      .references(() => maps.id, { onDelete: 'cascade' }),
+    creatureId: text('creature_id').references(() => creatures.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    playerLabel: text('player_label').notNull().default(''),
+    color: text('color').notNull().default('#ef4444'),
+    x: real('x').notNull(),
+    y: real('y').notNull(),
+    playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
+    mode: text('mode').$type<TrackerMode>().notNull().default('idle'),
+    speed: real('speed').notNull().default(264),
+    progress: real('progress').notNull().default(0),
+    routine: text('routine', { mode: 'json' }).$type<TrackerRoutine>().notNull(),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('trackers_campaign_map_idx').on(t.campaignId, t.mapId)]
+)
+
+/** Multi-step plans with deadlines on the in-game calendar (campaign content). */
+export const operations = sqliteTable(
+  'operations',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    ownerKind: text('owner_kind').$type<EntityKind>(),
+    ownerId: text('owner_id'),
+    status: text('status').$type<OperationStatus>().notNull().default('planned'),
+    steps: text('steps', { mode: 'json' }).$type<OperationStep[]>().notNull().default(sql`'[]'`),
+    notes: text('notes').notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
+    updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('operations_campaign_idx').on(t.campaignId)]
 )

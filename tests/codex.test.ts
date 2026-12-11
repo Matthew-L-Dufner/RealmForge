@@ -199,7 +199,7 @@ describe('migration 0002', () => {
       INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Map', 'image', 'maps/a.png', 1, 1);
       INSERT INTO map_pins (id, map_id, x, y, title) VALUES ('p', 'm', 1, 2, 'Old pin');
     `)
-    expect(runMigrations(old, all)).toEqual(['0002_phase2_codex', '0003_phase3_combat_loot', '0004_phase4_table', '0005_phase5_shops'])
+    expect(runMigrations(old, all)).toEqual(['0002_phase2_codex', '0003_phase3_combat_loot', '0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker'])
     const odb = drizzle(old, { schema })
     expect(repo.getPin(odb, 'p')).toMatchObject({ title: 'Old pin', entityKind: null, entityId: null })
     expect(repo.listWikiPages(odb)).toEqual([])

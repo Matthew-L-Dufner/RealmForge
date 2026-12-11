@@ -1,3 +1,5 @@
+import { TrackerPage } from './pages/TrackerPage'
+import { TrackerDrawer } from './components/tracker/TrackerDrawer'
 import { ShopCounterDrawer } from './components/shops/ShopCounterDrawer'
 import { useEffect } from 'react'
 import { DiceTray } from './components/dice/DiceTray'
@@ -74,6 +76,7 @@ function Shell() {
           {page === 'tables' && <TablesPage />}
           {page === 'calendar' && <CalendarPage />}
           {page === 'sessions' && <SessionsPage />}
+          {page === 'tracker' && <TrackerPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}
@@ -81,6 +84,7 @@ function Shell() {
           {drawer?.kind === 'tables' && <TableRollerDrawer />}
           {drawer?.kind === 'playerView' && <PlayerViewDrawer />}
           {drawer?.kind === 'reference' && <QuickReferenceDrawer key={`${drawer.section ?? ''}:${drawer.query ?? ''}`} section={drawer.section} query={drawer.query} />}
+          {drawer?.kind === 'tracker' && <TrackerDrawer key={drawer.trackerId} trackerId={drawer.trackerId} />}
           {drawer?.kind === 'shop' && <ShopCounterDrawer key={drawer.shopId} shopId={drawer.shopId} />}
           {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>

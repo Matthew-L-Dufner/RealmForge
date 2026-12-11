@@ -9,7 +9,8 @@ import { errorMessage } from '../lib/utils'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
-export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party'
+/** `tracker` places NPC/monster tokens; `path` adds patrol waypoints to `pathTrackerId`. */
+export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party' | 'tracker' | 'path'
 
 export interface ViewState {
   scale: number
@@ -30,6 +31,8 @@ interface MapState {
   /** Encounter zones on the active map. */
   zones: ZoneRecord[]
   tool: MapTool
+  /** Tracker whose patrol path the `path` tool edits. */
+  pathTrackerId: string | null
   newPinCategory: PinCategory
   showWalls: boolean
   /** Remembered zoom/pan per map for the session. */
@@ -48,6 +51,8 @@ interface MapState {
   updateMap(id: string, patch: MapPatch): void
   deleteMap(id: string): Promise<void>
   setTool(tool: MapTool): void
+  /** Starts adding patrol waypoints to a tracker by clicking the map. */
+  editPath(trackerId: string): void
   setNewPinCategory(category: PinCategory): void
   toggleWalls(): void
   setView(mapId: string, view: ViewState): void
@@ -80,6 +85,7 @@ export const useMaps = create<MapState>((set, get) => {
     pins: [],
     zones: [],
     tool: 'select',
+    pathTrackerId: null,
     newPinCategory: 'location',
     showWalls: false,
     views: {},
@@ -95,7 +101,7 @@ export const useMaps = create<MapState>((set, get) => {
       if (first) await get().selectMap(first.id)
     },
 
-    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', views: {} }),
+    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', pathTrackerId: null, views: {} }),
 
     flushAll: async () => {
       await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
@@ -151,7 +157,8 @@ export const useMaps = create<MapState>((set, get) => {
       }
     },
 
-    setTool: (tool) => set({ tool }),
+    setTool: (tool) => set({ tool, pathTrackerId: tool === 'path' ? get().pathTrackerId : null }),
+    editPath: (trackerId) => set({ tool: 'path', pathTrackerId: trackerId }),
     setNewPinCategory: (newPinCategory) => set({ newPinCategory }),
     toggleWalls: () => set({ showWalls: !get().showWalls }),
     setView: (mapId, view) => set({ views: { ...get().views, [mapId]: view } }),

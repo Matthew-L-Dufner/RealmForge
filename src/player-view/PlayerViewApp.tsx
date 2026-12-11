@@ -6,6 +6,7 @@ import { BLANK_FRAME, type PlayerCombatant, type PlayerFrame, type PlayerHandout
 import { FogLayer } from '../renderer/components/map/FogLayer'
 import { GridOverlay } from '../renderer/components/map/GridLayer'
 import { PartyToken } from '../renderer/components/map/PartyToken'
+import { TrackerToken } from '../renderer/components/map/TrackerLayer'
 import { useHtmlImage } from '../renderer/components/map/useHtmlImage'
 import { PIN_META } from '../renderer/lib/pins'
 import { cn } from '../renderer/lib/utils'
@@ -133,9 +134,12 @@ function MapScene({ scene }: { scene: PlayerMapScene }) {
             })}
           </Layer>
           {scene.fog.enabled && <FogLayer width={scene.width} height={scene.height} shapes={scene.fog.shapes} draft={null} opacity={1} />}
-          {scene.party && (
+          {((scene.tokens ?? []).length > 0 || scene.party) && (
             <Layer listening={false}>
-              <PartyToken x={scene.party.x} y={scene.party.y} scale={view.scale} />
+              {(scene.tokens ?? []).map((t) => (
+                <TrackerToken key={t.id} x={t.x} y={t.y} color={t.color} label={t.label} scale={view.scale} />
+              ))}
+              {scene.party && <PartyToken x={scene.party.x} y={scene.party.y} scale={view.scale} />}
             </Layer>
           )}
         </Stage>

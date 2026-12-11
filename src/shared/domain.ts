@@ -762,3 +762,128 @@ export interface ShopTradeResult {
   stashCoins: Coins | null
   loot: { upserted: LootItemRecord[]; removed: string[] }
 }
+
+/* ------------------------- NPC & monster tracker (Phase 6) ------------------------- */
+
+/**
+ * What a tracked NPC or monster does when in-game time passes:
+ * idle (stays), patrol (walks a path), schedule (goes to a stop by time of day),
+ * guard (returns to a post), wander (roams a zone or around its post), follow (the party token).
+ */
+export const TRACKER_MODES = ['idle', 'patrol', 'schedule', 'guard', 'wander', 'follow'] as const
+export type TrackerMode = (typeof TRACKER_MODES)[number]
+
+export interface MapPoint {
+  x: number
+  y: number
+}
+
+export interface ScheduleStop {
+  id: string
+  /** Minute of the day, 0–1439. */
+  minute: number
+  x: number
+  y: number
+  label: string
+}
+
+export interface TrackerRoutine {
+  /** Patrol waypoints in map pixels. */
+  path: MapPoint[]
+  /** true = loop back to the first waypoint; false = walk back and forth. */
+  loop: boolean
+  schedule: ScheduleStop[]
+  /** Post for guard mode, centre for wander mode without a zone. */
+  anchor: MapPoint | null
+  /** Encounter zone to wander inside (wander mode). */
+  zoneId: string | null
+  /** Wander radius around the anchor when there is no zone, in feet. */
+  wanderRadius: number
+  /** Follow mode: how close to the party it stays, in feet. */
+  followDistance: number
+  /** Runs from the party while its creature is Bloodied in the running encounter. */
+  fleeBloodied: boolean
+}
+
+export interface TrackerRecord {
+  id: string
+  campaignId: string
+  mapId: string
+  /** NPC or monster entry it stands for (optional). */
+  creatureId: string | null
+  /** DM-facing name. */
+  name: string
+  /** What players see next to the token ('' = no label). */
+  playerLabel: string
+  color: string
+  x: number
+  y: number
+  /** Shown on the Player View (when not under fog). */
+  playerVisible: boolean
+  mode: TrackerMode
+  /** Speed in feet per minute (normal travel pace is 264). */
+  speed: number
+  /** Distance walked along the patrol cycle, in map pixels. */
+  progress: number
+  routine: TrackerRoutine
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type TrackerEditable = 'mapId' | 'creatureId' | 'name' | 'playerLabel' | 'color' | 'x' | 'y' | 'playerVisible' | 'mode' | 'speed' | 'progress' | 'routine' | 'notes' | 'sortOrder'
+export type TrackerCreate = Pick<TrackerRecord, 'mapId' | 'x' | 'y'> & Partial<Pick<TrackerRecord, TrackerEditable>>
+export type TrackerPatch = Partial<Pick<TrackerRecord, TrackerEditable>>
+
+export const OPERATION_STATUSES = ['planned', 'active', 'done', 'failed'] as const
+export type OperationStatus = (typeof OPERATION_STATUSES)[number]
+
+export interface OperationStep {
+  id: string
+  title: string
+  /** In-game minute the step happens unless the party stops it; null = no deadline. */
+  dueAt: number | null
+  done: boolean
+  /** When the clock passed the deadline (in-game minutes); null = not yet. */
+  firedAt: number | null
+  notes: string
+}
+
+/** A multi-step plan an NPC, monster or faction carries out over in-game time. */
+export interface OperationRecord {
+  id: string
+  campaignId: string
+  name: string
+  /** Who runs it: an NPC/monster or a wiki page (faction). */
+  ownerKind: EntityKind | null
+  ownerId: string | null
+  status: OperationStatus
+  steps: OperationStep[]
+  notes: string
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type OperationEditable = 'name' | 'ownerKind' | 'ownerId' | 'status' | 'steps' | 'notes' | 'sortOrder'
+export type OperationCreate = Partial<Pick<OperationRecord, OperationEditable>>
+export type OperationPatch = Partial<Pick<OperationRecord, OperationEditable>>
+
+/** A deadline the clock just passed. */
+export interface FiredStep {
+  operationId: string
+  operationName: string
+  stepId: string
+  stepTitle: string
+  dueAt: number
+}
+
+/** What happened when the clock moved: trackers that moved, operations whose steps came due. */
+export interface TrackerTickResult {
+  trackers: TrackerRecord[]
+  operations: OperationRecord[]
+  fired: FiredStep[]
+  /** Tracker ids now fleeing. */
+  fleeing: string[]
+}

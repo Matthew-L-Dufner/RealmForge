@@ -158,6 +158,19 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('loot:update', id, patch),
     delete: (id) => invoke('loot:delete', id)
   },
+  trackers: {
+    list: () => invoke('trackers:list'),
+    create: (input) => invoke('trackers:create', input),
+    update: (id, patch) => invoke('trackers:update', id, patch),
+    delete: (id) => invoke('trackers:delete', id),
+    tick: (from, to) => invoke('trackers:tick', from, to)
+  },
+  operations: {
+    list: () => invoke('operations:list'),
+    create: (input) => invoke('operations:create', input),
+    update: (id, patch) => invoke('operations:update', id, patch),
+    delete: (id) => invoke('operations:delete', id)
+  },
   shops: {
     state: (shopId) => invoke('shops:state', shopId),
     update: (shopId, patch) => invoke('shops:update', shopId, patch),

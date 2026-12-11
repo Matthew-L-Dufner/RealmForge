@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) and 5 (Shops & economy) are complete. Phases 6–10 are planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) and 6 (NPC & monster tracker: routines, operations) are complete. Phases 7–10 are planned in `PRD.md`.
 
 ---
 
@@ -57,6 +57,7 @@ realmforge/
 │   │   ├── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
 │   │   ├── importBundle.ts      # .rforge.json bundle types, normalizeBundle (validation), mergeBundles
 │   │   ├── markdown.ts          # light markdown → TipTap doc (bundle content/notes, [[links]])
+│   │   ├── tracker.ts           # NPC/monster tracker simulation: stepTracker (patrol/schedule/guard/wander/follow/flee), dueSteps
 │   │   ├── economy.ts           # coins ↔ copper, price parsing, paying with change, shop pricing/haggle/stock/restock
 │   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates, formatting
 │   │   ├── playerView.ts        # PlayerFrame: the player-safe data the Player View window renders
@@ -65,13 +66,13 @@ realmforge/
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
 │   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
 │   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait),
-│   │   │                        # play.ts (encounters/tables/loot/xp/shops), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
+│   │   │                        # play.ts (encounters/tables/loot/xp/shops/trackers/operations), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
 │   │   ├── db/
 │   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
 │   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links,
 │   │   │   │                    #   encounters, random_tables, loot_items, xp_awards,
 │   │   │                    #   map_states, handouts, calendar_events, sessions, session_log,
-│   │   │                    #   shop_states, shop_transactions)
+│   │   │                    #   shop_states, shop_transactions, trackers, operations)
 │   │   │   ├── client.ts        # Single active connection (ConnectionManager)
 │   │   │   ├── migrate.ts       # Bundled-SQL migration runner
 │   │   │   ├── repo.ts          # All queries; take `db` as a parameter (unit-testable)
@@ -98,15 +99,15 @@ realmforge/
 │   │   │                        #   useEncounters/useTables/useLoot/useXpLog), tableRollStore,
 │   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow),
 │   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession),
-│   │   │                        #   shopStore (shop counter: trades applied from Main's results)
+│   │   │                        #   shopStore (shop counter: trades applied from Main's results), trackerStore (runTrackerTick)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer, importReview,
 │   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,import,playerView,reference}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,import,playerView,reference}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
-│   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, SettingsPage
+│   │                            #   CombatPage, TablesPage, LootPage, CalendarPage, SessionsPage, TrackerPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
 ├── scripts/build-srd.mjs        # Regenerates src/renderer/data/srd-*.json from 5e-bits/5e-database
 └── tests/                       # Vitest
@@ -171,6 +172,12 @@ realmforge/
 * Trades run in Main (`shopBuy` / `shopSell` / `undoShopTransaction` in `repo.ts`), each in one transaction that moves coins (stash or a character's purse), loot rows and stock together. Each trade stores the signed coin change (and a loot snapshot when selling) so it can be undone exactly. The renderer flushes pending party, loot and campaign saves before a trade, then applies the returned records without saving them again (`useShopCounter`).
 * Restock is lazy: `getShopState` with the current game time resets `sold` when `restockDays` have passed. Coin math lives in `shared/economy.ts`; `lib/loot.ts` re-exports `COIN_CP`/`coinsToCp` from it.
 
+### NPC & monster tracker
+* Tracker tokens (`trackers`) and operations (`operations`) are campaign content. A token has a position on one map, a `mode` and a `routine` JSON (patrol path + loop, schedule stops by minute of day, anchor, zone, wander radius, follow distance, flee-when-Bloodied). Speeds are feet per in-game minute; map pixels per foot come from the grid calibration (`pxPerFoot`).
+* Movement is computed by `stepTracker()` in `shared/tracker.ts` (pure, unit-tested) and applied in Main by `tickTrackers()` in one transaction, which also fires operation steps whose deadline the clock passed (`dueSteps`, each step fires once via `firedAt`). Main reads party tokens, zones and running encounters (Bloodied creatures) from the database, so the renderer flushes those stores before a tick.
+* `advanceTime()` / `setGameTime()` call `runTrackerTick(from, to)` (queued, so overlapping advances stay in order). Time going backwards moves nothing and fires nothing. Wander targets are seeded by token id and in-game hour, so results are deterministic.
+* The Player View gets only `playerVisible` tokens outside the fog, as `{ id, x, y, color, label }` where `label` is the token's `playerLabel` — never its DM name, notes or routine.
+
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.
 * `worldStore` flushes pending saves (`useMaps.getState().flushAll()`) before switching campaigns or worlds; do the same for any new store with a debounced saver.
@@ -183,7 +190,7 @@ realmforge/
 ### UI & UX
 * **Dark mode first:** tokens in `index.css` (`--color-background #0f1117`, `--color-card #1a1d27`, amber `--color-primary #f5b544`). Use token classes (`bg-card`, `text-muted-foreground`, `border-border`, `text-primary`), not raw hex, in components.
 * **Non-destructive navigation:** details open in the right-hand `SlideOverDrawer` (`uiStore.drawer`) over the current page. The Maps page stays mounted (hidden) when switching pages, so zoom/pan survive.
-* **Keyboard:** `Ctrl+K` command palette (also rolls dice expressions), `Esc` closes drawers. Combat: `N` next turn, `B` back. Map tools: `V` select, `P` pin, `R` ruler, `C` calibrate, `Z` encounter zone (click points; Enter, double-click or the first point closes it; right-click undoes a point), `G` grid panel, `W` VTT walls, `O` fog of war (`1` box, `2` brush, `3` polygon, `Alt` inverts reveal/hide, `Ctrl+Z` undo), `T` place the party token, `F` fit, `+`/`-` zoom. Player View window: double-click or `F11` full screen, `Esc` leaves it. Map-local `Esc` (clear ruler / zone draft) is handled in the capture phase before the global handler.
+* **Keyboard:** `Ctrl+K` command palette (also rolls dice expressions), `Esc` closes drawers. Combat: `N` next turn, `B` back. Map tools: `V` select, `P` pin, `R` ruler, `C` calibrate, `Z` encounter zone (click points; Enter, double-click or the first point closes it; right-click undoes a point), `G` grid panel, `W` VTT walls, `O` fog of war (`1` box, `2` brush, `3` polygon, `Alt` inverts reveal/hide, `Ctrl+Z` undo), `T` place the party token, `A` place an NPC/monster tracker token (patrol paths: click waypoints, right-click removes the last, Enter/Esc finishes), `F` fit, `+`/`-` zoom. Player View window: double-click or `F11` full screen, `Esc` leaves it. Map-local `Esc` (clear ruler / zone draft) is handled in the capture phase before the global handler.
 
 ---
 

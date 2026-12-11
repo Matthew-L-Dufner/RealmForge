@@ -164,3 +164,13 @@ describe('rules quick reference', () => {
     expect(searchRules('', '2014').reduce((n, s) => n + s.entries.length, 0)).toBeLessThan(searchRules('').reduce((n, s) => n + s.entries.length, 0))
   })
 })
+
+describe('player frame: tracker tokens', () => {
+  it('shows only visible tokens outside the fog, with the player label and nothing DM-only', () => {
+    const tok = (id: string, x: number, playerVisible: boolean, mapId = 'm1') =>
+      ({ id, mapId, x, y: 100, color: '#f00', name: `DM name ${id}`, playerLabel: id === 'guard' ? 'Guard' : '', playerVisible, notes: 'SECRET', mode: 'patrol', routine: { path: [{ x: 1, y: 2 }] } }) as never
+    const f = buildPlayerFrame(inputs({ trackers: [tok('guard', 100, true), tok('spy', 120, false), tok('fogged', 700, true), tok('other', 100, true, 'm2')] }))
+    expect(f.scene.kind === 'map' && f.scene.tokens).toEqual([{ id: 'guard', x: 100, y: 100, color: '#f00', label: 'Guard' }])
+    expect(JSON.stringify(f)).not.toMatch(/SECRET|DM name|path/)
+  })
+})
