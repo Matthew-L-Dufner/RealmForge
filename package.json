@@ -58,5 +58,20 @@
     "vite": "^8.4.2",
     "vitest": "^5.1.2",
     "zustand": "^5.1.0"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "^8.1.9",
+      "minimatch@^10.2.5": "^11.0.13"
+    },
+    "@electron/universal": {
+      "minimatch@^9.0.3": "^11.0.13"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "^13.2.0"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
   }
 }

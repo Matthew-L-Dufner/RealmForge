@@ -73,3 +73,13 @@ to reproduce and the affected version. You should get a reply within a week.
   user-controlled URLs that aren't `https://`.
 - Run `npm audit --omit=dev` before a release: it should report 0 vulnerabilities. Advisories that
   only affect build tools (electron-builder, drizzle-kit) don't ship in the installer.
+- The `overrides` in `package.json` patch build tools whose own ranges still pin vulnerable
+  packages: `tar` 8 and `minimatch` 11 for electron-builder 26, node-gyp 13 (which uses `tar` 8)
+  for `@electron/rebuild`, and a patched esbuild for drizzle-kit's unused `@esbuild-kit` loader.
+  Drop each one when the parent's own release depends on a fixed version (electron-builder 27
+  does). Never run `npm audit fix --force`: it downgrades electron-builder and drizzle-kit.
+- The full `npm audit` still lists moderate advisories in electron-builder 26's `@electron/asar` 3
+  → `glob` 7 and in its Squirrel.Windows chain (`electron-winstaller` → `temp` → `rimraf` 2 →
+  `glob` 7). Their fixes are new majors of exact-pinned packages, so they stay until electron-builder
+  27 is stable. Our NSIS build never calls that `glob`: electron-builder writes `app.asar` with
+  `createPackageFromStreams`, which doesn't crawl the disk, and Squirrel.Windows isn't a target.
