@@ -32,6 +32,7 @@ import type {
   WikiType
 } from '../../shared/domain'
 import type { EntityKind, RichDoc } from '../../shared/richtext'
+import type { Spellcasting } from '../../shared/spellcasting'
 import type { AbilityKey, StatBlock } from '../../shared/statblock'
 
 const timestamps = {
@@ -245,6 +246,11 @@ export const characters = sqliteTable(
     conditions: text('conditions', { mode: 'json' }).$type<string[]>().notNull(),
     notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
     portraitPath: text('portrait_path'),
+    /** Spell slots, pact magic, spells and concentration (Phase 9). */
+    spellcasting: text('spellcasting', { mode: 'json' })
+      .$type<Spellcasting>()
+      .notNull()
+      .default(sql`'{"autoSlots":true,"slots":[0,0,0,0,0,0,0,0,0],"used":[0,0,0,0,0,0,0,0,0],"pact":null,"spells":[],"concentration":null}'`),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },

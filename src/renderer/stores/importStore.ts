@@ -3,12 +3,15 @@ import type { AiStatus, ImportFile } from '@preload/types'
 import { bundleItemCount, emptyBundle, mergeBundles, type BundleApplyResult, type DocBlock, type ImportBundle } from '@shared/importBundle'
 import { notesToBundle } from '../lib/notesImport'
 import { characterFromFormFields } from '../lib/characterSheet'
+import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, type KnownCreature } from '../lib/docAnalyzer'
 import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
 import { useSrd } from './srdStore'
+import { useCompendium } from './compendiumStore'
+import { campaignEdition } from './entityIndex'
 import { useWorld } from './worldStore'
 import { useUi } from './uiStore'
 
@@ -101,12 +104,18 @@ const INITIAL = {
   error: null
 }
 
+/** Matches bundle characters' spell names to the SRD compendium of the campaign's edition. */
+async function withCompendiumSpells(bundle: ImportBundle): Promise<ImportBundle> {
+  if (!bundle.characters.some((c) => c.spells.length)) return bundle
+  return fillCharacterSpells(bundle, await useCompendium.getState().load(campaignEdition()))
+}
+
 export const useImport = create<ImportState>((set, get) => {
   const load = async (file: ImportFile) => {
     set({ ...INITIAL, stage: 'reading', fileName: file.fileName, progress: 'Reading…' })
     try {
       if (file.kind === 'bundle') {
-        const bundle = file.bundle.encounters.length ? fillEncounterStats(file.bundle, await knownCreatures()) : file.bundle
+        const bundle = await withCompendiumSpells(file.bundle.encounters.length ? fillEncounterStats(file.bundle, await knownCreatures()) : file.bundle)
         const items = toReview(bundle, [], existingNames())
         set({ stage: 'review', items, selected: items[0]?.uid ?? null, warnings: file.warnings, source: 'bundle' })
         return
@@ -125,7 +134,7 @@ export const useImport = create<ImportState>((set, get) => {
         // A fillable character sheet (D&D Beyond export, official sheet): its form fields are the character.
         const pc = characterFromFormFields(res.fields)
         if (pc) {
-          const bundle = { ...emptyBundle(baseName(file.fileName)), characters: [pc] }
+          const bundle = await withCompendiumSpells({ ...emptyBundle(baseName(file.fileName)), characters: [pc] })
           const items = toReview(bundle, [], existingNames())
           const warnings = useWorld.getState().session?.activeCampaignId ? [] : ['Open a campaign before importing: player characters belong to a campaign.']
           set({ stage: 'review', items, selected: items[0]?.uid ?? null, warnings, source: 'bundle' })

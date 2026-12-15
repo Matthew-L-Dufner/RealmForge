@@ -4,6 +4,7 @@
  */
 
 import type { EntityKind, EntityRef, RichDoc } from './richtext'
+import type { Spellcasting } from './spellcasting'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
@@ -400,6 +401,8 @@ export interface CharacterRecord {
   conditions: string[]
   notes: RichDoc
   portraitPath: string | null
+  /** Spell slots, pact magic, known / prepared spells and concentration. */
+  spellcasting: Spellcasting
   sortOrder: number
   createdAt: number
   updatedAt: number

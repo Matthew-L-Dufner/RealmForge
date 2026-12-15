@@ -7,6 +7,9 @@ import { cn } from '../../lib/utils'
 import { useParty } from '../../stores/codexStores'
 import { openEntityPage } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
+import { useActiveCampaign } from '../../stores/worldStore'
+import { spellRulesFor, withAutoSlots } from '@shared/spellcasting'
+import { SpellcastingEditor } from './Spellcasting'
 import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
@@ -23,6 +26,12 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
   const remove = useParty((s) => s.remove)
   const upsert = useParty((s) => s.upsert)
   const set = (patch: CharacterPatch) => update(pc.id, patch)
+  const rules = spellRulesFor(useActiveCampaign()?.rules)
+  /** Class or level changes recompute automatic spell slots. */
+  const setClassLevel = (classes: string, level: number) => {
+    const spellcasting = withAutoSlots(pc.spellcasting, classes, level, rules)
+    set({ classes, level, ...(spellcasting !== pc.spellcasting ? { spellcasting } : {}) })
+  }
 
   const num = (key: keyof CharacterRecord, label: string, opts: { min?: number; nullable?: boolean } = {}) => (
     <Field label={label} htmlFor={`pc-${key}`}>
@@ -82,13 +91,12 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
 
       <div className="grid grid-cols-[1fr_5rem_6rem] gap-3">
         <Field label="Class(es)" htmlFor="pc-classes">
-          <Input id="pc-classes" value={pc.classes} placeholder="Wizard 5  ·  Fighter 3 / Rogue 2" onChange={(e) => {
-              const level = levelFromClasses(e.target.value)
-              set(level ? { classes: e.target.value, level } : { classes: e.target.value })
-            }}
+          <Input id="pc-classes" value={pc.classes} placeholder="Wizard 5  ·  Fighter 3 / Rogue 2" onChange={(e) => setClassLevel(e.target.value, levelFromClasses(e.target.value) || pc.level)}
           />
         </Field>
-        {num('level', 'Level', { min: 1 })}
+        <Field label="Level" htmlFor="pc-level">
+          <Input id="pc-level" type="number" min={1} max={20} value={pc.level} onChange={(e) => setClassLevel(pc.classes, Math.max(1, Math.min(20, int(e.target.value, 1))))} />
+        </Field>
         {num('xp', 'XP', { min: 0 })}
       </div>
 
@@ -127,6 +135,8 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
           ))}
         </div>
       </Field>
+
+      <SpellcastingEditor pc={pc} compact={compact} />
 
       <Field label="Notes">
         <RichEditor key={pc.id} value={pc.notes} onChange={(notes) => set({ notes })} minHeight={compact ? 120 : 180} placeholder="Backstory hooks, goals, items to watch… type [[ to link" />

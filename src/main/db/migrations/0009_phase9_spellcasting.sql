@@ -1,0 +1,1 @@
+ALTER TABLE `characters` ADD `spellcasting` text DEFAULT '{"autoSlots":true,"slots":[0,0,0,0,0,0,0,0,0],"used":[0,0,0,0,0,0,0,0,0],"pact":null,"spells":[],"concentration":null}' NOT NULL;

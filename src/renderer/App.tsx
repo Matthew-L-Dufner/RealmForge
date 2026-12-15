@@ -19,6 +19,7 @@ import { QuickReferenceDrawer } from './components/reference/QuickReferenceDrawe
 import { PlayerViewSync } from './components/playerView/PlayerViewSync'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
+import { CompendiumPage } from './pages/CompendiumPage'
 import { LootPage } from './pages/LootPage'
 import { MapsPage } from './pages/MapsPage'
 import { NpcsPage } from './pages/NpcsPage'
@@ -77,6 +78,7 @@ function Shell() {
           {page === 'combat' && <CombatPage />}
           {page === 'loot' && <LootPage />}
           {page === 'tables' && <TablesPage />}
+          {page === 'compendium' && <CompendiumPage />}
           {page === 'calendar' && <CalendarPage />}
           {page === 'sessions' && <SessionsPage />}
           {page === 'tracker' && <TrackerPage />}

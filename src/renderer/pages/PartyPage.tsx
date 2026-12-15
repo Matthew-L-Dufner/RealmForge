@@ -1,4 +1,5 @@
-import { BedDouble, Plus, Shield, UserPlus } from 'lucide-react'
+import { BedDouble, Coffee, Plus, Shield, UserPlus } from 'lucide-react'
+import { restSpellcasting } from '@shared/spellcasting'
 import { PartyCard } from '../components/party/PartyCard'
 import { EmptyDetail } from '../components/codex/common'
 import { Button } from '../components/ui/button'
@@ -17,8 +18,15 @@ export function PartyPage() {
   }
 
   const longRest = () => {
-    for (const pc of items) update(pc.id, { hpCurrent: pc.hpMax, hpTemp: 0, exhaustion: Math.max(0, pc.exhaustion - 1) }, true)
-    useUi.getState().toast('Long rest: HP restored, temp HP cleared, exhaustion −1', 'success')
+    for (const pc of items) {
+      update(pc.id, { hpCurrent: pc.hpMax, hpTemp: 0, exhaustion: Math.max(0, pc.exhaustion - 1), spellcasting: restSpellcasting(pc.spellcasting, 'long') }, true)
+    }
+    useUi.getState().toast('Long rest: HP and spell slots restored, temp HP cleared, concentration ended, exhaustion −1', 'success')
+  }
+
+  const shortRest = () => {
+    for (const pc of items) if (pc.spellcasting.pact) update(pc.id, { spellcasting: restSpellcasting(pc.spellcasting, 'short') }, true)
+    useUi.getState().toast('Short rest: pact slots restored (spend Hit Dice on the cards)', 'success')
   }
 
   if (items.length === 0) {
@@ -66,6 +74,9 @@ export function PartyPage() {
             </span>
           ))}
         </div>
+        <Button variant="outline" size="sm" onClick={shortRest} title="Short rest: warlock pact slots come back">
+          <Coffee /> Short rest
+        </Button>
         <Button variant="outline" size="sm" onClick={longRest}>
           <BedDouble /> Long rest
         </Button>

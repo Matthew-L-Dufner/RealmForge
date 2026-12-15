@@ -11,6 +11,8 @@ import { useActiveCampaign } from '../../stores/worldStore'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip } from '../ui/tooltip'
 import { HpBar, HpInput } from './HpControl'
+import { SpellSlotsSummary } from './Spellcasting'
+import { applyDamageToConcentration } from '../../stores/compendiumActions'
 
 function Stat({ icon, label, value, title }: { icon: React.ReactNode; label: string; value: React.ReactNode; title?: string }) {
   return (
@@ -89,7 +91,14 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
           {pc.hpTemp > 0 && <span className="pb-0.5 text-xs font-medium text-[#60a5fa]">+{pc.hpTemp} temp</span>}
           {down && <span className="pb-0.5 text-xs font-semibold uppercase text-destructive">Down</span>}
           <span className="flex-1" />
-          <HpInput name={pc.name} state={pc} onApply={(next) => set(next)} />
+          <HpInput
+            name={pc.name}
+            state={pc}
+            onApply={(next) => {
+              set(next)
+              applyDamageToConcentration(pc, next)
+            }}
+          />
         </div>
         <HpBar hpCurrent={pc.hpCurrent} hpMax={pc.hpMax} hpTemp={pc.hpTemp} />
       </div>
@@ -108,6 +117,8 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
         <span title="Initiative bonus">Init {fmtMod(pc.initiativeBonus)}</span>
         {pc.senses && <span className="truncate" title={pc.senses}>{pc.senses}</span>}
       </div>
+
+      <SpellSlotsSummary pc={pc} />
 
       <div className="flex items-center gap-2">
         <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Exhaustion</span>

@@ -75,6 +75,7 @@ import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
 import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
+import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
 import type { WorldDb } from './client'
 import {
   campaigns,
@@ -669,6 +670,13 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
     ...input,
     hpMax,
     name: input.name.trim() || 'New character',
+    // Slots follow the class string from the start (2014 or 2024 rules, by the campaign's rules).
+    spellcasting: withAutoSlots(
+      normalizeSpellcasting(input.spellcasting),
+      input.classes ?? '',
+      input.level ?? 1,
+      spellRulesFor(getCampaign(db, campaignId)?.rules)
+    ),
     id: randomUUID(),
     campaignId,
     sortOrder: count,
@@ -681,8 +689,9 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
 }
 
 export function updateCharacter(db: WorldDb, id: string, patch: CharacterPatch): CharacterRecord {
+  const clean = patch.spellcasting !== undefined ? { ...patch, spellcasting: normalizeSpellcasting(patch.spellcasting) } : patch
   db.update(characters)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(characters.id, id))
     .run()
   const row = getCharacter(db, id)

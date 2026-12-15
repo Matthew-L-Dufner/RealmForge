@@ -5,6 +5,7 @@ import { AwardXpDialog } from '../components/combat/AwardXpDialog'
 import { EmptyDetail } from '../components/codex/common'
 import { EntityPicker } from '../components/codex/EntityPicker'
 import { CoinsEditor } from '../components/loot/CoinsEditor'
+import { CompendiumItemPicker } from '../components/loot/CompendiumItemPicker'
 import { Button } from '../components/ui/button'
 import { Input, NativeSelect } from '../components/ui/input'
 import {
@@ -272,6 +273,7 @@ export function LootPage() {
                   </option>
                 ))}
               </NativeSelect>
+              <CompendiumItemPicker ownerId={ownerFilter !== 'all' && ownerFilter !== 'stash' ? ownerFilter : null} />
               <Button size="sm" onClick={() => void create({ name: 'New item', ownerId: ownerFilter !== 'all' && ownerFilter !== 'stash' ? ownerFilter : null })}>
                 <Plus /> Item
               </Button>

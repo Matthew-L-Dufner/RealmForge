@@ -84,6 +84,13 @@ export function characterFromFormFields(fields: FormFields): BundleCharacter | n
     if (vals.length) notes.push(`## ${label}\n\n${vals.join('\n\n')}`)
   }
   const xpText = get(FIELDS.xp) ?? ''
+  // Spell names: D&D Beyond's "spellName0…", the official sheet's "Spells 1014…". Headers such as
+  // "=== CANTRIPS ===" are skipped; levels and concentration come from the compendium on import.
+  const spells = [...byKey.entries()]
+    .filter(([k]) => /^spellname\d+$|^spells\d{4}$/.test(k))
+    .sort(([a], [b]) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')))
+    .map(([, v]) => v.split('\n')[0]!.trim())
+    .filter((v) => v && !/^[=\-–—*]|^(cantrips?|\d(st|nd|rd|th)\s+level)\b/i.test(v))
   const raw = {
     name,
     player: get(FIELDS.player) ?? '',
@@ -102,7 +109,8 @@ export function characterFromFormFields(fields: FormFields): BundleCharacter | n
     // "Milestone" sheets have no XP number.
     xp: /\d/.test(xpText) ? intOf(xpText.replace(/,/g, '')) : 0,
     coins: Object.fromEntries((['cp', 'sp', 'ep', 'gp', 'pp'] as const).map((k) => [k, intOf(get(FIELDS[k])?.replace(/,/g, '')) ?? 0])),
-    notes: notes.join('\n\n')
+    notes: notes.join('\n\n'),
+    spells
   }
   return normalizeBundle({ characters: [raw] }).bundle.characters[0] ?? null
 }
