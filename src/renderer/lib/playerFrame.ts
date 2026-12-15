@@ -2,13 +2,49 @@
  * Builds the player-safe frame sent to the Player View window. Pure: everything DM-only
  * (hidden pins, fogged pins, hidden combatants, exact monster HP, notes) is filtered here.
  */
-import type { TrackerRecord, CampaignInfo, CharacterRecord, EncounterRecord, HandoutRecord, MapRecord, MapStateRecord, PinRecord } from '@shared/domain'
+import type {
+  TrackerRecord,
+  CampaignInfo,
+  CharacterRecord,
+  CreatureRecord,
+  EncounterRecord,
+  HandoutRecord,
+  KnowledgeRecord,
+  MapRecord,
+  MapStateRecord,
+  PinRecord,
+  QuestRecord,
+  QuestStatus,
+  WikiPageRecord,
+  WikiType
+} from '@shared/domain'
 import { formatDate, harptos, minutesToDate, normalizeCalendar, partOfDay, formatTime } from '@shared/calendar'
-import { BLANK_FRAME, healthOf, type PlayerCombatant, type PlayerFrame, type PlayerInitiative, type PlayerScene } from '@shared/playerView'
+import {
+  BLANK_FRAME,
+  healthOf,
+  type PlayerBoardScene,
+  type PlayerCombatant,
+  type PlayerFrame,
+  type PlayerInitiative,
+  type PlayerKnownEntry,
+  type PlayerPartyMember,
+  type PlayerQuest,
+  type PlayerScene
+} from '@shared/playerView'
 import { isFogged } from './fog'
 import { sortByInitiative } from './encounter'
 
-export type PlayerSceneMode = 'map' | 'handout' | 'blank'
+export type PlayerSceneMode = 'map' | 'board' | 'handout' | 'blank'
+
+/** Sections of the quest board. */
+export interface BoardSettings {
+  quests: boolean
+  /** Completed and failed quests too. */
+  finished: boolean
+  places: boolean
+  people: boolean
+  lore: boolean
+}
 
 export interface PlayerViewSettings {
   mode: PlayerSceneMode
@@ -19,9 +55,14 @@ export interface PlayerViewSettings {
   showPinLabels: boolean
   showInitiative: boolean
   showClock: boolean
+  /** Party HP and conditions bar along the bottom. */
+  showParty: boolean
+  board: BoardSettings
   handoutId: string | null
   blankMessage: string
 }
+
+export const DEFAULT_BOARD: BoardSettings = { quests: true, finished: false, places: true, people: true, lore: true }
 
 export const DEFAULT_PLAYER_SETTINGS: PlayerViewSettings = {
   mode: 'map',
@@ -30,6 +71,8 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerViewSettings = {
   showPinLabels: true,
   showInitiative: true,
   showClock: true,
+  showParty: true,
+  board: DEFAULT_BOARD,
   handoutId: null,
   blankMessage: ''
 }
@@ -55,6 +98,12 @@ export interface FrameInputs {
   campaign: CampaignInfo | null
   /** NPC & monster tracker tokens of the campaign (all maps). */
   trackers?: TrackerRecord[]
+  /** Quests of the campaign; only those shared with the players reach the board. */
+  quests?: QuestRecord[]
+  /** What the party knows (wiki pages and NPCs). */
+  knowledge?: KnowledgeRecord[]
+  wiki?: WikiPageRecord[]
+  creatures?: CreatureRecord[]
 }
 
 function mapScene(inp: FrameInputs): PlayerScene {
@@ -126,20 +175,86 @@ export function playerClock(campaign: CampaignInfo | null): string | null {
   return `${formatDate(cal, d, { weekday: true })} · ${formatTime(d.minuteOfDay)} · ${partOfDay(d.minuteOfDay).label}`
 }
 
+/** The party bar: every PC's exact HP, conditions (with exhaustion) and concentration. */
+export function playerParty(party: CharacterRecord[]): PlayerPartyMember[] {
+  return party.map((c) => ({
+    id: c.id,
+    name: c.name,
+    portraitPath: c.portraitPath ?? null,
+    hp: { current: c.hpCurrent, max: c.hpMax, temp: c.hpTemp },
+    health: healthOf(c.hpCurrent, c.hpMax),
+    conditions: [...(c.conditions ?? []), ...((c.exhaustion ?? 0) > 0 ? [`Exhaustion ${c.exhaustion}`] : [])],
+    concentration: c.spellcasting?.concentration?.name ?? null
+  }))
+}
+
+const QUEST_ORDER: Record<QuestStatus, number> = { active: 0, rumor: 1, 'on-hold': 2, completed: 3, failed: 4 }
+const WIKI_LABEL: Record<WikiType, string> = { location: 'Location', shop: 'Shop', faction: 'Faction', lore: 'Lore', item: 'Item' }
+const PLACE_TYPES: ReadonlySet<WikiType> = new Set(['location', 'shop'])
+
+/**
+ * "What the party knows": quests the DM shared (title, status, summary and stages not marked
+ * hidden; the giver only once the party knows that NPC) and the wiki pages and NPCs marked as
+ * known, each with the DM's note for the players. DM notes, rewards and page content never go in.
+ */
+export function boardScene(inp: FrameInputs): PlayerBoardScene {
+  const board = inp.settings.board
+  const wiki = new Map((inp.wiki ?? []).map((w) => [w.id, w]))
+  const creatures = new Map((inp.creatures ?? []).map((c) => [c.id, c]))
+  const knowledge = inp.knowledge ?? []
+  const knownWiki = new Set(knowledge.filter((k) => k.entityKind === 'wiki').map((k) => k.entityId))
+  const knownCreatures = new Set(knowledge.filter((k) => k.entityKind === 'creature').map((k) => k.entityId))
+
+  const quests: PlayerQuest[] = board.quests
+    ? (inp.quests ?? [])
+        .filter((q) => q.playerVisible && (board.finished || (q.status !== 'completed' && q.status !== 'failed')))
+        .sort((a, b) => QUEST_ORDER[a.status] - QUEST_ORDER[b.status] || a.sortOrder - b.sortOrder)
+        .map((q) => ({
+          id: q.id,
+          title: q.title,
+          status: q.status,
+          summary: q.summary,
+          giver: q.giverId && knownCreatures.has(q.giverId) ? (creatures.get(q.giverId)?.name ?? null) : null,
+          stages: q.stages.filter((st) => !st.hidden).map((st) => ({ text: st.text, done: st.done }))
+        }))
+    : []
+
+  const places: PlayerKnownEntry[] = []
+  const people: PlayerKnownEntry[] = []
+  const lore: PlayerKnownEntry[] = []
+  for (const k of knowledge) {
+    if (k.entityKind === 'creature') {
+      const c = creatures.get(k.entityId)
+      if (!c || !board.people) continue
+      people.push({ id: k.id, title: c.name, type: c.kind === 'npc' ? 'NPC' : 'Creature', parent: null, note: k.note, portraitPath: c.portraitPath })
+      continue
+    }
+    const page = wiki.get(k.entityId)
+    if (!page) continue
+    const isPlace = PLACE_TYPES.has(page.type)
+    if (isPlace ? !board.places : !board.lore) continue
+    const parent = page.parentId && knownWiki.has(page.parentId) ? (wiki.get(page.parentId)?.title ?? null) : null
+    ;(isPlace ? places : lore).push({ id: k.id, title: page.title, type: WIKI_LABEL[page.type], parent, note: k.note, portraitPath: null })
+  }
+  return { kind: 'board', quests, places, people, lore }
+}
+
 export function buildPlayerFrame(inp: FrameInputs): PlayerFrame {
   const s = inp.settings
   let scene: PlayerScene = BLANK_FRAME.scene
   if (s.mode === 'map') scene = mapScene(inp)
+  else if (s.mode === 'board') scene = boardScene(inp)
   else if (s.mode === 'handout') {
     const h = inp.handouts.find((x) => x.id === s.handoutId)
     scene = h
-      ? { kind: 'handout', id: h.id, title: h.title, imagePath: h.kind === 'image' ? h.imagePath : null, text: h.kind === 'text' ? h.text : '' }
+      ? { kind: 'handout', id: h.id, title: h.title, imagePath: h.kind === 'image' ? h.imagePath : null, text: h.text }
       : { kind: 'blank', message: s.blankMessage }
   } else scene = { kind: 'blank', message: s.blankMessage }
 
   return {
     scene,
     initiative: s.showInitiative ? playerInitiative(inp.encounters.find((e) => e.status === 'running'), inp.party) : null,
-    clock: s.showClock ? playerClock(inp.campaign) : null
+    clock: s.showClock ? playerClock(inp.campaign) : null,
+    party: s.showParty && inp.party.length > 0 ? playerParty(inp.party) : null
   }
 }

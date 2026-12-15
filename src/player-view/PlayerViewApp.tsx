@@ -1,14 +1,25 @@
-import { MonitorPlay, Shield, Skull, Swords } from 'lucide-react'
+import { Check, Circle as CircleIcon, MonitorPlay, Shield, Skull, Sparkles, Swords } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Group, Image as KImage, Layer, Stage, Text } from 'react-konva'
 import { assetUrl } from '@preload/types'
-import { BLANK_FRAME, type PlayerCombatant, type PlayerFrame, type PlayerHandoutScene, type PlayerMapScene } from '@shared/playerView'
+import {
+  BLANK_FRAME,
+  type PlayerBoardScene,
+  type PlayerCombatant,
+  type PlayerFrame,
+  type PlayerHandoutScene,
+  type PlayerKnownEntry,
+  type PlayerMapScene,
+  type PlayerPartyMember,
+  type PlayerQuest
+} from '@shared/playerView'
 import { FogLayer } from '../renderer/components/map/FogLayer'
 import { GridOverlay } from '../renderer/components/map/GridLayer'
 import { PartyToken } from '../renderer/components/map/PartyToken'
 import { TrackerToken } from '../renderer/components/map/TrackerLayer'
 import { useHtmlImage } from '../renderer/components/map/useHtmlImage'
 import { PIN_META } from '../renderer/lib/pins'
+import { QUEST_META } from '../renderer/lib/quests'
 import { cn } from '../renderer/lib/utils'
 
 /**
@@ -30,6 +41,7 @@ export default function PlayerViewApp() {
   }, [])
 
   const { scene } = frame
+  const party = frame.party && frame.party.length > 0 ? frame.party : null
   return (
     <div
       className={cn('relative h-full overflow-hidden bg-black text-foreground select-none', idle && 'cursor-none')}
@@ -38,7 +50,8 @@ export default function PlayerViewApp() {
       data-scene={scene.kind}
     >
       {scene.kind === 'map' && <MapScene scene={scene} />}
-      {scene.kind === 'handout' && <HandoutScene scene={scene} />}
+      {scene.kind === 'board' && <BoardScene scene={scene} roomForParty={!!party} roomForInitiative={!!frame.initiative} />}
+      {scene.kind === 'handout' && <HandoutScene scene={scene} roomForParty={!!party} />}
       {scene.kind === 'blank' && <BlankScene message={scene.message} />}
 
       {frame.clock && (
@@ -47,6 +60,7 @@ export default function PlayerViewApp() {
         </div>
       )}
       {frame.initiative && <InitiativeOverlay init={frame.initiative} />}
+      {party && <PartyBar party={party} roomForInitiative={!!frame.initiative} />}
     </div>
   )
 }
@@ -148,11 +162,18 @@ function MapScene({ scene }: { scene: PlayerMapScene }) {
   )
 }
 
-function HandoutScene({ scene }: { scene: PlayerHandoutScene }) {
+function HandoutScene({ scene, roomForParty }: { scene: PlayerHandoutScene; roomForParty: boolean }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 p-10">
+    <div className={cn('flex h-full flex-col items-center justify-center gap-4 p-10', roomForParty && 'pb-32')}>
       {scene.imagePath ? (
-        <img src={assetUrl(scene.imagePath)} alt={scene.title} className="min-h-0 max-w-full flex-1 object-contain drop-shadow-2xl" />
+        <>
+          <img src={assetUrl(scene.imagePath)} alt={scene.title} className="min-h-0 max-w-full flex-1 object-contain drop-shadow-2xl" />
+          {scene.text && (
+            <p className="max-w-3xl text-center font-serif text-xl leading-relaxed whitespace-pre-wrap text-white/85" data-testid="handout-caption">
+              {scene.text}
+            </p>
+          )}
+        </>
       ) : (
         <article className="max-h-full max-w-3xl overflow-auto rounded-md bg-[#efe3c2] px-12 py-10 font-serif text-2xl leading-relaxed whitespace-pre-wrap text-[#2b2116] shadow-2xl">
           {scene.text || ' '}
@@ -175,6 +196,180 @@ function BlankScene({ message }: { message: string }) {
         </div>
       )}
     </div>
+  )
+}
+
+/* ------------------------------ Quest board ------------------------------ */
+
+function BoardScene({ scene, roomForParty, roomForInitiative }: { scene: PlayerBoardScene; roomForParty: boolean; roomForInitiative: boolean }) {
+  const side = [
+    { key: 'places', title: 'Places', items: scene.places },
+    { key: 'people', title: 'People', items: scene.people },
+    { key: 'lore', title: 'Lore', items: scene.lore }
+  ].filter((s) => s.items.length > 0)
+  const empty = scene.quests.length === 0 && side.length === 0
+  return (
+    <div
+      className={cn(
+        'flex h-full flex-col gap-6 overflow-hidden bg-[radial-gradient(ellipse_at_top,#1d2130,#07080c_70%)] px-10 pt-16 pb-8',
+        roomForParty && 'pb-32',
+        roomForInitiative && 'pr-80'
+      )}
+      data-testid="player-board"
+    >
+      <h1 className="font-display text-4xl font-semibold tracking-tight text-white/90">Quest board</h1>
+      {empty ? (
+        <p className="grid flex-1 place-items-center text-lg text-white/40">Nothing on the board yet.</p>
+      ) : (
+        <div className={cn('grid min-h-0 flex-1 gap-8', scene.quests.length > 0 && side.length > 0 ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'grid-cols-1')}>
+          {scene.quests.length > 0 && (
+            <section className="flex min-h-0 flex-col gap-3" aria-label="Quests">
+              <BoardHeading>Quests</BoardHeading>
+              <div className={cn('min-h-0 gap-3 overflow-hidden', side.length === 0 ? 'columns-2' : 'flex flex-col')}>
+                {scene.quests.map((q) => (
+                  <QuestCard key={q.id} quest={q} />
+                ))}
+              </div>
+            </section>
+          )}
+          {side.length > 0 && (
+            <div className={cn('min-h-0 gap-6 overflow-hidden', scene.quests.length === 0 ? 'grid grid-cols-3' : 'flex flex-col')}>
+              {side.map((s) => (
+                <section key={s.key} className="flex min-h-0 flex-col gap-2" aria-label={s.title}>
+                  <BoardHeading>{s.title}</BoardHeading>
+                  {s.items.map((e) => (
+                    <KnownCard key={e.id} entry={e} />
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BoardHeading({ children }: { children: React.ReactNode }) {
+  return <h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-primary/90">{children}</h2>
+}
+
+function QuestCard({ quest: q }: { quest: PlayerQuest }) {
+  const meta = QUEST_META[q.status]
+  const finished = q.status === 'completed' || q.status === 'failed'
+  return (
+    <article className={cn('mb-3 break-inside-avoid rounded-xl border border-white/10 bg-white/[0.04] px-5 py-4', finished && 'opacity-60')} data-testid="board-quest">
+      <div className="flex items-baseline gap-3">
+        <h3 className="min-w-0 flex-1 font-display text-2xl text-white">{q.title}</h3>
+        <span className="shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium" style={{ borderColor: meta.color, color: meta.color }}>
+          {meta.label}
+        </span>
+      </div>
+      {q.summary && <p className="mt-1 text-lg leading-snug text-white/75">{q.summary}</p>}
+      {q.giver && <p className="mt-1 text-sm text-white/50">From {q.giver}</p>}
+      {q.stages.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-1">
+          {q.stages.map((st, i) => (
+            <li key={i} className={cn('flex items-start gap-2 text-base', st.done ? 'text-white/40 line-through' : 'text-white/85')}>
+              {st.done ? <Check className="mt-1 size-4 shrink-0 text-emerald-400" /> : <CircleIcon className="mt-1 size-4 shrink-0 text-white/35" />}
+              <span>{st.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
+  )
+}
+
+function KnownCard({ entry: e }: { entry: PlayerKnownEntry }) {
+  return (
+    <article className="flex gap-3 rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3" data-testid="board-known">
+      {e.portraitPath && <img src={assetUrl(e.portraitPath)} alt="" className="size-14 shrink-0 rounded-md object-cover" />}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <h3 className="min-w-0 truncate font-display text-xl text-white">{e.title}</h3>
+          <span className="shrink-0 text-xs uppercase tracking-wide text-white/40">{e.type}</span>
+        </div>
+        {e.parent && <p className="text-sm text-white/50">in {e.parent}</p>}
+        {e.note && <p className="mt-1 text-base leading-snug whitespace-pre-wrap text-white/75">{e.note}</p>}
+      </div>
+    </article>
+  )
+}
+
+/* ------------------------------- Party bar ------------------------------- */
+
+function PartyBar({ party, roomForInitiative }: { party: PlayerPartyMember[]; roomForInitiative: boolean }) {
+  return (
+    <aside
+      className={cn('pointer-events-none absolute bottom-4 left-4 flex flex-wrap items-end justify-center gap-2', roomForInitiative ? 'right-80' : 'right-4')}
+      data-testid="player-party"
+    >
+      {party.map((m) => (
+        <PartyMemberCard key={m.id} member={m} />
+      ))}
+    </aside>
+  )
+}
+
+const HP_COLOR: Record<PlayerPartyMember['health'], string> = {
+  unhurt: 'bg-emerald-500',
+  hurt: 'bg-amber-400',
+  bloodied: 'bg-red-500',
+  down: 'bg-white/20'
+}
+
+function PartyMemberCard({ member: m }: { member: PlayerPartyMember }) {
+  const pct = m.hp.max > 0 ? Math.max(0, Math.min(100, (m.hp.current / m.hp.max) * 100)) : 0
+  const tempPct = m.hp.max > 0 ? Math.min(100 - pct, (m.hp.temp / m.hp.max) * 100) : 0
+  return (
+    <div
+      className={cn('flex w-56 items-center gap-2.5 rounded-xl border border-white/10 bg-black/75 p-2 backdrop-blur', m.health === 'down' && 'border-red-500/40')}
+      data-testid="party-member"
+    >
+      <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-white/10 text-sm font-semibold text-white/80">
+        {m.portraitPath ? <img src={assetUrl(m.portraitPath)} alt="" className={cn('size-full object-cover', m.health === 'down' && 'grayscale')} /> : initials(m.name)}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-1">
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">{m.name}</span>
+          <span className={cn('shrink-0 text-xs tabular-nums', m.health === 'bloodied' || m.health === 'down' ? 'text-red-300' : 'text-white/70')}>
+            {m.hp.current}/{m.hp.max}
+            {m.hp.temp > 0 && <span className="text-sky-300"> +{m.hp.temp}</span>}
+          </span>
+        </div>
+        <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-white/10">
+          <div className={cn('h-full transition-[width]', HP_COLOR[m.health])} style={{ width: `${pct}%` }} />
+          {tempPct > 0 && <div className="h-full bg-sky-400" style={{ width: `${tempPct}%` }} />}
+        </div>
+        {(m.conditions.length > 0 || m.concentration || m.health === 'down') && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {m.health === 'down' && <span className="rounded bg-red-500/20 px-1.5 text-[11px] text-red-200">Down</span>}
+            {m.concentration && (
+              <span className="flex items-center gap-0.5 rounded bg-violet-500/20 px-1.5 text-[11px] text-violet-200" title="Concentrating">
+                <Sparkles className="size-3" /> {m.concentration}
+              </span>
+            )}
+            {m.conditions.map((c) => (
+              <span key={c} className="rounded bg-amber-400/15 px-1.5 text-[11px] text-amber-200">
+                {c}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function initials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]!.toUpperCase())
+      .join('') || '?'
   )
 }
 

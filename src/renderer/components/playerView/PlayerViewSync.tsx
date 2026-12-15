@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { buildPlayerFrame } from '../../lib/playerFrame'
-import { useEncounters, useHandouts, useParty, useTrackers } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useHandouts, useKnowledge, useParty, useQuests, useTrackers, useWiki } from '../../stores/codexStores'
 import { useMapState } from '../../stores/mapStateStore'
 import { useMaps } from '../../stores/mapStore'
 import { usePastLock } from '../../stores/pastLock'
@@ -33,6 +33,10 @@ export function PlayerViewSync() {
         encounters: useEncounters.getState().items,
         party: useParty.getState().items,
         trackers: useTrackers.getState().items,
+        quests: useQuests.getState().items,
+        knowledge: useKnowledge.getState().items,
+        wiki: useWiki.getState().items,
+        creatures: useCreatures.getState().items,
         campaign: session?.campaigns.find((c) => c.id === session.activeCampaignId) ?? null
       })
       void window.api.playerView.publish(frame).catch(() => undefined)
@@ -50,6 +54,10 @@ export function PlayerViewSync() {
       useEncounters.subscribe(schedule),
       useParty.subscribe(schedule),
       useTrackers.subscribe(schedule),
+      useQuests.subscribe(schedule),
+      useKnowledge.subscribe(schedule),
+      useWiki.subscribe(schedule),
+      useCreatures.subscribe(schedule),
       useWorld.subscribe(schedule),
       usePastLock.subscribe(schedule),
       window.api.playerView.onStatus((open) => {

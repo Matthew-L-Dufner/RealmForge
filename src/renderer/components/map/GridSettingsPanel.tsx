@@ -1,10 +1,11 @@
-import { Grid3x3, X } from 'lucide-react'
+import { Grid3x3 } from 'lucide-react'
 import type { GridType, MapRecord } from '@shared/domain'
 import { cn } from '../../lib/utils'
 import { useMaps } from '../../stores/mapStore'
 import { Button } from '../ui/button'
 import { Input, Label } from '../ui/input'
 import { Switch } from '../ui/switch'
+import { FloatingPanel } from './FloatingPanel'
 
 const GRID_TYPES: { id: GridType; label: string }[] = [
   { id: 'none', label: 'None' },
@@ -48,14 +49,7 @@ export function GridSettingsPanel({ map, onClose, onCalibrate }: { map: MapRecor
   const set = (patch: Parameters<typeof updateMap>[1]) => updateMap(map.id, patch)
 
   return (
-    <div className="absolute left-16 top-3 z-20 w-72 animate-fade-in rounded-xl border border-border bg-card/95 p-4 shadow-2xl shadow-black/50 backdrop-blur">
-      <div className="mb-3 flex items-center gap-2">
-        <Grid3x3 className="size-4 text-primary" />
-        <h3 className="flex-1 text-sm font-semibold">Grid & Scale</h3>
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close grid settings">
-          <X />
-        </Button>
-      </div>
+    <FloatingPanel id="grid" title="Grid & Scale" icon={<Grid3x3 className="size-4 shrink-0 text-primary" />} onClose={onClose} closeLabel="Close grid settings" testId="grid-panel">
 
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
@@ -135,6 +129,6 @@ export function GridSettingsPanel({ map, onClose, onCalibrate }: { map: MapRecor
           Calibrate scale with a line…
         </Button>
       </div>
-    </div>
+    </FloatingPanel>
   )
 }

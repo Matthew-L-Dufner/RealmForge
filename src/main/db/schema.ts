@@ -14,6 +14,7 @@ import type {
   TradeKind,
   FogShape,
   HandoutKind,
+  KnowledgeKind,
   LogKind,
   SessionStatus,
   Combatant,
@@ -206,6 +207,8 @@ export const quests = sqliteTable(
     rewards: text('rewards').notNull().default(''),
     xp: integer('xp'),
     notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
+    /** Shown on the Player View quest board (title, status, summary, giver, stages not hidden). */
+    playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
@@ -393,6 +396,9 @@ export const handouts = sqliteTable(
     imagePath: text('image_path'),
     text: text('text').notNull().default(''),
     notes: text('notes').notNull().default(''),
+    /** Wiki page or NPC the handout was made from ("Show to players"); null otherwise. */
+    entityKind: text('entity_kind').$type<KnowledgeKind>(),
+    entityId: text('entity_id'),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
@@ -595,4 +601,27 @@ export const campaignSaves = sqliteTable(
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
   },
   (t) => [index('campaign_saves_campaign_idx').on(t.campaignId)]
+)
+
+/**
+ * What the party knows (campaign content): world wiki pages and NPCs the DM marked as known,
+ * with a player-facing note. Shown on the Player View quest board.
+ */
+export const partyKnowledge = sqliteTable(
+  'party_knowledge',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    entityKind: text('entity_kind').$type<KnowledgeKind>().notNull(),
+    entityId: text('entity_id').notNull(),
+    /** What the players know about it (never the DM's notes). */
+    note: text('note').notNull().default(''),
+    /** In-game time it was discovered. */
+    discoveredAt: integer('discovered_at'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [uniqueIndex('party_knowledge_entity_idx').on(t.campaignId, t.entityKind, t.entityId)]
 )

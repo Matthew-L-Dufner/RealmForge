@@ -2,7 +2,7 @@
  * What the Player View window shows. The DM window builds a frame with only player-safe data
  * (visible pins, fog, unhidden combatants) and Main relays it to the player window.
  */
-import type { FogShape, GridType, PinCategory } from './domain'
+import type { FogShape, GridType, PinCategory, QuestStatus } from './domain'
 
 export interface PlayerGrid {
   gridType: GridType
@@ -54,7 +54,40 @@ export interface PlayerHandoutScene {
   id: string
   title: string
   imagePath: string | null
+  /** The text of a text handout, or the caption under an image. */
   text: string
+}
+
+/** A quest the DM shared: no notes, rewards, XP or hidden stages. */
+export interface PlayerQuest {
+  id: string
+  title: string
+  status: QuestStatus
+  summary: string
+  /** The quest giver's name, only once the party knows that NPC. */
+  giver: string | null
+  stages: { text: string; done: boolean }[]
+}
+
+/** A place, person or piece of lore the party knows, with the DM's note for the players. */
+export interface PlayerKnownEntry {
+  id: string
+  title: string
+  /** e.g. "Location", "Shop", "NPC", "Faction". */
+  type: string
+  /** The place it is in, only when the party knows that place too. */
+  parent: string | null
+  note: string
+  portraitPath: string | null
+}
+
+/** "What the party knows": shared quests, discovered places, people met and known lore. */
+export interface PlayerBoardScene {
+  kind: 'board'
+  quests: PlayerQuest[]
+  places: PlayerKnownEntry[]
+  people: PlayerKnownEntry[]
+  lore: PlayerKnownEntry[]
 }
 
 export interface PlayerBlankScene {
@@ -63,7 +96,7 @@ export interface PlayerBlankScene {
   message: string
 }
 
-export type PlayerScene = PlayerMapScene | PlayerHandoutScene | PlayerBlankScene
+export type PlayerScene = PlayerMapScene | PlayerBoardScene | PlayerHandoutScene | PlayerBlankScene
 
 export type PlayerHealth = 'unhurt' | 'hurt' | 'bloodied' | 'down'
 
@@ -84,14 +117,29 @@ export interface PlayerInitiative {
   combatants: PlayerCombatant[]
 }
 
+/** A player character on the party bar (players see their own exact HP). */
+export interface PlayerPartyMember {
+  id: string
+  name: string
+  portraitPath: string | null
+  hp: { current: number; max: number; temp: number }
+  health: PlayerHealth
+  /** Conditions, plus "Exhaustion N" while exhausted. */
+  conditions: string[]
+  /** The spell the character is concentrating on. */
+  concentration: string | null
+}
+
 export interface PlayerFrame {
   scene: PlayerScene
   initiative: PlayerInitiative | null
   /** In-game date/time line, e.g. "16 Mirtul 1492 DR · Evening". */
   clock: string | null
+  /** Party HP and conditions bar; null = hidden. */
+  party: PlayerPartyMember[] | null
 }
 
-export const BLANK_FRAME: PlayerFrame = { scene: { kind: 'blank', message: '' }, initiative: null, clock: null }
+export const BLANK_FRAME: PlayerFrame = { scene: { kind: 'blank', message: '' }, initiative: null, clock: null, party: null }
 
 /** Health description players see for creatures (2024-style "Bloodied" at half HP or less). */
 export function healthOf(current: number, max: number): PlayerHealth {
@@ -106,5 +154,5 @@ export function isPlayerFrame(v: unknown): v is PlayerFrame {
   if (!v || typeof v !== 'object') return false
   const f = v as Partial<PlayerFrame>
   const kind = (f.scene as { kind?: unknown } | undefined)?.kind
-  return kind === 'map' || kind === 'handout' || kind === 'blank'
+  return kind === 'map' || kind === 'board' || kind === 'handout' || kind === 'blank'
 }

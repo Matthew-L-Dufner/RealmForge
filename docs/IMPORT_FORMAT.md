@@ -58,6 +58,9 @@ common alternatives:
   its number. Without `year` the event goes in the current year.
 - **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image`. They are world handouts unless
   `campaignOnly` is true.
+- **Quests** also need an open campaign. `"playerVisible": true` (or `"known": true`) puts a quest
+  on the players' quest board in the Player View (title, status, summary, giver and the stages not
+  marked `hidden`); it defaults to false.
 
 ## Other formats
 

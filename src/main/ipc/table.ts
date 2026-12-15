@@ -5,7 +5,7 @@ import { isPlayerFrame } from '../../shared/playerView'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
-import { deleteAssetFile, importAssetFile } from '../services/assetStore'
+import { deleteAssetFile, importAssetFile, resolveAssetPath } from '../services/assetStore'
 import { detectImageFormat } from '../services/imageInfo'
 import { handle } from './handle'
 import type { MainContext } from './context'
@@ -91,6 +91,22 @@ export function registerTableIpc(ctx: MainContext): void {
     if (prev.imagePath) deleteAssetFile(dir, prev.imagePath)
     return updated
   })
+  /** Copies an NPC's or PC's portrait into handouts/ as the handout's image (the portrait stays where it is). */
+  handle('handouts:usePortrait', (_e, id, kind, entityId) => {
+    const dir = worlds.requireDir()
+    if (kind !== 'creature' && kind !== 'character') throw new Error('Only NPC and character portraits can be shown')
+    const rel =
+      kind === 'creature' ? repo.getCreature(connection.db, entityId)?.portraitPath : repo.getCharacter(connection.db, entityId)?.portraitPath
+    if (!rel) throw new Error('There is no portrait to show')
+    const abs = resolveAssetPath(dir, rel)
+    if (!abs || !fs.existsSync(abs)) throw new Error('The portrait file is missing')
+    checkHandoutImage(abs)
+    const prev = repo.getHandout(connection.db, id)
+    if (!prev) throw new Error('Handout not found')
+    const updated = repo.setHandoutImage(connection.db, id, importAssetFile(dir, abs, 'handouts'))
+    if (prev.imagePath) deleteAssetFile(dir, prev.imagePath)
+    return updated
+  })
   handle('handouts:importPaths', (_e, paths) => {
     const dir = worlds.requireDir()
     if (!Array.isArray(paths)) throw new Error('Expected a list of files')
@@ -109,6 +125,13 @@ export function registerTableIpc(ctx: MainContext): void {
     }
     return created
   })
+
+  /* ---------------------------- Party knowledge --------------------------- */
+
+  handle('knowledge:list', () => repo.listKnowledge(connection.db, requireCampaign()))
+  handle('knowledge:create', (_e, input) => repo.createKnowledge(connection.db, requireCampaign(), input))
+  handle('knowledge:update', (_e, id, patch) => repo.updateKnowledge(connection.db, id, patch))
+  handle('knowledge:delete', (_e, id) => repo.deleteKnowledge(connection.db, id))
 
   /* ------------------------------- Calendar ------------------------------ */
 

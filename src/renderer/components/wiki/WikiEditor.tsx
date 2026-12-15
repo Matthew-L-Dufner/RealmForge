@@ -10,6 +10,8 @@ import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { EntityPicker } from '../codex/EntityPicker'
 import { RichEditor } from '../editor/RichEditor'
+import { PartyKnows } from '../playerView/PartyKnows'
+import { ShowToPlayers } from '../playerView/ShowToPlayers'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 
@@ -53,6 +55,9 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
               </button>
             )
           })}
+          <span className="ml-auto">
+            <ShowToPlayers target={{ kind: 'wiki', id: page.id }} title={page.title} />
+          </span>
         </div>
         <TitleInput value={page.title} onChange={(title) => set({ title })} placeholder={`${meta.label} name`} ariaLabel="Page title" />
       </div>
@@ -96,6 +101,8 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
       <Field label="Notes">
         <RichEditor key={page.id} value={page.content} onChange={(content) => set({ content })} minHeight={compact ? 160 : 280} />
       </Field>
+
+      <PartyKnows target={{ kind: 'wiki', id: page.id }} />
 
       <Backlinks entity={{ kind: 'wiki', id: page.id }} />
 

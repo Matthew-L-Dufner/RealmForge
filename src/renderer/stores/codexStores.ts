@@ -12,6 +12,9 @@ import type {
   HandoutCreate,
   HandoutPatch,
   HandoutRecord,
+  KnowledgeCreate,
+  KnowledgePatch,
+  KnowledgeRecord,
   SessionCreate,
   SessionPatch,
   SessionRecord,
@@ -209,7 +212,28 @@ export const useOperations = createCollectionStore<OperationRecord, OperationCre
   sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
 })
 
-const ALL = [useWiki, useCreatures, useQuests, useParty, useEncounters, useTables, useLoot, useHandouts, useCalendarEvents, useSessions, useTrackers, useOperations] as const
+/** What the party knows: wiki pages and NPCs on the Player View quest board. */
+export const useKnowledge = createCollectionStore<KnowledgeRecord, KnowledgeCreate, KnowledgePatch>({
+  campaignScoped: true,
+  api: () => window.api.knowledge,
+  sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
+const ALL = [
+  useWiki,
+  useCreatures,
+  useQuests,
+  useParty,
+  useEncounters,
+  useTables,
+  useLoot,
+  useHandouts,
+  useCalendarEvents,
+  useSessions,
+  useTrackers,
+  useOperations,
+  useKnowledge
+] as const
 
 export async function loadCodex(): Promise<void> {
   await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load()])

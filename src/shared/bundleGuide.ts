@@ -47,7 +47,8 @@ const ENTRY_SHAPES = `{
     "title": "...", "status": "rumor" | "active" | "on-hold" | "completed" | "failed",
     "summary": "<one-line hook>", "giver": "<NPC name> or null",
     "stages": [ { "text": "...", "hidden": false } ],   // hidden = DM-only stage
-    "rewards": "50 gp each", "xp": 200, "notes": "<markdown>"
+    "rewards": "50 gp each", "xp": 200, "notes": "<markdown>",
+    "playerVisible": false   // true = already on the players' quest board
   } ],
   "tables": [ {
     "name": "Road Encounters", "dice": "1d6", "folder": "Encounters", "description": "",
@@ -98,7 +99,7 @@ export const DOCUMENT_ANALYSIS_SYSTEM = `You convert text extracted from D&D 5e 
 
 Extract every distinct, reusable entry the text describes:
 - creatures: every NPC and monster. Copy printed stat blocks faithfully into "stats" (numbers as numbers, actions verbatim). NPCs without a stat block get "stats": null. Fill "roleplay" from personality, appearance, ideals, bonds, flaws, motivations and secrets in the text; put backstory and DM guidance in "notes".
-- quests: hooks, missions, jobs and adventure objectives, with giver (exact NPC name), stages (DM-only steps "hidden": true), rewards and XP.
+- quests: hooks, missions, jobs and adventure objectives, with giver (exact NPC name), stages (DM-only steps "hidden": true), rewards and XP; "playerVisible": true only for quests the players already know about.
 - tables: every random/rollable table, with weights equal to the number of die faces each row covers.
 - encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
@@ -182,7 +183,8 @@ export const ANALYSIS_JSON_SCHEMA = obj({
       stages: list(obj({ text: S, hidden: { type: 'boolean' } })),
       rewards: S,
       xp: NI,
-      notes: S
+      notes: S,
+      playerVisible: { type: 'boolean' }
     })
   ),
   tables: list(obj({ name: S, dice: S, folder: S, description: S, entries: list(obj({ text: S, weight: I })) })),

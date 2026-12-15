@@ -1,4 +1,4 @@
-import { Plus, ScrollText } from 'lucide-react'
+import { ClipboardList, Plus, ScrollText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { QuestStatus } from '@shared/domain'
 import { EmptyDetail, ListGroupLabel, ListItem, MasterDetail } from '../components/codex/common'
@@ -94,7 +94,12 @@ export function QuestsPage() {
                         icon={<m.icon className="size-4 shrink-0" style={{ color: m.color }} />}
                         title={q.title}
                         subtitle={q.summary}
-                        trailing={p.total ? <span className="text-[11px] tabular-nums text-muted-foreground">{p.done}/{p.total}</span> : null}
+                        trailing={
+                          <span className="flex items-center gap-1.5">
+                            {q.playerVisible && <ClipboardList className="size-3.5 text-primary/80" aria-label="On the players’ quest board" />}
+                            {p.total ? <span className="text-[11px] tabular-nums text-muted-foreground">{p.done}/{p.total}</span> : null}
+                          </span>
+                        }
                       />
                       <QuestProgressBar stages={q.stages} className="mx-2 mb-1" />
                     </div>

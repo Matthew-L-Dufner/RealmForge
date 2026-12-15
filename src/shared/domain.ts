@@ -355,15 +355,17 @@ export interface QuestRecord {
   rewards: string
   xp: number | null
   notes: RichDoc
+  /** Shared with the players: on the Player View quest board (title, status, summary, giver, stages not hidden). */
+  playerVisible: boolean
   sortOrder: number
   createdAt: number
   updatedAt: number
 }
 
 export type QuestCreate = Pick<QuestRecord, 'title'> &
-  Partial<Pick<QuestRecord, 'status' | 'summary' | 'giverId' | 'stages' | 'rewards' | 'xp' | 'notes'>>
+  Partial<Pick<QuestRecord, 'status' | 'summary' | 'giverId' | 'stages' | 'rewards' | 'xp' | 'notes' | 'playerVisible'>>
 export type QuestPatch = Partial<
-  Pick<QuestRecord, 'title' | 'status' | 'summary' | 'giverId' | 'stages' | 'rewards' | 'xp' | 'notes' | 'sortOrder'>
+  Pick<QuestRecord, 'title' | 'status' | 'summary' | 'giverId' | 'stages' | 'rewards' | 'xp' | 'notes' | 'playerVisible' | 'sortOrder'>
 >
 
 /* ------------------------------- Party / PCs ------------------------------ */
@@ -625,14 +627,41 @@ export interface HandoutRecord {
   text: string
   /** DM-only notes. */
   notes: string
+  /** Wiki page or NPC the handout was made from ("Show to players"); null otherwise. */
+  entityKind: KnowledgeKind | null
+  entityId: string | null
   sortOrder: number
   createdAt: number
   updatedAt: number
 }
 
-type HandoutEditable = 'title' | 'kind' | 'text' | 'notes' | 'campaignId' | 'sortOrder'
+type HandoutEditable = 'title' | 'kind' | 'text' | 'notes' | 'campaignId' | 'sortOrder' | 'entityKind' | 'entityId'
 export type HandoutCreate = Pick<HandoutRecord, 'title' | 'kind'> & Partial<Pick<HandoutRecord, HandoutEditable>>
 export type HandoutPatch = Partial<Pick<HandoutRecord, HandoutEditable>>
+
+/* ---------------------------- Party knowledge ---------------------------- */
+
+/** World entries the party can know about: wiki pages (places, factions, lore…) and NPCs. */
+export const KNOWLEDGE_KINDS = ['wiki', 'creature'] as const
+export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number]
+
+/** Campaign content: a world entry the party knows about, shown on the Player View quest board. */
+export interface KnowledgeRecord {
+  id: string
+  campaignId: string
+  entityKind: KnowledgeKind
+  entityId: string
+  /** What the players know about it, written for them (never the DM's notes). */
+  note: string
+  /** In-game time it was discovered (minutes); null if unknown. */
+  discoveredAt: number | null
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type KnowledgeCreate = Pick<KnowledgeRecord, 'entityKind' | 'entityId'> & Partial<Pick<KnowledgeRecord, 'note' | 'discoveredAt'>>
+export type KnowledgePatch = Partial<Pick<KnowledgeRecord, 'note' | 'discoveredAt' | 'sortOrder'>>
 
 /* ------------------------------- Calendar ------------------------------- */
 
@@ -941,6 +970,7 @@ export interface CampaignSnapshot {
   pins: PinRecord[]
   zones: ZoneRecord[]
   links: SnapshotLink[]
+  knowledge: KnowledgeRecord[]
 }
 
 /** The campaign shown as it was at `time` (read-only) while the real clock stays at `presentTime`. */

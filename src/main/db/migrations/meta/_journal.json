@@ -71,6 +71,13 @@
       "when": 1797342421022,
       "tag": "0009_phase9_spellcasting",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797343853459,
+      "tag": "0010_phase10_party_knowledge",
+      "breakpoints": true
     }
   ]
 }

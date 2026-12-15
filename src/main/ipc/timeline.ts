@@ -28,7 +28,8 @@ const CAMPAIGN_DOMAINS = new Set([
   'operations',
   'pins',
   'zones',
-  'portrait'
+  'portrait',
+  'knowledge'
 ])
 
 /** Other channels that change campaign content. */
@@ -38,7 +39,9 @@ export const PAST_READ_ONLY = 'You are viewing the past. Return to the present (
 
 /** Answers campaign reads from a past snapshot. */
 const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> = {
-  'quests:list': (s) => s.quests,
+  // Snapshots from before Phase 10 have no player_visible column.
+  'quests:list': (s) => s.quests.map((q) => ({ ...q, playerVisible: q.playerVisible ?? false })),
+  'knowledge:list': (s) => s.knowledge,
   // Snapshots from before Phase 9 have no spellcasting column.
   'characters:list': (s) => s.characters.map((c) => ({ ...c, spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting) })),
   'encounters:list': (s) => s.encounters,

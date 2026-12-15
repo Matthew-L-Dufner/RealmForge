@@ -101,7 +101,14 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('handouts:update', id, patch),
     delete: (id) => invoke('handouts:delete', id),
     chooseImage: (id) => invoke('handouts:chooseImage', id),
-    importPaths: (paths) => invoke('handouts:importPaths', paths)
+    importPaths: (paths) => invoke('handouts:importPaths', paths),
+    usePortrait: (id, kind, entityId) => invoke('handouts:usePortrait', id, kind, entityId)
+  },
+  knowledge: {
+    list: () => invoke('knowledge:list'),
+    create: (input) => invoke('knowledge:create', input),
+    update: (id, patch) => invoke('knowledge:update', id, patch),
+    delete: (id) => invoke('knowledge:delete', id)
   },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),

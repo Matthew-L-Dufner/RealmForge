@@ -183,7 +183,7 @@ describe('phase 6 migration', () => {
     old.pragma('foreign_keys = ON')
     const all = bundledMigrations()
     runMigrations(old, all.slice(0, 6))
-    expect(runMigrations(old, all)).toEqual(['0006_phase6_tracker', '0007_timeline_saves', '0008_saves_portability', '0009_phase9_spellcasting'])
+    expect(runMigrations(old, all)).toEqual(['0006_phase6_tracker', '0007_timeline_saves', '0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge'])
     old.close()
   })
 })

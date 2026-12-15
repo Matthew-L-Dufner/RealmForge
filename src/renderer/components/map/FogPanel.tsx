@@ -1,4 +1,4 @@
-import { Brush, CloudFog, Eye, EyeOff, Pentagon, RectangleHorizontal, Undo2, X } from 'lucide-react'
+import { Brush, CloudFog, Eye, EyeOff, Pentagon, RectangleHorizontal, Undo2 } from 'lucide-react'
 import type { MapRecord } from '@shared/domain'
 import { isFullyRevealed, wholeMap, type FogBrush } from '../../lib/fog'
 import { cn } from '../../lib/utils'
@@ -7,6 +7,7 @@ import { useMaps } from '../../stores/mapStore'
 import { Button } from '../ui/button'
 import { Label } from '../ui/input'
 import { Switch } from '../ui/switch'
+import { FloatingPanel } from './FloatingPanel'
 
 const BRUSHES: { id: FogBrush; label: string; icon: typeof Brush; key: string }[] = [
   { id: 'rect', label: 'Box', icon: RectangleHorizontal, key: '1' },
@@ -14,7 +15,7 @@ const BRUSHES: { id: FogBrush; label: string; icon: typeof Brush; key: string }[
   { id: 'poly', label: 'Polygon', icon: Pentagon, key: '3' }
 ]
 
-/** Fog of war controls for the fog tool (O). */
+/** Fog of war controls for the fog tool (O), in a panel the DM can move off the area being revealed. */
 export function FogPanel({ map, onClose }: { map: MapRecord; onClose(): void }) {
   const state = useMapState((s) => s.states[map.id])
   const canUndo = useMapState((s) => (s.history[map.id]?.length ?? 0) > 0)
@@ -27,18 +28,7 @@ export function FogPanel({ map, onClose }: { map: MapRecord; onClose(): void }) 
   const revealedAll = isFullyRevealed(state.fog, map.width, map.height)
 
   return (
-    <div
-      className="absolute left-16 top-3 z-20 w-72 animate-fade-in rounded-xl border border-border bg-card/95 p-4 shadow-2xl shadow-black/50 backdrop-blur"
-      data-testid="fog-panel"
-    >
-      <div className="mb-3 flex items-center gap-2">
-        <CloudFog className="size-4 text-primary" />
-        <h3 className="flex-1 text-sm font-semibold">Fog of War</h3>
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close fog of war">
-          <X />
-        </Button>
-      </div>
-
+    <FloatingPanel id="fog" title="Fog of War" icon={<CloudFog className="size-4 shrink-0 text-primary" />} onClose={onClose} closeLabel="Close fog of war" testId="fog-panel">
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <Label htmlFor="fog-enabled">Fog on this map</Label>
@@ -123,6 +113,6 @@ export function FogPanel({ map, onClose }: { map: MapRecord; onClose(): void }) 
           </>
         )}
       </div>
-    </div>
+    </FloatingPanel>
   )
 }
