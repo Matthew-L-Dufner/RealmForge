@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) and 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles) are complete. Phases 9–12 are planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles), 9 (SRD spells & magic items compendium, spellcasting on party cards, items into loot) and 10 (Player View for the party: party bar, quest board and what the party knows, show to players from wiki pages and NPCs, movable fog/grid panels) are complete. Phases 11–12 are planned in `PRD.md`.
 
 ---
 
@@ -69,14 +69,14 @@ realmforge/
 │   │   ├── index.ts             # Lifecycle, windows, rforge-asset:// protocol
 │   │   ├── ipc/                 # handle.ts (typed helper), world.ts (world:* + campaign:*), maps.ts (maps/pins/zones/playerView),
 │   │   │                        # codex.ts (wiki/creatures/quests/characters/links/portrait),
-│   │   │                        # play.ts (encounters/tables/loot/xp/shops/trackers/operations), timeline.ts (timeline:* + the past-view IPC interceptor), table.ts (playerView relay, mapState fog/party, handouts, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
+│   │   │                        # play.ts (encounters/tables/loot/xp/shops/trackers/operations), timeline.ts (timeline:* + the past-view IPC interceptor), table.ts (playerView relay, mapState fog/party, handouts incl. usePortrait, knowledge, calendarEvents, sessions, sessionLog), importer.ts (import:* file read/apply, ai:* Claude analysis, app:copyText)
 │   │   ├── db/
 │   │   │   ├── schema.ts        # Drizzle schema (worlds, campaigns, maps, map_pins, map_zones,
 │   │   │   │                    #   wiki_pages, creatures, quests, characters, entity_links,
 │   │   │   │                    #   encounters, random_tables, loot_items, xp_awards,
 │   │   │                    #   map_states, handouts, calendar_events, sessions, session_log,
 │   │   │                    #   shop_states, shop_transactions, trackers, operations,
-│   │   │                    #   campaign_checkpoints, campaign_saves)
+│   │   │                    #   campaign_checkpoints, campaign_saves, party_knowledge)
 │   │   │   ├── client.ts        # Single active connection (ConnectionManager)
 │   │   │   ├── migrate.ts       # Bundled-SQL migration runner
 │   │   │   ├── repo.ts          # All queries; take `db` as a parameter (unit-testable)
@@ -103,19 +103,21 @@ realmforge/
 │   │   ├── index.html, main.tsx, App.tsx, index.css (theme tokens)
 │   │   ├── stores/              # zustand: uiStore, worldStore, mapStore, diceStore, srdStore,
 │   │   │                        #   collection.ts (factory) → codexStores (useWiki/useCreatures/useQuests/useParty/
-│   │   │                        #   useEncounters/useTables/useLoot/useXpLog), tableRollStore,
+│   │   │                        #   useEncounters/useTables/useLoot/useXpLog/useHandouts/useKnowledge), tableRollStore,
 │   │   │                        #   entityIndex.ts (search/open any linkable entity), importStore (import dialog flow),
 │   │   │                        #   mapStateStore (fog/party, undo), playerViewStore, gameClock (advanceTime), sessionLogStore (logToLiveSession),
 │   │   │                        #   shopStore (shop counter: trades applied from Main's results), trackerStore (runTrackerTick),
 │   │   │                        #   pastLock (past view flag, blockedInPast), timeTravel (viewAt, returnToPresent, revert, saves),
 │   │                        #   campaignFiles (export/import/duplicate/copy-to-world),
-│   │                        #   compendiumStore (lazy SRD spells/items, Compendium page state), compendiumActions (add spell to a PC, cast, concentration, item → wiki page + loot)
+│   │                        #   compendiumStore (lazy SRD spells/items, Compendium page state), compendiumActions (add spell to a PC, cast, concentration, item → wiki page + loot),
+│   │                        #   knowledgeActions (what the party knows: setKnown, showEntityToPlayers, presentHandout)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer (+ encounters in text), importReview,
 │   │   │                        #   notesImport (notes folder / Obsidian → bundle), characterSheet (PDF form fields → PC),
 │   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter,
-│   │   │                        #   compendium (SRD text blocks, dice, filters, item → wiki markdown, bundle spell matching)
+│   │   │                        #   compendium (SRD text blocks, dice, filters, item → wiki markdown, bundle spell matching),
+│   │   │                        #   panelPos (floating panel clamp + saved position)
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json, compendium-5.1.json, compendium-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
 │   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference,compendium}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
@@ -177,7 +179,11 @@ realmforge/
 * The player window never reads the database. The DM window builds a **player-safe** `PlayerFrame` with `buildPlayerFrame()` (`renderer/lib/playerFrame.ts`, unit-tested) and `PlayerViewSync` publishes it (debounced ~80 ms) through `playerView:publish`; Main keeps the latest frame and forwards it as `playerView:frame`. Main sends `playerView:status` when the window opens or closes.
 * Anything DM-only is filtered in `buildPlayerFrame`: pins that aren't `playerVisible` or sit under fog, hidden combatants, monster HP (players get `healthOf()` descriptions), notes. When you add data to the frame, add a test that DM-only fields stay out.
 * Fog of war is an ordered list of `FogShape` edits over a fully fogged map (`reveal` cuts with `destination-out` in its own Konva layer, `hide` paints back). It lives in `map_states` per campaign + map with the party token. `addFogShape` collapses whole-map edits; the DM sees fog at 50 %, players opaque.
-* Handout images are copied into `handouts/` (checked to be real PNG/JPEG/WebP/GIF, no SVG). A handout is world-scoped unless `campaign_id` is set.
+* Handout images are copied into `handouts/` (checked to be real PNG/JPEG/WebP/GIF, no SVG). A handout is world-scoped unless `campaign_id` is set. An image handout's `text` is its caption.
+* **Party bar:** `PlayerFrame.party` (when `settings.showParty`) carries each PC's name, portrait, HP/temp HP, a health word, conditions (plus "Exhaustion N") and the concentration spell name — never notes, coins, spells or abilities.
+* **What the party knows** (`party_knowledge`, campaign content): one row per wiki page or NPC the party has discovered (`entity_kind` `wiki` | `creature`, a note in the players' words, `discovered_at` = the campaign clock as shown, i.e. the calendar start when unset). Quests are shared with `quests.player_visible`. Toggles live on the quest editor (`QuestBoardToggle`), wiki pages / NPCs / pins (`PartyKnows`) and the drawer's Board mode (`BoardControls`); deleting an entity drops its rows (`forgetEntity`).
+* **Board scene** (`boardScene()` in `playerFrame.ts`): shared quests (finished ones only with `board.finished`), sorted by status, without hidden stages, rewards, XP or notes; the giver's name only if the party knows that NPC. Known locations/shops go to Places, factions/lore/items to Lore, creatures to People (with portrait); a parent is named only if it is known too. Page content and DM notes never go out, only the knowledge note.
+* **Show to players** (`ShowToPlayers` on wiki pages and NPCs → `showEntityToPlayers`): creates a campaign handout with `entity_kind/entity_id` set to the source, from the text selected on the page (captured on mouse-down) or the party's note, optionally the portrait (`handouts:usePortrait` copies it into `handouts/` after the same image check) or a chosen image, then shows it (opening the window if needed). Blocked in the past view.
 
 ### Calendar & sessions
 * In-game time is whole minutes since year 0 in `campaigns.game_time`; the calendar config is JSON in `campaigns.calendar` (null = Harptos). Change time with `advanceTime()` / `setGameTime()` (`stores/gameClock.ts`), never by patching the campaign directly, so the live session log stays complete.
@@ -229,6 +235,7 @@ realmforge/
 ### UI & UX
 * **Dark mode first:** tokens in `index.css` (`--color-background #0f1117`, `--color-card #1a1d27`, amber `--color-primary #f5b544`). Use token classes (`bg-card`, `text-muted-foreground`, `border-border`, `text-primary`), not raw hex, in components.
 * **Non-destructive navigation:** details open in the right-hand `SlideOverDrawer` (`uiStore.drawer`) over the current page. The Maps page stays mounted (hidden) when switching pages, so zoom/pan survive.
+* **Map tool panels** (fog, grid) use `components/map/FloatingPanel`: drag by the header (pointer capture, so the drag never reaches the canvas), arrow keys on the grip (Shift = 64 px), collapse, double-click to reset. Position and collapsed state are kept in `localStorage` (`rf.panel.<id>`) and clamped to the map area with `clampPanel` (`lib/panelPos.ts`) on drag and resize.
 * **Keyboard:** `Ctrl+K` command palette (also rolls dice expressions), `Esc` closes drawers. Combat: `N` next turn, `B` back. Map tools: `V` select, `P` pin, `R` ruler, `C` calibrate, `Z` encounter zone (click points; Enter, double-click or the first point closes it; right-click undoes a point), `G` grid panel, `W` VTT walls, `O` fog of war (`1` box, `2` brush, `3` polygon, `Alt` inverts reveal/hide, `Ctrl+Z` undo), `T` place the party token, `A` place an NPC/monster tracker token (patrol paths: click waypoints, right-click removes the last, Enter/Esc finishes), `F` fit, `+`/`-` zoom. Player View window: double-click or `F11` full screen, `Esc` leaves it. Map-local `Esc` (clear ruler / zone draft) is handled in the capture phase before the global handler.
 
 ---

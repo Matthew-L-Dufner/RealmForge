@@ -7,6 +7,7 @@ import { PIN_META } from '../../lib/pins'
 import { useCreatures, useEncounters, useQuests, useWiki } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
 import { EntityPicker } from '../codex/EntityPicker'
+import { PartyKnows } from '../playerView/PartyKnows'
 import { cn } from '../../lib/utils'
 import { useMaps } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
@@ -134,6 +135,9 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
             <Button variant="secondary" size="sm" className="self-start" onClick={() => openDrawer({ kind: 'shop', shopId: pin.entityId! })}>
               <Store /> Open shop counter
             </Button>
+          )}
+          {(pin.entityKind === 'wiki' || pin.entityKind === 'creature') && pin.entityId && (
+            <PartyKnows target={{ kind: pin.entityKind, id: pin.entityId }} person={pin.entityKind === 'creature'} />
           )}
         </div>
 

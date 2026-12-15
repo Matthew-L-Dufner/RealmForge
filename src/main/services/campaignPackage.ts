@@ -112,7 +112,7 @@ const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [
 /* --------------------------------- build --------------------------------- */
 
 /** Which world rows a campaign uses: everything its snapshots point at, plus what those point at. */
-function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[]): WorldContent {
+function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { entityKind: string | null; entityId: string | null }[] = []): WorldContent {
   const ids = { map: new Set<string>(), wiki: new Set<string>(), creature: new Set<string>(), table: new Set<string>() }
   const add = (kind: string | null | undefined, id: string | null | undefined) => {
     if (!kind || !id) return
@@ -140,7 +140,10 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[]): WorldContent {
     for (const e of s.encounters) for (const c of e.combatants) if (c.kind === 'creature') add('creature', c.refId)
     for (const o of s.operations) add(o.ownerKind, o.ownerId)
     for (const l of s.links) add(l.toKind, l.toId)
+    for (const k of s.knowledge ?? []) add(k.entityKind, k.entityId)
   }
+  // Campaign handouts made from a wiki page or NPC ("Show to players").
+  for (const h of handoutRefs) add(h.entityKind, h.entityId)
 
   const allMaps = new Map(db.select().from(maps).all().map((m) => [m.id, m]))
   const allWiki = new Map(db.select().from(wikiPages).all().map((w) => [w.id, w]))
@@ -218,7 +221,7 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
     : []
   const checkpoints = history ? timeline.readCheckpoints(db, campaignId) : []
   const allSnapshots = [snapshot, ...saves.map((s) => s.snapshot), ...checkpoints.map((c) => c.snapshot)]
-  const worldContent = opts.noWorld ? emptyWorld() : opts.wholeWorld ? wholeWorld(db) : usedWorld(db, allSnapshots)
+  const worldContent = opts.noWorld ? emptyWorld() : opts.wholeWorld ? wholeWorld(db) : usedWorld(db, allSnapshots, content.handouts)
 
   const assets = new Set<string>()
   for (const m of worldContent.maps) assets.add(m.imagePath)
@@ -302,16 +305,16 @@ export function readCampaignFile(file: string): CampaignPackage {
   const names = new Set(listZipEntries(zip, what))
   const saves = (Array.isArray(manifest.saves) ? manifest.saves : [])
     .filter((s) => names.has(`saves/${s.id}.json`))
-    .map((s) => ({ ...s, snapshot: read(`saves/${s.id}.json`) as CampaignSnapshot }))
+    .map((s) => ({ ...s, snapshot: timeline.fillSnapshot(read(`saves/${s.id}.json`) as Partial<CampaignSnapshot>) }))
   const checkpoints = (Array.isArray(manifest.checkpoints) ? manifest.checkpoints : [])
     .filter((t) => Number.isFinite(t) && names.has(`checkpoints/${t}.json`))
-    .map((t) => ({ gameTime: t, snapshot: read(`checkpoints/${t}.json`) as CampaignSnapshot }))
+    .map((t) => ({ gameTime: t, snapshot: timeline.fillSnapshot(read(`checkpoints/${t}.json`) as Partial<CampaignSnapshot>) }))
   for (const key of ['quests', 'characters', 'encounters', 'loot', 'pins', 'zones'] as const) {
     if (!Array.isArray(content?.snapshot?.[key])) throw new Error(`Not a valid ${what} (campaign data is damaged).`)
   }
   return {
     manifest: { ...manifest, assets: (manifest.assets ?? []).filter(isAssetPath) },
-    content: { snapshot: content.snapshot, sessions: content.sessions ?? [], sessionLog: content.sessionLog ?? [], handouts: content.handouts ?? [] },
+    content: { snapshot: timeline.fillSnapshot(content.snapshot), sessions: content.sessions ?? [], sessionLog: content.sessionLog ?? [], handouts: content.handouts ?? [] },
     world,
     saves,
     checkpoints,
@@ -368,7 +371,7 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
   }
   const snapshots = [content.snapshot, ...pkg.saves.map((s) => s.snapshot), ...pkg.checkpoints.map((c) => c.snapshot)]
   for (const s of snapshots) {
-    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones'] as const) {
+    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones', 'knowledge'] as const) {
       for (const row of (s[key] ?? []) as { id: string }[]) fresh(row.id)
     }
   }

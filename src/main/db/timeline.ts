@@ -30,6 +30,7 @@ import {
   mapZones,
   maps,
   operations,
+  partyKnowledge,
   quests,
   shopStates,
   shopTransactions,
@@ -65,7 +66,8 @@ const TABLES = [
   ['operations', operations],
   ['pins', mapPins],
   ['zones', mapZones],
-  ['links', entityLinks]
+  ['links', entityLinks],
+  ['knowledge', partyKnowledge]
 ] as const
 
 type SnapshotKey = (typeof TABLES)[number][0]
@@ -96,15 +98,18 @@ export function encodeSnapshot(snapshot: CampaignSnapshot): Encoded {
   }
 }
 
-/** Fills in tables a snapshot from an older version doesn't have. */
-export function decodeSnapshot(data: Buffer): CampaignSnapshot {
-  const raw = JSON.parse(inflateSync(data).toString('utf8')) as Partial<CampaignSnapshot>
+/** Fills in tables a snapshot from an older version (or an older campaign file) doesn't have. */
+export function fillSnapshot(raw: Partial<CampaignSnapshot>): CampaignSnapshot {
   const snap = { version: 1, gameTime: raw.gameTime ?? null, stashCoins: raw.stashCoins ?? emptyCoins() } as CampaignSnapshot
   for (const [key] of TABLES) {
     const rows = (raw as Record<string, unknown>)[key]
     ;(snap as unknown as Record<SnapshotKey, unknown[]>)[key] = Array.isArray(rows) ? rows : []
   }
   return snap
+}
+
+export function decodeSnapshot(data: Buffer): CampaignSnapshot {
+  return fillSnapshot(JSON.parse(inflateSync(data).toString('utf8')) as Partial<CampaignSnapshot>)
 }
 
 /* ------------------------------ checkpoints ------------------------------ */
@@ -278,7 +283,10 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
     operations: snap.operations.map((o) => ({ ...o, campaignId })),
     pins: snap.pins.filter((p) => mapIds.has(p.mapId)).map((p) => ({ ...p, campaignId, linkedMapId: keep(p.linkedMapId, mapIds) })),
     zones: snap.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId })),
-    links: snap.links.map((l) => ({ ...l, campaignId }))
+    links: snap.links.map((l) => ({ ...l, campaignId })),
+    knowledge: snap.knowledge
+      .filter((k) => (k.entityKind === 'wiki' ? wikiIds : creatureIds).has(k.entityId))
+      .map((k) => ({ ...k, campaignId }))
   }
 
   // Inserts reference each other (loot → characters, XP → encounters); check keys at commit.

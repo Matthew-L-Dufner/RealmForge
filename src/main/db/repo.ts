@@ -61,6 +61,9 @@ import type {
   HandoutCreate,
   HandoutPatch,
   HandoutRecord,
+  KnowledgeCreate,
+  KnowledgePatch,
+  KnowledgeRecord,
   MapStatePatch,
   MapStateRecord,
   SessionCreate,
@@ -70,7 +73,7 @@ import type {
   SessionPatch,
   SessionRecord
 } from '../../shared/domain'
-import { emptyCoins, emptyRoleplay, OPERATION_STATUSES, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
+import { emptyCoins, emptyRoleplay, KNOWLEDGE_KINDS, OPERATION_STATUSES, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
 import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
 import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
@@ -100,7 +103,8 @@ import {
   shopTransactions,
   sessions,
   trackers,
-  operations
+  operations,
+  partyKnowledge
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -425,6 +429,16 @@ function forgetEntity(db: WorldDb, kind: EntityKind, id: string): void {
     .set({ entityKind: null, entityId: null })
     .where(and(eq(mapPins.entityKind, kind), eq(mapPins.entityId, id)))
     .run()
+  if (kind === 'wiki' || kind === 'creature') {
+    // The party can no longer know about it; handouts made from it keep their content.
+    db.delete(partyKnowledge)
+      .where(and(eq(partyKnowledge.entityKind, kind), eq(partyKnowledge.entityId, id)))
+      .run()
+    db.update(handouts)
+      .set({ entityKind: null, entityId: null })
+      .where(and(eq(handouts.entityKind, kind), eq(handouts.entityId, id)))
+      .run()
+  }
 }
 
 function requireWorldId(db: WorldDb): string {
@@ -597,6 +611,7 @@ export function createQuest(db: WorldDb, campaignId: string, input: QuestCreate)
     rewards: input.rewards ?? '',
     xp: input.xp ?? null,
     notes: input.notes ?? null,
+    playerVisible: input.playerVisible ?? false,
     sortOrder: count,
     createdAt: now,
     updatedAt: now
@@ -1039,6 +1054,78 @@ export function deleteHandout(db: WorldDb, id: string): HandoutRecord | undefine
   const row = getHandout(db, id)
   db.delete(handouts).where(eq(handouts.id, id)).run()
   return row
+}
+
+/* ---------------------------- party knowledge ---------------------------- */
+
+export function listKnowledge(db: WorldDb, campaignId: string): KnowledgeRecord[] {
+  return db
+    .select()
+    .from(partyKnowledge)
+    .where(eq(partyKnowledge.campaignId, campaignId))
+    .orderBy(asc(partyKnowledge.sortOrder), asc(partyKnowledge.createdAt))
+    .all()
+}
+
+export function getKnowledge(db: WorldDb, id: string): KnowledgeRecord | undefined {
+  return db.select().from(partyKnowledge).where(eq(partyKnowledge.id, id)).get()
+}
+
+/**
+ * Marks a wiki page or NPC as known to the party. Knowing it again returns the existing entry
+ * (with the note updated when one is given). Discovery time defaults to the campaign's clock.
+ */
+export function createKnowledge(db: WorldDb, campaignId: string, input: KnowledgeCreate): KnowledgeRecord {
+  if (!KNOWLEDGE_KINDS.includes(input.entityKind)) throw new Error('The party can only know wiki pages and NPCs')
+  const exists = input.entityKind === 'wiki' ? getWikiPage(db, input.entityId) : getCreature(db, input.entityId)
+  if (!exists) throw new Error('That entry no longer exists')
+  const prev = db
+    .select()
+    .from(partyKnowledge)
+    .where(
+      and(
+        eq(partyKnowledge.campaignId, campaignId),
+        eq(partyKnowledge.entityKind, input.entityKind),
+        eq(partyKnowledge.entityId, input.entityId)
+      )
+    )
+    .get()
+  if (prev) return input.note !== undefined ? updateKnowledge(db, prev.id, { note: input.note }) : prev
+  const now = Date.now()
+  const row = {
+    id: randomUUID(),
+    campaignId,
+    entityKind: input.entityKind,
+    entityId: input.entityId,
+    note: input.note ?? '',
+    discoveredAt: input.discoveredAt !== undefined ? input.discoveredAt : campaignClock(db, campaignId),
+    sortOrder: db.$count(partyKnowledge, eq(partyKnowledge.campaignId, campaignId)),
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(partyKnowledge).values(row).run()
+  return getKnowledge(db, row.id)!
+}
+
+/** The campaign's in-game time as its clock shows it (the calendar's start before the clock is set). */
+function campaignClock(db: WorldDb, campaignId: string): number | null {
+  const c = getCampaign(db, campaignId)
+  return c ? (c.gameTime ?? normalizeCalendar(c.calendar).start) : null
+}
+
+export function updateKnowledge(db: WorldDb, id: string, patch: KnowledgePatch): KnowledgeRecord {
+  const { note, discoveredAt, sortOrder } = patch
+  db.update(partyKnowledge)
+    .set({ note, discoveredAt, sortOrder, updatedAt: Date.now() })
+    .where(eq(partyKnowledge.id, id))
+    .run()
+  const row = getKnowledge(db, id)
+  if (!row) throw new Error(`Knowledge entry ${id} not found`)
+  return row
+}
+
+export function deleteKnowledge(db: WorldDb, id: string): void {
+  db.delete(partyKnowledge).where(eq(partyKnowledge.id, id)).run()
 }
 
 /** Image files of a campaign's own handouts (removed with the campaign). */

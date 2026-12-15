@@ -214,6 +214,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
               summary: q.summary,
               rewards: q.rewards,
               xp: q.xp,
+              playerVisible: q.playerVisible,
               stages: q.stages.map((s) => ({ id: randomUUID(), text: s.text, done: false, hidden: s.hidden }))
             })
             add('quest', rec.id, rec.title)

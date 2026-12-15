@@ -1,10 +1,11 @@
-import { FileText, Image, Map as MapIcon, Maximize, MonitorPlay, MonitorX, Plus, Square, Trash2, Upload } from 'lucide-react'
+import { ClipboardList, FileText, Image, Link2, Map as MapIcon, Maximize, MonitorPlay, MonitorX, Plus, Square, Trash2, Upload } from 'lucide-react'
 import { useState } from 'react'
 import type { HandoutRecord } from '@shared/domain'
 import { assetUrl } from '@preload/types'
 import type { PlayerSceneMode } from '../../lib/playerFrame'
 import { cn, errorMessage } from '../../lib/utils'
 import { useHandouts } from '../../stores/codexStores'
+import { openEntity, useEntityTitle } from '../../stores/entityIndex'
 import { useMaps } from '../../stores/mapStore'
 import { usePlayerView } from '../../stores/playerViewStore'
 import { useUi } from '../../stores/uiStore'
@@ -13,9 +14,11 @@ import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
+import { BoardControls, PartyBarToggle } from './BoardControls'
 
 const MODES: { id: PlayerSceneMode; label: string; icon: typeof MapIcon }[] = [
   { id: 'map', label: 'Map', icon: MapIcon },
+  { id: 'board', label: 'Board', icon: ClipboardList },
   { id: 'handout', label: 'Handout', icon: FileText },
   { id: 'blank', label: 'Blank', icon: Square }
 ]
@@ -89,7 +92,7 @@ export function PlayerViewDrawer() {
 
         <section className="flex flex-col gap-3">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Showing</h3>
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-background/60 p-1">
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-background/60 p-1">
             {MODES.map((m) => (
               <button
                 key={m.id}
@@ -126,6 +129,7 @@ export function PlayerViewDrawer() {
               </p>
             </>
           )}
+          {settings.mode === 'board' && <BoardControls />}
           {settings.mode === 'blank' && (
             <Input
               placeholder="Title card, e.g. “Session 12 — The Sunless Citadel”"
@@ -134,6 +138,7 @@ export function PlayerViewDrawer() {
               onChange={(e) => setSettings({ blankMessage: e.target.value })}
             />
           )}
+          <PartyBarToggle />
           <Toggle id="pv-init" label="Show initiative during combat" checked={settings.showInitiative} onChange={(v) => setSettings({ showInitiative: v })} />
           <Toggle id="pv-clock" label="Show date and time" checked={settings.showClock} onChange={(v) => setSettings({ showClock: v })} />
         </section>
@@ -218,7 +223,7 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
       {expanded && (
         <div className="flex flex-col gap-2 border-t border-border p-2">
           <Input aria-label="Handout title" value={h.title} onChange={(e) => update(h.id, { title: e.target.value })} />
-          {h.kind === 'text' && (
+          {h.kind === 'text' ? (
             <Textarea
               aria-label="Handout text"
               rows={6}
@@ -226,7 +231,16 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
               placeholder="What the players read…"
               onChange={(e) => update(h.id, { text: e.target.value })}
             />
+          ) : (
+            <Textarea
+              aria-label="Caption"
+              rows={2}
+              value={h.text}
+              placeholder="Caption under the image (optional)"
+              onChange={(e) => update(h.id, { text: e.target.value })}
+            />
           )}
+          {h.entityKind && h.entityId && <HandoutSource kind={h.entityKind} id={h.entityId} />}
           <Textarea
             aria-label="DM notes"
             rows={2}
@@ -263,5 +277,19 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
         </div>
       )}
     </div>
+  )
+}
+
+/** The wiki page or NPC a handout was made from. */
+function HandoutSource({ kind, id }: { kind: 'wiki' | 'creature'; id: string }) {
+  const title = useEntityTitle({ kind, id })
+  if (!title) return null
+  return (
+    <button
+      className="flex cursor-pointer items-center gap-1 self-start text-[11px] text-muted-foreground hover:text-foreground"
+      onClick={() => openEntity({ kind, id })}
+    >
+      <Link2 className="size-3" /> From {title}
+    </button>
   )
 }

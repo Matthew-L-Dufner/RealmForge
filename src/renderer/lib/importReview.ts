@@ -172,7 +172,8 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
           stages: quest?.stages ?? [],
           rewards: quest?.rewards ?? '',
           xp: quest?.xp ?? null,
-          notes: it.text
+          notes: it.text,
+          playerVisible: quest?.playerVisible ?? false
         })
         break
       case 'table':

@@ -1,9 +1,10 @@
-import { ArrowDown, ArrowUp, Eye, EyeOff, ExternalLink, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ClipboardList, Eye, EyeOff, ExternalLink, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { QUEST_STATUSES, type QuestPatch, type QuestRecord, type QuestStage } from '@shared/domain'
 import { QUEST_META, questProgress } from '../../lib/quests'
 import { cn } from '../../lib/utils'
-import { useCreatures, useQuests } from '../../stores/codexStores'
+import { useCreatures, useKnowledge, useQuests } from '../../stores/codexStores'
+import { setKnown } from '../../stores/knowledgeActions'
 import { openEntityPage } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
 import { Backlinks } from '../codex/Backlinks'
@@ -11,7 +12,8 @@ import { DeleteButton, Field, TitleInput } from '../codex/common'
 import { EntityPicker } from '../codex/EntityPicker'
 import { RichEditor } from '../editor/RichEditor'
 import { Button } from '../ui/button'
-import { Input, Textarea } from '../ui/input'
+import { Input, Label, Textarea } from '../ui/input'
+import { Switch } from '../ui/switch'
 import { logToLiveSession } from '../../stores/sessionLogStore'
 
 export function QuestProgressBar({ stages, className }: { stages: QuestStage[]; className?: string }) {
@@ -76,6 +78,7 @@ export function QuestEditor({ quest, compact = false }: { quest: QuestRecord; co
         </div>
         <TitleInput value={quest.title} onChange={(title) => set({ title })} placeholder="Quest title" ariaLabel="Quest title" />
         <Input value={quest.summary} onChange={(e) => set({ summary: e.target.value })} placeholder="One-line hook: what the party is trying to do" aria-label="Summary" />
+        <QuestBoardToggle quest={quest} onChange={(playerVisible) => update(quest.id, { playerVisible }, true)} />
       </div>
 
       <div className={cn('grid gap-3', compact ? 'grid-cols-1' : 'grid-cols-[1fr_8rem]')}>
@@ -195,6 +198,32 @@ export function QuestEditor({ quest, compact = false }: { quest: QuestRecord; co
           }}
         />
       </div>
+    </div>
+  )
+}
+
+/** "On the players' quest board", with a nudge when the giver isn't known to the party yet. */
+function QuestBoardToggle({ quest, onChange }: { quest: QuestRecord; onChange(v: boolean): void }) {
+  const giver = useCreatures((s) => (quest.giverId ? s.items.find((c) => c.id === quest.giverId) : undefined))
+  const giverKnown = useKnowledge((s) => !!quest.giverId && s.items.some((k) => k.entityKind === 'creature' && k.entityId === quest.giverId))
+  const id = `q-board-${quest.id}`
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border bg-background/30 px-2.5 py-1.5" data-testid="quest-board-toggle">
+      <div className="flex items-center gap-2">
+        <ClipboardList className="size-3.5 shrink-0 text-primary" />
+        <Label htmlFor={id} className="flex-1 text-xs">
+          On the players’ quest board
+        </Label>
+        <Switch id={id} checked={quest.playerVisible} onCheckedChange={onChange} />
+      </div>
+      {quest.playerVisible && giver && !giverKnown && (
+        <p className="text-[11px] text-muted-foreground">
+          {giver.name} shows as the giver once the party knows them.{' '}
+          <button className="cursor-pointer text-primary hover:underline" onClick={() => void setKnown({ kind: 'creature', id: giver.id }, true)}>
+            They have met
+          </button>
+        </p>
+      )}
     </div>
   )
 }

@@ -57,6 +57,8 @@ export interface BundleQuest {
   rewards: string
   xp: number | null
   notes: string
+  /** On the players' quest board (the party already knows about it). */
+  playerVisible: boolean
 }
 
 export interface BundleTable {
@@ -467,7 +469,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
         .slice(0, 50),
       rewards: str(q.rewards ?? q.reward, 600),
       xp: Number.isFinite(xp) && xp >= 0 ? Math.round(xp) : null,
-      notes: longText(q.notes ?? q.description)
+      notes: longText(q.notes ?? q.description),
+      playerVisible: bool(q.playerVisible ?? q.known, false)
     })
   }
 

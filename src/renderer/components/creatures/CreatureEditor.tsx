@@ -12,6 +12,8 @@ import { useUi } from '../../stores/uiStore'
 import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
+import { PartyKnows } from '../playerView/PartyKnows'
+import { ShowToPlayers } from '../playerView/ShowToPlayers'
 import { Button } from '../ui/button'
 import { Input, NativeSelect, Textarea } from '../ui/input'
 import { SrdPicker } from './SrdPicker'
@@ -100,6 +102,9 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
               )
             })}
             {creature.source && <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">{creature.source}</span>}
+            <span className="ml-auto">
+              <ShowToPlayers target={{ kind: 'creature', id: creature.id }} title={creature.name} portraitPath={creature.portraitPath} />
+            </span>
           </div>
           <TitleInput value={creature.name} onChange={(name) => set({ name })} placeholder="Name" ariaLabel="Creature name" />
           <p className="truncate text-xs text-muted-foreground">
@@ -225,6 +230,8 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
           <Backlinks entity={{ kind: 'creature', id: creature.id }} />
         </div>
       )}
+
+      <PartyKnows target={{ kind: 'creature', id: creature.id }} person={creature.kind === 'npc'} />
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <span className="flex-1 text-[11px] text-muted-foreground">Shared by every campaign in this world · saves automatically</span>

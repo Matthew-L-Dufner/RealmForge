@@ -236,7 +236,8 @@ function extractQuest(sec: Section, body: string, npcNames: string[]): BundleQue
     stages,
     rewards: rewards.slice(0, 300),
     xp: xp ? Number(xp.replace(/,/g, '')) : null,
-    notes: body
+    notes: body,
+    playerVisible: false
   }
 }
 

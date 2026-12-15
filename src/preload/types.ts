@@ -31,6 +31,9 @@ import type {
   HandoutCreate,
   HandoutPatch,
   HandoutRecord,
+  KnowledgeCreate,
+  KnowledgePatch,
+  KnowledgeRecord,
   MapStatePatch,
   MapStateRecord,
   SessionCreate,
@@ -204,6 +207,15 @@ export interface IpcContract {
   'handouts:chooseImage': (id: string) => HandoutRecord | null
   /** Creates image handouts from dropped files (absolute paths). */
   'handouts:importPaths': (paths: string[]) => HandoutRecord[]
+  /** Copies an NPC's or PC's portrait into handouts/ and makes it the handout's image. */
+  'handouts:usePortrait': (id: string, kind: 'creature' | 'character', entityId: string) => HandoutRecord
+
+  /** What the active campaign's party knows (wiki pages and NPCs). */
+  'knowledge:list': () => KnowledgeRecord[]
+  /** Marks an entry as known; knowing it again returns the existing entry. */
+  'knowledge:create': (input: KnowledgeCreate) => KnowledgeRecord
+  'knowledge:update': (id: string, patch: KnowledgePatch) => KnowledgeRecord
+  'knowledge:delete': (id: string) => void
 
   'calendarEvents:list': () => CalendarEventRecord[]
   'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
@@ -428,7 +440,9 @@ export interface RealmForgeApi {
   handouts: Crud<HandoutRecord, HandoutCreate, HandoutPatch> & {
     chooseImage(id: string): Promise<HandoutRecord | null>
     importPaths(paths: string[]): Promise<HandoutRecord[]>
+    usePortrait(id: string, kind: 'creature' | 'character', entityId: string): Promise<HandoutRecord>
   }
+  knowledge: Crud<KnowledgeRecord, KnowledgeCreate, KnowledgePatch>
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {
