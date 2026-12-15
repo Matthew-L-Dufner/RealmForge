@@ -71,7 +71,8 @@ const ENTRY_SHAPES = `{
   "characters": [ {                                 // player characters for the open campaign
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
-    "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>"
+    "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
+    "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ]   // SRD names are matched to the compendium
   } ]
 }`
 

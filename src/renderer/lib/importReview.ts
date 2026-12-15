@@ -211,7 +211,7 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'map' && map) return `${map.pins.length} pins · ${map.zones.length} zones`
   const { character, encounter, event, handout } = it.source
   if (it.kind === 'pc' && character) {
-    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.player && `played by ${character.player}`]
+    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.spells.length > 0 && `${character.spells.length} spell${character.spells.length === 1 ? '' : 's'}`, character.player && `played by ${character.player}`]
       .filter(Boolean)
       .join(' · ')
   }

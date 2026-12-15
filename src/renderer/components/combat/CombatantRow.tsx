@@ -17,11 +17,11 @@ import {
 import { useState } from 'react'
 import type { CharacterRecord, Combatant, CombatCondition } from '@shared/domain'
 import { CONDITIONS, fmtMod } from '../../lib/dnd'
-import { concentrationDc } from '../../lib/encounter'
 import { cn } from '../../lib/utils'
 import { useCreatures, useParty } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
+import { applyDamageToConcentration, concentrationCheck, endConcentration } from '../../stores/compendiumActions'
 import { StatBlockView } from '../creatures/StatBlockView'
 import { HpBar, HpInput } from '../party/HpControl'
 import {
@@ -101,11 +101,19 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
   const stats = creature?.stats ?? c.stats
   const missingPc = c.kind === 'pc' && !pc
 
+  // A PC's concentration lives on the character (party card, spell list); monsters keep theirs here.
+  const concentration = pc ? (pc.spellcasting.concentration?.name ?? null) : c.concentration
+  const setConcentration = (value: string | null, immediate = true) => {
+    if (!pc) return onChange({ concentration: value })
+    if (value === null) return endConcentration(pc)
+    const prev = pc.spellcasting.concentration
+    updatePc(pc.id, { spellcasting: { ...pc.spellcasting, concentration: { name: value, ref: prev && prev.name === value ? prev.ref : null, since: prev?.since ?? null } } }, immediate)
+  }
+
   const applyHp = (next: { hpCurrent: number; hpTemp: number }) => {
     const damage = vitals.hpCurrent + vitals.hpTemp - (next.hpCurrent + next.hpTemp)
-    if (damage > 0 && c.concentration !== null) {
-      useUi.getState().toast(`${c.name} took ${damage} damage while concentrating${c.concentration ? ` on ${c.concentration}` : ''}: CON save DC ${concentrationDc(damage)}`, 'info')
-    }
+    if (pc) applyDamageToConcentration(pc, next)
+    else concentrationCheck(c.name, c.concentration, damage)
     if (pc) {
       updatePc(pc.id, next, true)
       if (next.hpCurrent === 0 && !pc.conditions.includes('Unconscious')) updatePc(pc.id, { conditions: [...pc.conditions, 'Unconscious'] }, true)
@@ -222,13 +230,13 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
         )}
 
         <button
-          onClick={() => onChange({ concentration: c.concentration === null ? '' : null })}
-          aria-pressed={c.concentration !== null}
-          title={c.concentration !== null ? 'Concentrating (click to stop)' : 'Not concentrating'}
+          onClick={() => setConcentration(concentration === null ? '' : null)}
+          aria-pressed={concentration !== null}
+          title={concentration !== null ? 'Concentrating (click to stop)' : 'Not concentrating'}
           aria-label={`Concentration of ${c.name}`}
           className={cn(
             'grid size-8 cursor-pointer place-items-center rounded-md',
-            c.concentration !== null ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-accent'
+            concentration !== null ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-accent'
           )}
         >
           <Brain className="size-4" />
@@ -270,14 +278,14 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
         </DropdownMenu>
       </div>
 
-      {(c.conditions.length > 0 || c.concentration !== null || expanded) && (
+      {(c.conditions.length > 0 || concentration !== null || expanded) && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 px-3 py-1.5">
-          {c.concentration !== null && (
+          {concentration !== null && (
             <label className="flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary">
               <Brain className="size-3" />
               <input
-                value={c.concentration}
-                onChange={(e) => onChange({ concentration: e.target.value })}
+                value={concentration}
+                onChange={(e) => setConcentration(e.target.value, false)}
                 placeholder="Concentrating on…"
                 aria-label={`Spell ${c.name} is concentrating on`}
                 className="w-28 bg-transparent outline-none placeholder:text-primary/60"

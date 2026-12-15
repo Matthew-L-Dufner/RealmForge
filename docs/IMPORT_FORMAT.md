@@ -34,7 +34,8 @@ common alternatives:
 ```json
 { "characters": [{ "name": "Mira", "player": "Sam", "species": "High Elf", "classes": "Wizard 5",
                    "ac": 12, "hpMax": 27, "speed": 30, "abilities": { "str": 8, "int": 18 },
-                   "coins": { "gp": 120 }, "notes": "…" }],
+                   "coins": { "gp": 120 }, "notes": "…",
+                   "spells": ["Fire Bolt", "Fireball", { "name": "Shield", "prepared": true }] }],
   "encounters": [{ "name": "Cragmaw ambush", "creatures": ["4 goblins", { "name": "Bugbear", "count": 1 }],
                    "notes": "…" }],
   "events":     [{ "title": "Greengrass", "month": "Tarsakh", "day": 30, "year": null, "yearly": true }],
@@ -43,7 +44,12 @@ common alternatives:
 ```
 
 - **Characters** take `level` from `classes` when it is missing; initiative defaults to the Dex
-  modifier and passive scores to 10 + the Wisdom/Intelligence modifier.
+  modifier and passive scores to 10 + the Wisdom/Intelligence modifier. Spell slots come from
+  `classes` (e.g. `"Paladin 4 / Warlock 2"`) and the campaign's rules.
+- **Spells** are names or `{ name, level, prepared, concentration }`. The import dialog matches
+  names to the SRD compendium of the campaign's rules edition (case and punctuation ignored), which
+  fills in the level and concentration and links the spell; other names are kept as homebrew spells
+  (level 1 unless given). Cantrips are always prepared.
 - **Encounter creatures** are `"4 goblins"`-style strings (digits or number words, plurals fine)
   or `{ name, count, stats }`. A name matches an NPC/monster in the bundle or the world (singular
   or plural); otherwise the creature's `stats` are used, else it becomes a blank custom combatant.
@@ -70,8 +76,8 @@ The import dialog also reads these and turns them into a bundle for review:
   there. NPC/monster notes with a stat block get it parsed; quest notes take their `- [ ]` tasks as
   stages and `giver:`/`status:` from front matter (`src/renderer/lib/notesImport.ts`).
 - **Character sheets:** fillable PDF character sheets (D&D Beyond's *Export to PDF* and the
-  official fillable sheet) are read from their form fields with pdf.js, offline
-  (`src/renderer/lib/characterSheet.ts`).
+  official fillable sheet) are read from their form fields with pdf.js, offline, including the
+  spell names on the spell pages (`src/renderer/lib/characterSheet.ts`).
 - **Adventure text:** documents are searched for encounters ("4 goblins and a bugbear attack")
   in each section, matched against the world's creatures and the SRD.
 

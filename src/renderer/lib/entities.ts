@@ -1,4 +1,4 @@
-import { BookOpen, Dices, Map as MapIcon, ScrollText, Shield, Skull, Swords, UserRound, type LucideIcon } from 'lucide-react'
+import { BookOpen, BookMarked, Dices, Map as MapIcon, ScrollText, Shield, Skull, Swords, UserRound, type LucideIcon } from 'lucide-react'
 import type { CreatureKind } from '@shared/domain'
 import type { EntityKind } from '@shared/richtext'
 
@@ -9,7 +9,8 @@ export const ENTITY_META: Record<EntityKind, { label: string; icon: LucideIcon }
   character: { label: 'Player Character', icon: Shield },
   map: { label: 'Map', icon: MapIcon },
   encounter: { label: 'Encounter', icon: Swords },
-  table: { label: 'Random Table', icon: Dices }
+  table: { label: 'Random Table', icon: Dices },
+  compendium: { label: 'Compendium', icon: BookMarked }
 }
 
 export const CREATURE_META: Record<CreatureKind, { label: string; plural: string; icon: LucideIcon; color: string }> = {

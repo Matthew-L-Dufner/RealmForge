@@ -15,6 +15,7 @@
 import { ABILITIES, CREATURE_SIZES, type AbilityKey, type StatBlock, type StatEntry, emptyStatBlock } from './statblock'
 import { PIN_CATEGORIES, QUEST_STATUSES, WIKI_TYPES, emptyRoleplay } from './domain'
 import type { Coins, GridType, PinCategory, QuestStatus, Roleplay, WikiType } from './domain'
+import { parseCompendiumId } from './compendium'
 
 export const BUNDLE_FORMAT = 'realmforge'
 export const BUNDLE_VERSION = 1
@@ -128,6 +129,20 @@ export interface BundleCharacter {
   xp: number
   coins: Coins
   notes: string
+  /** Spells the character knows or prepared, by name (matched to the SRD compendium on import). */
+  spells: BundleSpell[]
+}
+
+/** A spell on a bundle character: `"Fireball"` or `{ "name": "Shield", "prepared": true }`. */
+export interface BundleSpell {
+  name: string
+  /** 0 = cantrip; null = from the compendium (1 if the spell isn't in it). */
+  level: number | null
+  prepared: boolean
+  /** null = from the compendium. */
+  concentration: boolean | null
+  /** Compendium id ("spell:5.2:fireball"), filled by the renderer when the name matches. */
+  ref: string | null
 }
 
 /** One kind of foe in an encounter: "4 goblins". */
@@ -689,8 +704,28 @@ function normalizeCharacter(c: Obj): BundleCharacter | null {
     abilities,
     xp: Math.max(0, optNum(c.xp, 0, 10_000_000) ?? 0),
     coins,
-    notes: longText(c.notes ?? c.description)
+    notes: longText(c.notes ?? c.description),
+    spells: normalizeSpells(c.spells ?? c.spellList)
   }
+}
+
+function normalizeSpells(raw: unknown): BundleSpell[] {
+  const out: BundleSpell[] = []
+  for (const v of arr(raw).slice(0, 300)) {
+    const o = typeof v === 'string' ? { name: v } : isObj(v) ? v : null
+    const name = o ? str(o.name, 200) : ''
+    if (!o || !name || out.some((s) => s.name.toLowerCase() === name.toLowerCase())) continue
+    const lvl = o.level === undefined || o.level === null || o.level === '' ? NaN : /^cantrip$/i.test(String(o.level)) ? 0 : Math.round(num(o.level, NaN))
+    const ref = typeof o.ref === 'string' && parseCompendiumId(o.ref)?.type === 'spell' ? o.ref : null
+    out.push({
+      name,
+      level: Number.isFinite(lvl) && lvl >= 0 && lvl <= 9 ? lvl : null,
+      prepared: bool(o.prepared, false),
+      concentration: o.concentration === undefined || o.concentration === null ? null : bool(o.concentration, false),
+      ref
+    })
+  }
+  return out
 }
 
 /** Merges several bundles (e.g. one per chunk of a long document). Later duplicates by name merge into earlier ones. */

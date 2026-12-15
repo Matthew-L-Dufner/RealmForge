@@ -1,12 +1,15 @@
-import type { LucideIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { Gem, WandSparkles, type LucideIcon } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
+import { editionForRules, rarityTier, spellLevelLabel, type Compendium, type SrdEdition } from '@shared/compendium'
 import type { EntityKind, EntityRef } from '@shared/richtext'
 import { CREATURE_META, ENTITY_META, matchesQuery } from '../lib/entities'
 import { QUEST_META } from '../lib/quests'
 import { WIKI_META, wikiSubtitle } from '../lib/wiki'
 import { useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from './codexStores'
+import { findCompendium, itemRef, spellRef, useCompendium } from './compendiumStore'
 import { useMaps } from './mapStore'
 import { useUi } from './uiStore'
+import { useWorld } from './worldStore'
 
 /** A linkable thing, as shown in [[link]] autocomplete, pickers and the command palette. */
 export interface EntityEntry extends EntityRef {
@@ -26,7 +29,12 @@ type Sources = {
   maps: ReturnType<typeof useMaps.getState>['maps']
   encounters: ReturnType<typeof useEncounters.getState>['items']
   tables: ReturnType<typeof useTables.getState>['items']
+  /** SRD spells and magic items of the campaign's edition (once loaded). */
+  compendium: Compendium | undefined
 }
+
+export const SPELL_COLOR = '#c084fc'
+export const ITEM_COLOR = '#f59e0b'
 
 const ENCOUNTER_STATUS_LABEL = { planned: 'Planned', running: 'In progress', finished: 'Finished' } as const
 
@@ -90,7 +98,28 @@ function build(src: Sources): EntityEntry[] {
   for (const map of src.maps) {
     out.push({ kind: 'map', id: map.id, title: map.name, subtitle: '', typeLabel: 'Map', icon: ENTITY_META.map.icon, color: '#8b92a8' })
   }
+  const c = src.compendium
+  if (c) {
+    const source = `SRD ${c.edition}`
+    for (const sp of c.spells) {
+      out.push({ kind: 'compendium', id: spellRef(c.edition, sp), title: sp.name, subtitle: `${spellLevelLabel(sp, c.edition)} · ${source}`, typeLabel: 'Spell', icon: WandSparkles, color: SPELL_COLOR })
+    }
+    for (const it of c.items) {
+      out.push({ kind: 'compendium', id: itemRef(c.edition, it), title: it.name, subtitle: `${it.category}, ${rarityTier(it.rarity)} · ${source}`, typeLabel: 'Magic Item', icon: Gem, color: ITEM_COLOR })
+    }
+  }
   return out
+}
+
+/** SRD edition of the open campaign (its rules setting). */
+export function campaignEdition(): SrdEdition {
+  const session = useWorld.getState().session
+  return editionForRules(session?.campaigns.find((x) => x.id === session.activeCampaignId)?.rules)
+}
+
+/** Reactive SRD edition of the open campaign. */
+export function useCampaignEdition(): SrdEdition {
+  return useWorld((s) => editionForRules(s.session?.campaigns.find((x) => x.id === s.session?.activeCampaignId)?.rules))
 }
 
 /** Snapshot of every linkable entity (non-reactive; for TipTap callbacks). */
@@ -102,7 +131,8 @@ export function listEntities(): EntityEntry[] {
     party: useParty.getState().items,
     maps: useMaps.getState().maps,
     encounters: useEncounters.getState().items,
-    tables: useTables.getState().items
+    tables: useTables.getState().items,
+    compendium: useCompendium.getState().data[campaignEdition()]
   })
 }
 
@@ -115,9 +145,15 @@ export function useEntities(): EntityEntry[] {
   const maps = useMaps((s) => s.maps)
   const encounters = useEncounters((s) => s.items)
   const tables = useTables((s) => s.items)
+  const edition = useCampaignEdition()
+  const compendium = useCompendium((s) => s.data[edition])
+  useEffect(() => {
+    // SRD spells and items join the index once their (lazy) chunk is in.
+    if (!compendium) void useCompendium.getState().load(edition)
+  }, [compendium, edition])
   return useMemo(
-    () => build({ wiki, creatures, quests, party, maps, encounters, tables }),
-    [wiki, creatures, quests, party, maps, encounters, tables]
+    () => build({ wiki, creatures, quests, party, maps, encounters, tables, compendium }),
+    [wiki, creatures, quests, party, maps, encounters, tables, compendium]
   )
 }
 
@@ -127,7 +163,9 @@ export function searchEntities(entries: EntityEntry[], query: string, limit = 8,
   const pool = kinds ? entries.filter((e) => kinds.includes(e.kind)) : entries
   const hits = q ? pool.filter((e) => matchesQuery(`${e.title} ${e.typeLabel}`, q)) : pool
   const rank = (e: EntityEntry) => (e.title.toLowerCase() === q ? 0 : e.title.toLowerCase().startsWith(q) ? 1 : 2)
-  return [...hits].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title)).slice(0, limit)
+  // The world's own entries come before SRD entries that match as well.
+  const srd = (e: EntityEntry) => (e.kind === 'compendium' ? 1 : 0)
+  return [...hits].sort((a, b) => rank(a) - rank(b) || srd(a) - srd(b) || a.title.localeCompare(b.title)).slice(0, limit)
 }
 
 export function findEntity(entries: EntityEntry[], ref: EntityRef | null | undefined): EntityEntry | undefined {
@@ -144,7 +182,17 @@ export function useEntityTitle(ref: EntityRef): string | null {
   const map = useMaps((s) => (ref.kind === 'map' ? s.maps.find((i) => i.id === ref.id)?.name : undefined))
   const encounter = useEncounters((s) => (ref.kind === 'encounter' ? s.items.find((i) => i.id === ref.id)?.name : undefined))
   const table = useTables((s) => (ref.kind === 'table' ? s.items.find((i) => i.id === ref.id)?.name : undefined))
-  return wiki ?? creature ?? quest ?? pc ?? map ?? encounter ?? table ?? null
+  const srd = useCompendium((s) => {
+    if (ref.kind !== 'compendium') return undefined
+    const e = findCompendium(s.data, ref.id)
+    return e && (e.type === 'spell' ? e.spell.name : e.item.name)
+  })
+  if (ref.kind === 'compendium' && srd === undefined) {
+    // Load the entry's edition; the title appears once it's in.
+    const ed = /^\w+:(5\.[12]):/.exec(ref.id)?.[1] as SrdEdition | undefined
+    if (ed) void useCompendium.getState().load(ed)
+  }
+  return wiki ?? creature ?? quest ?? pc ?? map ?? encounter ?? table ?? srd ?? null
 }
 
 /** Opens an entity without leaving the current page: maps navigate, everything else opens in the drawer. */
@@ -187,6 +235,10 @@ export function openEntityPage(ref: EntityRef): void {
     case 'table':
       useTables.getState().select(ref.id)
       ui.setPage('tables')
+      break
+    case 'compendium':
+      useCompendium.getState().select(ref.id)
+      ui.setPage('compendium')
       break
     case 'map':
       openEntity(ref)

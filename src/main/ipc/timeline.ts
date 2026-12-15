@@ -1,5 +1,6 @@
 import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, ShopStateRecord } from '../../shared/domain'
 import { harptos, normalizeCalendar } from '../../shared/calendar'
+import { normalizeSpellcasting } from '../../shared/spellcasting'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
@@ -38,7 +39,8 @@ export const PAST_READ_ONLY = 'You are viewing the past. Return to the present (
 /** Answers campaign reads from a past snapshot. */
 const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> = {
   'quests:list': (s) => s.quests,
-  'characters:list': (s) => s.characters,
+  // Snapshots from before Phase 9 have no spellcasting column.
+  'characters:list': (s) => s.characters.map((c) => ({ ...c, spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting) })),
   'encounters:list': (s) => s.encounters,
   'loot:list': (s) => s.loot,
   'xp:list': (s) => [...s.xpAwards].sort((a, b) => b.createdAt - a.createdAt),

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, type CalendarConfig } from '../../shared/calendar'
+import { emptySpellcasting } from '../../shared/spellcasting'
 import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
@@ -103,7 +104,12 @@ export function characterInput(c: BundleCharacter) {
     senses: c.senses,
     abilities: c.abilities,
     xp: c.xp,
-    coins: c.coins
+    coins: c.coins,
+    // Slots are added from the classes by createCharacter.
+    spellcasting: {
+      ...emptySpellcasting(),
+      spells: c.spells.map((s) => ({ ref: s.ref, name: s.name, level: s.level ?? 1, prepared: s.prepared || s.level === 0, concentration: s.concentration ?? false }))
+    }
   }
 }
 
