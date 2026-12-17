@@ -25,12 +25,23 @@ const slugify = (s) => s.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]
 
 const ENTITIES = { '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" }
 
+/** Removes HTML tags, repeating until none are left (so nested input such as `<<b>script>` can't leave a tag behind). */
+function stripTags(s) {
+  let prev
+  do {
+    prev = s
+    s = s.replace(/<[^<>]*>/g, '')
+  } while (s !== prev)
+  return s
+}
+
 /** Inline HTML / markdown → plain text (emphasis markers and escapes removed). */
 function plain(s) {
-  return String(s)
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<sup>(.*?)<\/sup>/gi, '$1')
-    .replace(/<[^>]+>/g, '')
+  return stripTags(
+    String(s)
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<sup>(.*?)<\/sup>/gi, '$1')
+  )
     .replace(/&[a-z#0-9]+;/gi, (e) => ENTITIES[e.toLowerCase()] ?? e)
     .replace(/\\([[\]*_#()|.+-])/g, '$1')
     .replace(/\*\*/g, '')
