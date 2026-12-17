@@ -46,8 +46,18 @@ const api: RealmForgeApi = {
     update: (patch) => invoke('world:update', patch),
     recent: () => invoke('world:recent'),
     removeRecent: (dir) => invoke('world:removeRecent', dir),
-    backup: () => invoke('world:backup'),
-    revealFolder: () => invoke('world:revealFolder')
+    revealFolder: () => invoke('world:revealFolder'),
+    export: () => invoke('world:export'),
+    importFile: (parentDir) => invoke('world:importFile', parentDir)
+  },
+  backups: {
+    overview: () => invoke('backups:overview'),
+    create: (label) => invoke('backups:create', label),
+    updateSettings: (patch) => invoke('backups:updateSettings', patch),
+    chooseDir: (reset) => invoke('backups:chooseDir', reset),
+    delete: (file) => invoke('backups:delete', file),
+    restore: (file, opts) => invoke('backups:restore', file, opts),
+    reveal: (file) => invoke('backups:reveal', file)
   },
   campaign: {
     create: (args) => invoke('campaign:create', args),

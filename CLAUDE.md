@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles), 9 (SRD spells & magic items compendium, spellcasting on party cards, items into loot) and 10 (Player View for the party: party bar, quest board and what the party knows, show to players from wiki pages and NPCs, movable fog/grid panels) are complete. Phases 11–12 are planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles), 9 (SRD spells & magic items compendium, spellcasting on party cards, items into loot) 10 (Player View for the party: party bar, quest board and what the party knows, show to players from wiki pages and NPCs, movable fog/grid panels) and 11 (world backups: `.rfworld` export/import, back up now, automatic scheduled backups, restore) are complete. Phase 12 is planned in `PRD.md`.
 
 ---
 
@@ -83,14 +83,17 @@ realmforge/
 │   │   │   ├── timeline.ts      # Campaign snapshots: checkpoints, snapshotAt (past view), revertCampaign, named saves
 │   │   │   └── migrations/      # drizzle-kit output — never hand-edit applied files
 │   │   └── services/            # Electron-free, unit-tested logic
-│   │       ├── worldManager.ts     # worlds (create/quick-start/open/close/backup), campaigns, recent list
+│   │       ├── worldManager.ts     # worlds (create/quick-start/open/close), campaigns, recent list; export/import world, backups, restore (exclusive queue)
+│   │       ├── worldPackage.ts     # .rfworld files: writeWorldFile (online backup + assets, fingerprint), extract (import), restoreWorldFile, renewWorldId
+│   │       ├── backupManager.ts    # backup settings per world (userData), list/prune/delete, automatic schedule (due, runScheduled)
+│   │       ├── fileNames.ts        # sanitizeFolderName
 │   │       ├── assetStore.ts       # copy files into campaign; safe path resolution
 │   │       ├── mapImporter.ts      # images + UVTT → maps rows
 │   │       ├── vttParser.ts        # .dd2vtt / .uvtt / .df2vtt parser
 │   │       ├── urlGuard.ts         # "is this one of our own pages?" (navigation + IPC sender checks)
 │   │       ├── imageInfo.ts        # PNG/JPEG/WebP/GIF/SVG dimension sniffing
 │   │       ├── bundleImporter.ts   # applyBundle(): bundle → rows in one transaction (name resolution, map images)
-│   │       ├── zip.ts              # minimal ZIP writer/reader (CRC-32, deflate/stored, no ZIP64)
+│   │       ├── zip.ts              # minimal ZIP writer (sync + async streaming) and readers (Buffer, ZipFile from disk); CRC-checked, no ZIP64
 │   │       ├── docxText.ts         # WordprocessingML reader → DocBlocks (ZIP via zip.ts)
 │   │       ├── campaignPackage.ts  # .rfcampaign export/import, duplicate/branch (campaign id remapping, used-world closure)
 │   │       ├── claudeAnalyzer.ts   # opt-in Claude API document analysis (the app's only network call)
@@ -110,16 +113,17 @@ realmforge/
 │   │   │                        #   pastLock (past view flag, blockedInPast), timeTravel (viewAt, returnToPresent, revert, saves),
 │   │                        #   campaignFiles (export/import/duplicate/copy-to-world),
 │   │                        #   compendiumStore (lazy SRD spells/items, Compendium page state), compendiumActions (add spell to a PC, cast, concentration, item → wiki page + loot),
-│   │                        #   knowledgeActions (what the party knows: setKnown, showEntityToPlayers, presentHandout)
+│   │                        #   knowledgeActions (what the party knows: setKnown, showEntityToPlayers, presentHandout),
+│   │                        #   worldBackups (backups panel: back up now, schedule, folder, restore, export world)
 │   │   ├── lib/                 # Pure logic: diceEngine, mapMath, debounce, pins, dnd (5e rules/HP math), wiki, quests, entities,
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer (+ encounters in text), importReview,
 │   │   │                        #   notesImport (notes folder / Obsidian → bundle), characterSheet (PDF form fields → PC),
 │   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter,
 │   │   │                        #   compendium (SRD text blocks, dice, filters, item → wiki markdown, bundle spell matching),
-│   │   │                        #   panelPos (floating panel clamp + saved position)
+│   │   │                        #   panelPos (floating panel clamp + saved position), backups (interval labels, sizes, relative times)
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json, compendium-5.1.json, compendium-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference,compendium}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference,compendium,backups}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
 │   │                            #   CombatPage, TablesPage, LootPage, CompendiumPage, CalendarPage, SessionsPage, TrackerPage, SavesPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
@@ -222,6 +226,13 @@ realmforge/
 * Import (`importCampaignPackage`) gives the campaign and every campaign row (in the current state, every save and checkpoint) fresh UUIDs with a deep string remap (`remapIds`), so a file can be imported many times. World rows keep their ids and are inserted with `onConflictDoNothing`, so copying into a world that already has them doesn't duplicate anything; world asset files are copied only if missing, campaign files (portraits, handout images) under new names. Everything is written in one transaction (`defer_foreign_keys`); copied files are removed on failure.
 * Duplicate/branch uses the same path inside one world without world content (`duplicateCampaign`; a branch starts from a save without history). Copy/move to another world (`WorldManager.copyCampaignToWorld`) opens the target's `world.db` with `openDatabase` next to the current connection, imports and closes it; a move then deletes the source campaign. Dialogs live in Main (`campaign:export`, `campaign:importFile`, `campaign:chooseWorld`); the renderer flushes the open campaign first (`useCampaignFiles`).
 * When you add a campaign table or a world reference from campaign rows, update `TABLES`/the snapshot (timeline) **and** `usedWorld`, the id list in `importCampaignPackage` and the campaign-asset list if it stores files.
+
+### World files & backups
+* A `.rfworld` file is a ZIP (`services/zip.ts`, `writeZipAsync` streams entries from disk) written by `writeWorldFile()` in `services/worldPackage.ts`: `manifest.json` (format + version, kind `export`/`manual`/`auto`, label, the world and its campaigns, last migration, fingerprint, file list), `world.db` (a `sqlite.backup()` snapshot switched to journal mode DELETE, so it is consistent while the app keeps writing) and `files/<maps|tokens|handouts>/…`. The `backups/` folder is never included. Bump `WORLD_FORMAT_VERSION` on incompatible changes; files whose last migration this build doesn't know are refused.
+* Reading: `ZipFile` reads entries from disk and checks sizes and CRCs; only `isAssetPath` entries are unpacked (through `resolveAssetPath`), and the database is checked (`quick_check`, one world row) before it is used. **Import world** (`WorldManager.importWorldFile`) unpacks into a new empty folder `<parent>/<name>` (or `<name> (2)`) and opens it on the World Hub. The world keeps its id, unless a world with that id is open or in the recent list: the copy then gets a new id (`renewWorldId` updates `worlds` and every `world_id` column found in the schema).
+* **Backups** are `.rfworld` files in `<world>/backups/` or a folder the DM chooses. Settings (interval 0/1/6/24/168 h, how many automatic backups to keep, folder) are per world id in userData `backup-settings.json` (`BackupManager`), not in the world, since the folder is machine-specific. Manual backups are kept until deleted; automatic ones are pruned to the newest `keep`. An automatic backup is skipped when the fingerprint (sha256 of the database snapshot + asset sizes) matches the newest backup. The scheduler state (last check, last error) is per world id **and folder**, so copies keep separate schedules. Older `world-*.db` backups in the default folder are listed as `legacy` and restore the database only.
+* The schedule runs in Main (`ipc/world.ts`): a check every 5 minutes and 5 s after a world opens. `WorldManager.exclusive()` queues backups, exports and restores one at a time, and `settle()` waits for them before the connection closes or another world opens. The renderer writes pending edits first (`useWorldBackups` → `clockIdle()` + `flushCampaignData()`).
+* **Restore** (`backups:restore`) closes the Player View, backs up the current state first by default (automatic, label "Before restore", never pruned by that run), closes the connection, swaps `world.db` (WAL side files removed, the old file kept until the swap succeeds) and brings back missing asset files, then reopens the world on the World Hub. A backup of another world is refused (use Import world). The UI is `components/backups/WorldBackups` (Settings › Backups and the World Hub's *Backups* dialog); *Export world…* is on the World Hub and in Settings › Storage, *Import world…* on the Welcome page.
 
 ### Auto-save
 * All live-play edits (pin text, drags, grid settings, world/campaign settings) auto-save via `createDebouncedSaver()` (`renderer/lib/debounce.ts`, 400 ms, patches merged per id). Stores update optimistically, then persist. Drag-end saves flush immediately. No "Save" buttons.

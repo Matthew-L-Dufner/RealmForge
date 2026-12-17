@@ -1,6 +1,7 @@
-import { ArrowLeft, ArrowRightLeft, Copy, Download, FolderOpen, Globe2, MoreHorizontal, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, ArchiveRestore, Copy, Download, FolderOpen, Globe2, MoreHorizontal, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { CampaignInfo } from '@shared/domain'
+import { WorldBackupsDialog } from '../components/backups/WorldBackups'
 import { CopyToWorldDialog, DuplicateCampaignDialog, ExportCampaignDialog } from '../components/saves/CampaignFileDialogs'
 import { Button } from '../components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
@@ -8,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input, Label, Textarea } from '../components/ui/input'
 import { createDebouncedSaver } from '../lib/debounce'
 import { useCampaignFiles } from '../stores/campaignFiles'
+import { useWorldBackups } from '../stores/worldBackups'
 import { useWorld } from '../stores/worldStore'
 
 function relativeTime(ts: number | null): string {
@@ -91,6 +93,8 @@ export function WorldHubPage() {
   const [deleting, setDeleting] = useState<CampaignInfo | null>(null)
   const [fileAction, setFileAction] = useState<{ kind: 'export' | 'duplicate' | 'copy'; campaign: CampaignInfo } | null>(null)
   const filesBusy = useCampaignFiles((s) => s.busy)
+  const backupBusy = useWorldBackups((s) => s.busy)
+  const [backupsOpen, setBackupsOpen] = useState(false)
   const forAction = (kind: 'export' | 'duplicate' | 'copy') => (fileAction?.kind === kind ? fileAction.campaign : null)
 
   const saver = useMemo(
@@ -107,6 +111,12 @@ export function WorldHubPage() {
             <ArrowLeft /> All worlds
           </Button>
           <div className="flex-1" />
+          <Button variant="ghost" size="sm" onClick={() => setBackupsOpen(true)}>
+            <ArchiveRestore /> Backups
+          </Button>
+          <Button variant="ghost" size="sm" disabled={!!backupBusy} onClick={() => void useWorldBackups.getState().exportWorld()}>
+            <Download /> Export world…
+          </Button>
           <Button variant="ghost" size="sm" onClick={() => void window.api.world.revealFolder()}>
             <FolderOpen /> Open folder
           </Button>
@@ -229,6 +239,7 @@ export function WorldHubPage() {
           setEditing(null)
         }}
       />
+      <WorldBackupsDialog open={backupsOpen} onOpenChange={setBackupsOpen} />
       <ExportCampaignDialog campaign={forAction('export')} onClose={() => setFileAction(null)} />
       <DuplicateCampaignDialog campaign={forAction('duplicate')} onClose={() => setFileAction(null)} />
       <CopyToWorldDialog campaign={forAction('copy')} onClose={() => setFileAction(null)} />

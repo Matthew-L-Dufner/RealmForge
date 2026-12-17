@@ -86,6 +86,56 @@ export interface RecentWorld {
   lastCampaignName: string | null
 }
 
+/* ------------------------------ World backups ----------------------------- */
+
+/** How often automatic world backups run while the world is open, in hours (0 = off). */
+export const BACKUP_INTERVALS = [0, 1, 6, 24, 168] as const
+export const BACKUP_KEEP_CHOICES = [3, 5, 10, 20, 50] as const
+/** `legacy`: a database-only `world-*.db` copy made by RealmForge before Phase 11. */
+export type BackupKind = 'manual' | 'auto' | 'legacy'
+
+/** Per world, kept on this computer (the folder is a path on this machine). */
+export interface BackupSettings {
+  intervalHours: number
+  /** How many automatic backups to keep (manual ones are kept until deleted). */
+  keep: number
+  /** Absolute folder for backups; null = `<world>/backups`. */
+  dir: string | null
+}
+
+export const DEFAULT_BACKUP_SETTINGS: BackupSettings = { intervalHours: 24, keep: 10, dir: null }
+
+export interface BackupInfo {
+  /** Absolute path of the backup file. */
+  file: string
+  kind: BackupKind
+  /** Why it was made ("Before restore") or the DM's note; empty for plain scheduled backups. */
+  label: string
+  createdAt: number
+  bytes: number
+  worldName: string
+  campaigns: string[]
+  /** Map, token and handout files inside (0 for legacy database-only backups). */
+  fileCount: number
+  appVersion: string | null
+}
+
+export interface BackupOverview {
+  settings: BackupSettings
+  /** The folder in use (settings.dir or the default). */
+  dir: string
+  defaultDir: string
+  /** False when the chosen folder can't be reached (e.g. a USB drive that isn't plugged in). */
+  dirAvailable: boolean
+  backups: BackupInfo[]
+  totalBytes: number
+  lastBackupAt: number | null
+  /** When the next automatic backup is due (null when they're off). */
+  nextDueAt: number | null
+  /** Why the last automatic backup failed, until one succeeds. */
+  lastError: string | null
+}
+
 /** Wall segment from a .dd2vtt/.uvtt file, converted to map pixel space. */
 export interface VttWall {
   points: number[]

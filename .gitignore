@@ -47,6 +47,8 @@ electron-builder.env
 *.db-shm
 *.sqlite
 *.sqlite3
+*.rfworld
+*.rfcampaign
 /worlds/
 /RealmForge/
 

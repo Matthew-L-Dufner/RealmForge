@@ -1,7 +1,8 @@
-import { Archive, ClipboardCopy, FileUp, FolderOpen, Globe2, KeyRound, LogOut, Sparkles, Swords } from 'lucide-react'
+import { Archive, ClipboardCopy, Download, FileUp, FolderOpen, Globe2, KeyRound, LogOut, Sparkles, Swords } from 'lucide-react'
 import type { AiStatus } from '@preload/types'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { useEffect, useMemo, useState } from 'react'
+import { WorldBackups } from '../components/backups/WorldBackups'
 import { Button } from '../components/ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
 import { GAME_RULES, GAME_RULES_META, rulesEdition, type GameRules } from '@shared/domain'
@@ -9,6 +10,7 @@ import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { useImport } from '../stores/importStore'
 import { useUi } from '../stores/uiStore'
+import { useWorldBackups } from '../stores/worldBackups'
 import { useActiveCampaign, useWorld } from '../stores/worldStore'
 
 type Patch = { name?: string; description?: string }
@@ -160,7 +162,7 @@ export function SettingsPage() {
   const world = useWorld((s) => s.session!.world)
   const campaign = useActiveCampaign()!
   const { updateWorld, updateCampaign, leaveCampaign, closeWorld } = useWorld()
-  const toast = useUi((s) => s.toast)
+  const backupBusy = useWorldBackups((s) => s.busy)
   const saveCampaign = useMemo(() => (patch: Patch) => updateCampaign(campaign.id, patch), [updateCampaign, campaign.id])
 
   return (
@@ -229,18 +231,8 @@ export function SettingsPage() {
             <Button variant="secondary" size="sm" onClick={() => void window.api.world.revealFolder()}>
               <FolderOpen /> Open folder
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={async () => {
-                try {
-                  toast(`Backup saved: ${await window.api.world.backup()}`, 'success')
-                } catch (err) {
-                  toast(errorMessage(err), 'error')
-                }
-              }}
-            >
-              <Archive /> Back up world
+            <Button variant="secondary" size="sm" disabled={!!backupBusy} onClick={() => void useWorldBackups.getState().exportWorld()}>
+              <Download /> Export world…
             </Button>
             <Button variant="ghost" size="sm" onClick={() => void leaveCampaign()}>
               <Globe2 /> World Hub
@@ -249,6 +241,16 @@ export function SettingsPage() {
               <LogOut /> Close world
             </Button>
           </div>
+        </section>
+
+        <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <Archive className="size-4 text-primary" /> Backups
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            A backup is a copy of the whole world (every campaign, with the maps and images). Restoring one puts the world back as it was.
+          </p>
+          <WorldBackups />
         </section>
 
         <section className="flex flex-col gap-2 rounded-xl border border-border bg-card p-5">
