@@ -95,8 +95,8 @@ export function NpcsPage() {
       )}
       filters={
         <div className="flex flex-col gap-2">
-          <div className="grid grid-cols-3 gap-1 rounded-md bg-background/60 p-0.5" role="tablist" aria-label="Source">
-            {(['world', '5.2', '5.1'] as Source[]).map((s) => (
+          <div className="grid grid-cols-4 gap-1 rounded-md bg-background/60 p-0.5" role="tablist" aria-label="Source">
+            {(['world', '5.2', '5.1', '3.5'] as Source[]).map((s) => (
               <button
                 key={s}
                 role="tab"

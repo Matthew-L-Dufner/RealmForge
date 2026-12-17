@@ -2,7 +2,7 @@
  * Compendium helpers: SRD description text → blocks (paragraphs, headings, tables), dice in
  * spell text, and the spell / magic item filters of the Compendium page.
  */
-import { compendiumId, RARITY_VALUE_GP, rarityTier, type Compendium, type SrdMagicItem, type SrdSpell } from '@shared/compendium'
+import { compendiumId, RARITY_VALUE_GP, rarityTier, type Compendium, type SrdEdition, type SrdMagicItem, type SrdSpell } from '@shared/compendium'
 import type { ImportBundle } from '@shared/importBundle'
 import { matchesQuery } from './entities'
 
@@ -65,16 +65,19 @@ export interface SpellFilter {
   ritual: boolean
 }
 
+/** A spell's level for a class (3.5 spells differ by class, e.g. Cure Light Wounds is Rgr 2); its lowest level otherwise. */
+export const spellLevelFor = (s: SrdSpell, className: string): number => (className ? s.classLevels?.[className] : undefined) ?? s.level
+
 export function filterSpells(spells: SrdSpell[], f: SpellFilter): SrdSpell[] {
   const q = f.query.trim()
   return spells.filter(
     (s) =>
-      (f.level === null || s.level === f.level) &&
+      (f.level === null || spellLevelFor(s, f.className) === f.level) &&
       (!f.school || s.school === f.school) &&
       (!f.className || s.classes.includes(f.className)) &&
       (!f.concentration || s.concentration) &&
       (!f.ritual || s.ritual) &&
-      (!q || matchesQuery(`${s.name} ${s.school} ${s.classes.join(' ')}`, q))
+      (!q || matchesQuery(`${s.name} ${s.schoolText ?? s.school} ${s.classes.join(' ')} ${s.domains?.join(' ') ?? ''}`, q))
   )
 }
 
@@ -92,17 +95,20 @@ export function filterItems(items: SrdMagicItem[], f: ItemFilter): SrdMagicItem[
       (!f.rarity || rarityTier(i.rarity) === f.rarity) &&
       (!f.category || i.category === f.category) &&
       (!f.attunement || (f.attunement === 'yes') === !!i.attunement) &&
-      (!q || matchesQuery(`${i.name} ${i.category} ${i.rarity}`, q))
+      (!q || matchesQuery(`${i.name} ${i.category} ${i.rarity} ${i.aura ?? ''}`, q))
   )
 }
 
 /** Every class that has at least one spell, sorted. */
 export const spellClasses = (spells: SrdSpell[]) => [...new Set(spells.flatMap((s) => s.classes))].sort()
 
-/** Spells grouped by level (cantrips first), names sorted. */
-export function groupByLevel(spells: SrdSpell[]): [number, SrdSpell[]][] {
+/** Spells grouped by level (cantrips first; by `className`'s level when given), names sorted. */
+export function groupByLevel(spells: SrdSpell[], className = ''): [number, SrdSpell[]][] {
   const by = new Map<number, SrdSpell[]>()
-  for (const s of spells) by.set(s.level, [...(by.get(s.level) ?? []), s])
+  for (const s of spells) {
+    const level = spellLevelFor(s, className)
+    by.set(level, [...(by.get(level) ?? []), s])
+  }
   return [...by.entries()].sort(([a], [b]) => a - b)
 }
 
@@ -115,8 +121,9 @@ const WIKI_RARITIES = new Set(['Common', 'Uncommon', 'Rare', 'Very Rare', 'Legen
 /** True for generic items whose rarity depends on the variant ("Uncommon (+1), Rare (+2), or Very Rare (+3)"). */
 export const variesInRarity = (rarity: string) => /,|\bor\b|varies/i.test(rarity)
 
-/** Suggested value in gp of one item (0 for artifacts and items whose rarity varies). */
-export function itemValueGp(item: Pick<SrdMagicItem, 'rarity'>): number {
+/** Suggested value in gp of one item: its 3.5 market price, else by rarity (0 for artifacts and items whose rarity or price varies). */
+export function itemValueGp(item: Pick<SrdMagicItem, 'rarity' | 'priceGp'>): number {
+  if (typeof item.priceGp === 'number') return item.priceGp
   return variesInRarity(item.rarity) ? 0 : RARITY_VALUE_GP[rarityTier(item.rarity)]
 }
 
@@ -143,10 +150,15 @@ export const COMPENDIUM_LINK_TOKEN = '__compendium__'
  * description (tables become bullet lists), and a `[[__compendium__]]` link the caller resolves to
  * the compendium entry.
  */
-export function itemPageMarkdown(item: SrdMagicItem, edition: '5.1' | '5.2'): string {
+export function itemPageMarkdown(item: SrdMagicItem, edition: SrdEdition): string {
   const out: string[] = []
-  const line = [item.category, item.rarity && item.rarity.toLowerCase() !== 'varies' ? item.rarity.toLowerCase() : 'rarity varies'].join(', ')
-  out.push(`*${plain(line)}${item.attunement ? ` (${plain(item.attunement)})` : ''}*`)
+  if (edition === '3.5') {
+    const line = [item.category, item.aura, item.casterLevel ? `CL ${item.casterLevel}` : ''].filter(Boolean).join(' · ')
+    out.push(`*${plain(line)}*`)
+  } else {
+    const line = [item.category, item.rarity && item.rarity.toLowerCase() !== 'varies' ? item.rarity.toLowerCase() : 'rarity varies'].join(', ')
+    out.push(`*${plain(line)}${item.attunement ? ` (${plain(item.attunement)})` : ''}*`)
+  }
   for (const b of textBlocks(item.desc)) {
     if (b.type === 'p') out.push(plain(b.text))
     else if (b.type === 'h') out.push(`### ${plain(b.text)}`)
@@ -156,6 +168,8 @@ export function itemPageMarkdown(item: SrdMagicItem, edition: '5.1' | '5.2'): st
       out.push(b.rows.map((r) => `- ${plain(r.filter(Boolean).join(' — '))}`).join('\n'))
     }
   }
+  if (item.construction) out.push(`**Construction:** ${plain(item.construction)}`)
+  if (item.price) out.push(`**Price:** ${plain(item.price)}${item.weight ? ` · **Weight:** ${plain(item.weight)}` : ''}`)
   out.push(`From the System Reference Document ${edition}: [[${COMPENDIUM_LINK_TOKEN}]]`)
   return out.join('\n\n')
 }

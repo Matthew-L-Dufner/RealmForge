@@ -86,7 +86,7 @@ export function WelcomePage() {
           </div>
           <div>
             <h1 className="font-display text-3xl font-semibold">RealmForge</h1>
-            <p className="text-muted-foreground">Your offline campaign workshop for D&amp;D 5e.</p>
+            <p className="text-muted-foreground">Your offline campaign workshop for 5e, 5.5e and 3.5e games.</p>
           </div>
         </header>
 

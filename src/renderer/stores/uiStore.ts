@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { EntityRef } from '@shared/richtext'
+import type { QuickRefEdition } from '../lib/rulesReference'
 
 export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'party' | 'loot' | 'tables' | 'compendium' | 'calendar' | 'sessions' | 'tracker' | 'saves' | 'settings'
 
@@ -46,8 +47,8 @@ interface UiState {
   togglePlayerView(): void
   toggleReference(): void
   /** Edition shown in the quick reference (remembered). */
-  rulesEdition: '2014' | '2024' | 'both'
-  setRulesEdition(e: '2014' | '2024' | 'both'): void
+  rulesEdition: QuickRefEdition
+  setRulesEdition(e: QuickRefEdition): void
   setPaletteOpen(open: boolean): void
   toast(message: string, tone?: Toast['tone']): void
   dismissToast(id: number): void
@@ -85,7 +86,7 @@ export const useUi = create<UiState>((set, get) => ({
   toggleTables: () => set({ drawer: get().drawer?.kind === 'tables' ? null : { kind: 'tables' } }),
   togglePlayerView: () => set({ drawer: get().drawer?.kind === 'playerView' ? null : { kind: 'playerView' } }),
   toggleReference: () => set({ drawer: get().drawer?.kind === 'reference' ? null : { kind: 'reference' } }),
-  rulesEdition: ((v) => (v === '2014' || v === 'both' ? v : '2024'))(localStorage.getItem('rf.rulesEdition')),
+  rulesEdition: ((v): QuickRefEdition => (v === '2014' || v === 'both' || v === '3.5e' ? v : '2024'))(localStorage.getItem('rf.rulesEdition')),
   setRulesEdition: (rulesEdition) => {
     localStorage.setItem('rf.rulesEdition', rulesEdition)
     set({ rulesEdition })

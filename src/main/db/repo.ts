@@ -33,6 +33,7 @@ import type {
   XpAwardCreate,
   XpAwardRecord,
   XpAwardResult,
+  XpShare,
   CharacterCreate,
   CharacterPatch,
   CharacterRecord,
@@ -905,9 +906,26 @@ export function listXpAwards(db: WorldDb, campaignId: string): XpAwardRecord[] {
 
 /** Splits `amount` evenly (rounded down) between the recipients and logs the award. */
 export function awardXp(db: WorldDb, campaignId: string, input: XpAwardCreate): XpAwardResult {
-  const recipients = [...new Set(input.recipientIds)].filter((id) => getCharacter(db, id)?.campaignId === campaignId)
+  const inCampaign = (id: string) => getCharacter(db, id)?.campaignId === campaignId
+  let shares: XpShare[] | null = null
+  let recipients: string[]
+  let amount: number
+  if (Array.isArray(input.shares)) {
+    // Per-character amounts (3.5e): merge duplicates, drop unknown characters and zero shares.
+    const byId = new Map<string, number>()
+    for (const sh of input.shares) {
+      if (typeof sh?.characterId !== 'string' || !inCampaign(sh.characterId)) continue
+      const xp = Number.isFinite(sh.xp) ? Math.max(0, Math.round(sh.xp)) : 0
+      byId.set(sh.characterId, (byId.get(sh.characterId) ?? 0) + xp)
+    }
+    shares = [...byId].filter(([, xp]) => xp > 0).map(([characterId, xp]) => ({ characterId, xp }))
+    recipients = shares.map((sh) => sh.characterId)
+    amount = shares.reduce((sum, sh) => sum + sh.xp, 0)
+  } else {
+    recipients = [...new Set(input.recipientIds)].filter(inCampaign)
+    amount = Math.max(0, Math.round(input.amount))
+  }
   if (recipients.length === 0) throw new Error('Choose at least one character to receive XP')
-  const amount = Math.max(0, Math.round(input.amount))
   const each = Math.floor(amount / recipients.length)
   const award: XpAwardRecord = {
     id: randomUUID(),
@@ -916,14 +934,16 @@ export function awardXp(db: WorldDb, campaignId: string, input: XpAwardCreate): 
     each,
     reason: input.reason.trim(),
     recipientIds: recipients,
+    shares,
     encounterId: input.encounterId ?? null,
     createdAt: Date.now()
   }
   db.transaction((tx) => {
     tx.insert(xpAwards).values(award).run()
     for (const id of recipients) {
+      const gain = shares ? (shares.find((sh) => sh.characterId === id)?.xp ?? 0) : each
       tx.update(characters)
-        .set({ xp: sql`${characters.xp} + ${each}`, updatedAt: Date.now() })
+        .set({ xp: sql`${characters.xp} + ${gain}`, updatedAt: Date.now() })
         .where(eq(characters.id, id))
         .run()
     }
@@ -938,8 +958,9 @@ export function undoXpAward(db: WorldDb, id: string): CharacterRecord[] {
   if (!award) return []
   db.transaction((tx) => {
     for (const cid of award.recipientIds) {
+      const loss = award.shares ? (award.shares.find((sh) => sh.characterId === cid)?.xp ?? 0) : award.each
       tx.update(characters)
-        .set({ xp: sql`max(0, ${characters.xp} - ${award.each})`, updatedAt: Date.now() })
+        .set({ xp: sql`max(0, ${characters.xp} - ${loss})`, updatedAt: Date.now() })
         .where(eq(characters.id, cid))
         .run()
     }

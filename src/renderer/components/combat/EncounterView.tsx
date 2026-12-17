@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Combatant, EncounterPatch, EncounterRecord } from '@shared/domain'
 import {
   blankCombatant,
+  combatDifficulty,
   copyNames,
-  encounterDifficulty,
+  encounterEnemies,
   encounterXp,
   newId,
   nextTurn,
@@ -13,6 +14,7 @@ import {
   sortByInitiative,
   startCombat
 } from '../../lib/encounter'
+import { formatEl } from '../../lib/rules35'
 import { cn } from '../../lib/utils'
 import { useEncounters, useParty } from '../../stores/codexStores'
 import { logToLiveSession } from '../../stores/sessionLogStore'
@@ -49,12 +51,17 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   const pcsHere = e.combatants.filter((c) => c.kind === 'pc')
   const levelOf = (id: string | null) => party.find((p) => p.id === id)?.level
   const levels = pcsHere.length ? pcsHere.map((c) => levelOf(c.refId)).filter((l): l is number => !!l) : party.map((p) => p.level)
-  const enemies = e.combatants.filter((c) => c.kind !== 'pc' && !c.ally)
-  const difficulty = encounterDifficulty(e.rules, levels, enemies.map((c) => c.xp))
+  const enemies = encounterEnemies(e.combatants)
+  const difficulty = combatDifficulty(e.rules, levels, enemies)
+  const is35 = e.rules === '3.5e'
+  const defeated = encounterEnemies(e.combatants, true)
+  /** 3.5e awards depend on each character's level: the dialog works them out from these CRs. */
+  const awardCrs = is35 ? (defeated.length ? defeated : enemies).map((c) => c.cr) : undefined
   const partyNote = pcsHere.length ? `${levels.length} PC${levels.length === 1 ? '' : 's'} in this fight` : party.length ? `whole party (${party.length})` : undefined
   const totalXp = encounterXp(e.combatants)
   const defeatedXp = encounterXp(e.combatants, true)
   const milestone = campaign?.xpMode === 'milestone'
+  const hasXp = is35 ? difficulty.baseXp > 0 : totalXp > 0
 
   const setCombatants = (combatants: Combatant[], extra: EncounterPatch = {}) => set({ combatants, ...extra })
   const patchCombatant = (id: string, patch: Partial<Combatant>) => setCombatants(e.combatants.map((c) => (c.id === id ? { ...c, ...patch } : c)))
@@ -120,7 +127,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
       'combat',
       `Combat ended: ${e.name} after ${e.round} round${e.round === 1 ? '' : 's'}${fallen.length ? ` · defeated ${fallen.join(', ')}` : ''}`
     )
-    if (!milestone && !e.xpAwarded && totalXp > 0 && party.length > 0) setAwardOpen(true)
+    if (!milestone && !e.xpAwarded && hasXp && party.length > 0) setAwardOpen(true)
   }
 
   const reset = () =>
@@ -172,6 +179,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
         <NativeSelect value={e.rules} onChange={(ev) => set({ rules: ev.target.value as EncounterRecord['rules'] })} aria-label="Difficulty rules" className="h-8 w-auto text-xs">
           <option value="2024">2024 rules</option>
           <option value="2014">2014 rules</option>
+          <option value="3.5e">3.5e rules</option>
         </NativeSelect>
       </div>
 
@@ -257,8 +265,11 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span>
           <Flag className="mr-1 inline size-3.5" />
-          {enemies.length} enem{enemies.length === 1 ? 'y' : 'ies'} · {totalXp.toLocaleString()} XP total
-          {running || e.status === 'finished' ? ` · ${defeatedXp.toLocaleString()} XP defeated` : ''}
+          {enemies.length} enem{enemies.length === 1 ? 'y' : 'ies'}
+          {is35
+            ? ` · EL ${formatEl(difficulty.d35?.el ?? null)} · ${difficulty.baseXp.toLocaleString()} XP for the party`
+            : ` · ${totalXp.toLocaleString()} XP total`}
+          {(running || e.status === 'finished') && (is35 ? ` · ${defeated.length} defeated` : ` · ${defeatedXp.toLocaleString()} XP defeated`)}
         </span>
         {milestone && <span>Milestone campaign: no XP is awarded</span>}
         {e.xpAwarded && <span className="text-success">XP awarded</span>}
@@ -281,6 +292,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
         open={awardOpen}
         onOpenChange={setAwardOpen}
         amount={defeatedXp || totalXp}
+        crs={awardCrs}
         reason={e.name}
         recipientIds={pcsHere.map((c) => c.refId!).filter(Boolean)}
         encounterId={e.id}

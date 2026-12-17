@@ -4,12 +4,12 @@ import { bundleItemCount, emptyBundle, mergeBundles, type BundleApplyResult, typ
 import { notesToBundle } from '../lib/notesImport'
 import { characterFromFormFields } from '../lib/characterSheet'
 import { fillCharacterSpells } from '../lib/compendium'
-import { analyzeDocument, chunkDocument, fillEncounterStats, type KnownCreature } from '../lib/docAnalyzer'
+import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
 import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
-import { useSrd } from './srdStore'
+import { monsterSrdForRules, useSrd } from './srdStore'
 import { useCompendium } from './compendiumStore'
 import { campaignEdition } from './entityIndex'
 import { useWorld } from './worldStore'
@@ -78,7 +78,7 @@ async function knownCreatures(): Promise<KnownCreature[]> {
   const rules = session?.campaigns.find((c) => c.id === session.activeCampaignId)?.rules
   let srd: KnownCreature[] = []
   try {
-    srd = (await useSrd.getState().load(rules && rules !== '5.5e' ? '5.1' : '5.2')).map((m) => ({ name: m.name, stats: m.stats }))
+    srd = withShortNames((await useSrd.getState().load(monsterSrdForRules(rules))).map((m) => ({ name: m.name, stats: m.stats })))
   } catch {
     // The SRD chunk failing to load only means fewer encounters are recognised.
   }

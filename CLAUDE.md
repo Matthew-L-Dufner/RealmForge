@@ -9,7 +9,7 @@ RealmForge is an **offline-first Windows desktop application** for D&D 5e / 2024
 
 **Worlds and campaigns:** the top-level unit is a **World** (a folder on disk). A world holds the shared setting and any number of **Campaigns** played in it. On launch the DM either creates a world (→ World Hub, then creates campaigns) or quick-starts a campaign (a world of the same name is created behind the scenes). App screens: `WelcomePage` (no world open) → `WorldHubPage` (world open, no campaign) → the main shell (campaign active).
 
-**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles), 9 (SRD spells & magic items compendium, spellcasting on party cards, items into loot) 10 (Player View for the party: party bar, quest board and what the party knows, show to players from wiki pages and NPCs, movable fog/grid panels) and 11 (world backups: `.rfworld` export/import, back up now, automatic scheduled backups, restore) are complete. Phase 12 is planned in `PRD.md`.
+**Current status:** Phases 1 (foundation + map engine), 2 (World Wiki, Quests, NPCs/Monsters with bundled SRD, Party Dashboard, `[[links]]` + backlinks), 3 (Combat, Random Tables, Loot & XP, encounter zones) 4 (Player View sync with fog of war and handouts, Calendar, Session logger, Quick-reference) 5 (Shops & economy) 6 (NPC & monster tracker: routines, operations; campaign timeline with past view, revert and saved states; game rules setting), 7 (Saves page, autosaves, `.rfcampaign` export/import, duplicate/branch, copy or move a campaign between worlds) 8 (import expansion: notes folders / Obsidian, D&D Beyond character sheets, encounters from text, 5etools / Foundry / Improved Initiative / Homebrewery monsters, characters, encounters, events and handouts in bundles), 9 (SRD spells & magic items compendium, spellcasting on party cards, items into loot) 10 (Player View for the party: party bar, quest board and what the party knows, show to players from wiki pages and NPCs, movable fog/grid panels), 11 (world backups: `.rfworld` export/import, back up now, automatic scheduled backups, restore) and 12 (3.5e rules: 3.5e stat blocks, encounter levels, XP by character level, 3.5e quick reference, SRD 3.5 monsters/spells/magic items) are complete. Every phase planned in `PRD.md` is done; add new phases there before starting them.
 
 ---
 
@@ -53,13 +53,13 @@ realmforge/
 ├── src/
 │   ├── shared/                  # Used by every process (no Node/DOM imports)
 │   │   ├── domain.ts            # Domain types (worlds, maps, pins, wiki, creatures, quests, characters)
-│   │   ├── statblock.ts         # 5e StatBlock shape + SrdMonster
+│   │   ├── statblock.ts         # 5e StatBlock shape (+ optional `d35` 3.5e block: BAB/grapple, Fort/Ref/Will, …) + SrdMonster
 │   │   ├── richtext.ts          # TipTap JSON helpers: extractLinks, docToPlainText, EntityRef
 │   │   ├── importBundle.ts      # .rforge.json bundle types, normalizeBundle (validation), mergeBundles
 │   │   ├── markdown.ts          # light markdown → TipTap doc (bundle content/notes, [[links]])
 │   │   ├── monsterFormats.ts    # 5etools / Foundry / Improved Initiative JSON → bundle creatures; Homebrewery markdown → plain stat block text
-│   │   ├── compendium.ts        # SRD spell / magic item types, compendium ids ("spell:5.2:fireball"), editionForRules, rarity values
-│   │   ├── spellcasting.ts      # character Spellcasting: slots from classes (2014/2024, multiclass, pact), castSpell, rests, normalize
+│   │   ├── compendium.ts        # SRD spell / magic item types, compendium ids ("spell:5.2:fireball", "item:3.5:ring-of-protection"), editionForRules, rarity values, 3.5 spell/item fields
+│   │   ├── spellcasting.ts      # character Spellcasting: slots from classes (2014/2024, multiclass, pact; none in 3.5e), castSpell, rests, normalize
 │   │   ├── tracker.ts           # NPC/monster tracker simulation: stepTracker (patrol/schedule/guard/wander/follow/flee), dueSteps
 │   │   ├── economy.ts           # coins ↔ copper, price parsing, paying with change, shop pricing/haggle/stock/restock
 │   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates, formatting
@@ -119,16 +119,19 @@ realmforge/
 │   │   │                        #   encounter (difficulty/initiative), tables, loot (coins/XP levels), zones, utils,
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer (+ encounters in text), importReview,
 │   │   │                        #   notesImport (notes folder / Obsidian → bundle), characterSheet (PDF form fields → PC),
-│   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, shopCounter,
+│   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, rulesReference35 (3.5e skills + rules, OGC), shopCounter,
+│   │   │                        #   rules35 (3.5e CR, XP award table + shares, EL, party level, treasure per EL, attack lines),
 │   │   │                        #   compendium (SRD text blocks, dice, filters, item → wiki markdown, bundle spell matching),
 │   │   │                        #   panelPos (floating panel clamp + saved position), backups (interval labels, sizes, relative times)
-│   │   ├── data/                # srd-5.1.json, srd-5.2.json, compendium-5.1.json, compendium-5.2.json (generated, CC-BY-4.0) + SRD-NOTICE.md
+│   │   ├── data/                # srd-5.1.json, srd-5.2.json, compendium-5.1.json, compendium-5.2.json (generated, CC-BY-4.0),
+│   │   │                        #   srd-3.5.json, compendium-3.5.json (generated, OGL 1.0a Open Game Content) + SRD-NOTICE.md, OGL-1.0a.txt
 │   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference,compendium,backups}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
 │   │                            #   CombatPage, TablesPage, LootPage, CompendiumPage, CalendarPage, SessionsPage, TrackerPage, SavesPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
 ├── scripts/build-srd.mjs        # Regenerates src/renderer/data/srd-*.json from 5e-bits/5e-database
 ├── scripts/build-compendium.mjs # Regenerates src/renderer/data/compendium-*.json (spells, magic items) from 5e-bits/5e-database
+├── scripts/build-srd35.mjs      # Regenerates srd-3.5.json + compendium-3.5.json from a local clone of olimot/srd-v3.5-md (+ source fixes)
 └── tests/                       # Vitest
 ```
 
@@ -177,7 +180,7 @@ realmforge/
 * Map pins can point at an entity (`map_pins.entity_kind/entity_id`); entries list those pins under "On the map".
 * Open entities with `openEntity(ref)` (drawer, keeps the current page) or `openEntityPage(ref)` (navigates). New linkable kinds must be added to `ENTITY_KINDS`, `entityIndex.build()`, `EntityDrawer` and `openEntityPage`.
 * Collections loaded over IPC use `createCollectionStore()` (optimistic update + debounced save). `worldStore` loads/resets/flushes them via `loadCodex`/`resetCodex`/`flushCodex`.
-* **SRD data** is bundled JSON (lazy-loaded chunk, never fetched at runtime). Keep the CC-BY-4.0 attribution in `data/SRD-NOTICE.md` and the Settings › Licenses section.
+* **SRD data** is bundled JSON (lazy-loaded chunk, never fetched at runtime). Keep the CC-BY-4.0 attribution (SRD 5.1/5.2) and the OGL 1.0a notice and text (SRD 3.5: `data/OGL-1.0a.txt`, section 15 notices) in `data/SRD-NOTICE.md` and the Settings › Licenses section. The OGL forbids using Product Identity (e.g. the game's trademarked name and book titles) as an indication of compatibility: keep UI labels neutral ("2024 rules", "SRD 3.5", "3.5e").
 
 ### Player View
 * The player window never reads the database. The DM window builds a **player-safe** `PlayerFrame` with `buildPlayerFrame()` (`renderer/lib/playerFrame.ts`, unit-tested) and `PlayerViewSync` publishes it (debounced ~80 ms) through `playerView:publish`; Main keeps the latest frame and forwards it as `playerView:frame`. Main sends `playerView:status` when the window opens or closes.
@@ -211,14 +214,22 @@ realmforge/
 * **Autosaves:** `campaign_saves.kind` is `manual` or `auto`. `timeline.autoSave()` keeps the newest `MAX_AUTOSAVES`; renaming an autosave makes it manual. Main autosaves when a live session ends (`sessions:update`), before `import:apply`, and before a revert/restore without a named save (`keepCurrent`). The renderer flushes campaign stores before ending a session.
 
 ### Compendium & spellcasting
-* SRD spells and magic items are bundled per edition (`data/compendium-5.1.json`, `-5.2.json`, lazy chunks loaded by `useCompendium.load`). They are **not** database rows: they are linkable as `EntityRef { kind: 'compendium', id }` with ids `spell|item:<5.1|5.2>:<slug>` (`compendiumId` / `parseCompendiumId`, slugs `[a-z0-9-]`). Links to them are indexed in `entity_links` like any other, so backlinks work; `usedWorld` and the id remap ignore them (every install ships the data).
-* The entity index (`[[` autocomplete, `Ctrl+K`, pickers) holds the campaign edition's entries (`editionForRules`: 5.5e → SRD 5.2, else 5.1), ranked after world entries. `EntityDrawer` shows any edition via `CompendiumDetail`.
+* SRD spells and magic items are bundled per edition (`data/compendium-5.1.json`, `-5.2.json`, lazy chunks loaded by `useCompendium.load`). They are **not** database rows: they are linkable as `EntityRef { kind: 'compendium', id }` with ids `spell|item:<5.1|5.2|3.5>:<slug>` (`compendiumId` / `parseCompendiumId`, slugs `[a-z0-9-]`). Links to them are indexed in `entity_links` like any other, so backlinks work; `usedWorld` and the id remap ignore them (every install ships the data).
+* The entity index (`[[` autocomplete, `Ctrl+K`, pickers) holds the campaign edition's entries (`editionForRules`: 5.5e → SRD 5.2, 5e → 5.1, 3.5e → 3.5), ranked after world entries. `EntityDrawer` shows any edition via `CompendiumDetail`.
 * A character's `spellcasting` column (`Spellcasting` in `shared/spellcasting.ts`) holds slots and spent slots for levels 1–9, Pact Magic, the spell list (`ref` = compendium id, or null for homebrew) and `concentration`. With `autoSlots` the slots follow the class string and level (`withAutoSlots`, by `spellRulesFor(campaign.rules)`), recomputed by `createCharacter` and when the editor changes classes or level. Main cleans it with `normalizeSpellcasting` on update and in the past view (older snapshots have no column).
 * A PC's concentration lives on the character; the combat tracker reads and writes it there (monsters keep `combatant.concentration`). Damage toasts the CON save DC (`concentrationDc`), 0 HP ends it (`applyDamageToConcentration`), a long rest clears it.
 * Adding a compendium magic item to loot (`addItemToLoot`) reuses the world's `item` wiki page of the same title or creates one from the SRD text (`itemPageMarkdown`, linked back to the entry), then creates the loot row with `itemValueGp` and attunement. Bundle characters' `spells` are matched to the compendium in the renderer (`fillCharacterSpells`) before review, like `fillEncounterStats`.
 
 ### Game rules
-* **Game rules** (`campaigns.rules`: 3.5e / 5e / 5.5e, default 5.5e) set new encounters' difficulty rules (`rulesEdition`), the quick reference edition, the SRD picker's default and the compendium edition (spells, magic items, spell slot rules). 3.5e uses the 5e tools until Phase 12.
+* **Game rules** (`campaigns.rules`: 3.5e / 5e / 5.5e, default 5.5e) set new encounters' difficulty rules (`rulesEdition`: 2024 / 2014 / 3.5e), the quick reference edition, the SRD picker's default (`monsterSrdForRules`), the compendium edition (spells, magic items) and the spell slot rules (`spellRulesFor`).
+
+### 3.5e rules
+* **Stat blocks:** a 3.5e stat block is a `StatBlock` with `d35` set (`isStatBlock35`): the shared fields keep size, type, AC, hit points, speed, abilities, skills, CR (as printed, "1/3"), alignment and special abilities (`traits`); `d35` holds initiative, touch/flat-footed AC, BAB, grapple, attack/full attack lines, space/reach, special attacks/qualities, Fort/Ref/Will (`null` = no save), feats, environment, organization, treasure, advancement, level adjustment and `nonabilities`. `StatBlockView`/`StatBlockEditor` hand these to the `*35` components. Bundles carry them as `stats.d35` (`normalizeD35`; empty strings stay empty). `ANALYSIS_JSON_SCHEMA` and `DOCUMENT_ANALYSIS_SYSTEM` stay 5e-only (the offline analyzer and *Analyze with Claude* read 5e stat blocks); the Claude chat prompt documents `d35`.
+* **SRD 3.5** (`srd-3.5.json`, `compendium-3.5.json`) is generated by `scripts/build-srd35.mjs` from a local clone of the olimot/srd-v3.5-md Markdown SRD; known source gaps (missing alignments in the animal/vermin chapters, merged Attack rows, a few missing BAB/attack lines) are fixed in the script (`CHAPTER_DEFAULTS`, `D35_FIXES`), and every monster must pass `normalizeBundle` unchanged (test). 3.5 spells have per-class levels (`classLevels`, filters and level groups use the chosen class's level), `levelText`, `schoolText`, domains, target, saving throw and SR; items have aura, caster level, construction, market price (`priceGp`, used as the loot value) and weight. 3.5e encounters' "4 goblins" match SRD names such as "Goblin, 1st-Level Warrior" through `withShortNames`.
+* **Encounters** (`lib/rules35.ts`, `combatDifficulty(rules, partyLevels, enemies)`): encounter level from the creatures' CRs (+2 per doubling of power), party level = average (−1 for ≤ 3 characters, +1 for ≥ 6), tiers Easy / Challenging / Very difficult / Overpowering, treasure per EL, and XP per character from the SRD award table by that character's own level, divided by the number of characters (`xpShares35`). Combatants from 3.5e blocks use `d35.init` and carry no 5e XP. Concentration in 3.5e is a Concentration check (DC 10 + damage + spell level).
+* **XP shares:** `xp_awards.shares` (JSON `{ characterId, xp }[]`, null = even split) lets an award give each character a different amount; `awardXp` sums them and `undoXpAward` takes back exactly each share. `AwardXpDialog` with `crs` computes the 3.5e shares, each editable. Levels use the 3.5e table (`xpTable(rules)` in `lib/loot.ts`).
+* **Spells per day** are set by hand in 3.5e (`slotsForClasses`/`withAutoSlots` do nothing; the editor hides the switch and Pact Magic). 0-level spells per day are not tracked.
+* **Quick reference:** the 3.5e tab (`QuickRefEdition '3.5e'`) searches `RULE_SECTIONS_35` / `SKILLS_35` in `lib/rulesReference35.ts` (Open Game Content, keep its header).
 
 ### Campaign files & portability
 * A `.rfcampaign` file is a ZIP (`services/zip.ts`) written by `services/campaignPackage.ts`: `manifest.json` (format + version, campaign fields, save and checkpoint lists, asset list), `campaign.json` (current snapshot, sessions, session log, campaign handouts), `world.json`, `saves/<id>.json`, `checkpoints/<time>.json` and `files/<world-relative path>`. Bump `CAMPAIGN_FORMAT_VERSION` on incompatible changes; `readCampaignFile` refuses newer versions.

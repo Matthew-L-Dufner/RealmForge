@@ -1,8 +1,9 @@
-import { ABILITIES, type StatBlock, type StatEntry } from '@shared/statblock'
+import { ABILITIES, isStatBlock35, type StatBlock, type StatEntry } from '@shared/statblock'
 import { abilityMod, ABILITY_SHORT, crInfo, fmtMod, splitRollable } from '../../lib/dnd'
 import { cn } from '../../lib/utils'
 import { useDice } from '../../stores/diceStore'
 import { useUi } from '../../stores/uiStore'
+import { StatBlockView35 } from './StatBlockView35'
 
 /** Rolls an expression from a stat block and shows the result as a toast. */
 export function quickRoll(expr: string, label: string): void {
@@ -55,8 +56,13 @@ function Section({ title, entries, name, intro }: { title: string; entries: Stat
   )
 }
 
-/** Printed-style 5e stat block with clickable attack and damage rolls. */
+/** Printed-style stat block (5e, or 3.5e when the block has 3.5e lines) with clickable attack and damage rolls. */
 export function StatBlockView({ name, stats, className }: { name: string; stats: StatBlock; className?: string }) {
+  if (isStatBlock35(stats)) return <StatBlockView35 name={name} stats={stats} className={className} />
+  return <StatBlockView5e name={name} stats={stats} className={className} />
+}
+
+function StatBlockView5e({ name, stats, className }: { name: string; stats: StatBlock; className?: string }) {
   const info = crInfo(stats.cr)
   const saves = ABILITIES.filter((a) => stats.saves[a] !== undefined)
     .map((a) => `${ABILITY_SHORT[a][0]}${ABILITY_SHORT[a].slice(1).toLowerCase()} ${fmtMod(stats.saves[a]!)}`)

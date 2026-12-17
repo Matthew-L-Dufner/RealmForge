@@ -4,7 +4,8 @@ import type { EncounterStatus } from '@shared/domain'
 import { EmptyDetail, ListGroupLabel, ListItem, MasterDetail } from '../components/codex/common'
 import { EncounterView } from '../components/combat/EncounterView'
 import { Button } from '../components/ui/button'
-import { encounterDifficulty } from '../lib/encounter'
+import { combatDifficulty } from '../lib/encounter'
+import { formatEl } from '../lib/rules35'
 import { matchesQuery } from '../lib/entities'
 import { useEncounters, useParty } from '../stores/codexStores'
 
@@ -53,7 +54,7 @@ export function CombatPage() {
                 {g.rows.map((e) => {
                   const enemies = e.combatants.filter((c) => c.kind !== 'pc' && !c.ally)
                   const levels = party.map((p) => p.level)
-                  const d = encounterDifficulty(e.rules, levels, enemies.map((c) => c.xp))
+                  const d = combatDifficulty(e.rules, levels, enemies)
                   return (
                     <ListItem
                       key={e.id}
@@ -61,7 +62,11 @@ export function CombatPage() {
                       onClick={() => select(e.id)}
                       icon={<Swords className={e.status === 'running' ? 'size-4 shrink-0 text-destructive' : 'size-4 shrink-0 text-muted-foreground'} />}
                       title={e.name}
-                      subtitle={e.status === 'running' ? `Round ${e.round}` : `${enemies.length} enem${enemies.length === 1 ? 'y' : 'ies'}${party.length ? ` · ${d.overBudget ? 'Over budget' : d.rating}` : ''}`}
+                      subtitle={
+                        e.status === 'running'
+                          ? `Round ${e.round}`
+                          : `${enemies.length} enem${enemies.length === 1 ? 'y' : 'ies'}${d.d35 && d.d35.el !== null ? ` · EL ${formatEl(d.d35.el)}` : ''}${party.length ? ` · ${d.overBudget ? 'Over budget' : d.rating}` : ''}`
+                      }
                     />
                   )
                 })}

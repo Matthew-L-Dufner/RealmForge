@@ -56,6 +56,15 @@ common alternatives:
   The DM's import dialog also fills in SRD stat blocks for the campaign's rules edition.
 - **Events** use the campaign's calendar: `month` is a month name (a unique prefix is enough) or
   its number. Without `year` the event goes in the current year.
+- **3.5e stat blocks:** a creature's `stats` can carry a `d35` object (initiative, touch and
+  flat-footed AC, base attack, grapple, attack and full attack lines, space/reach, special attacks and
+  qualities, Fort/Ref/Will with `null` for no save, feats, environment, organization, treasure,
+  advancement, level adjustment and `nonabilities` such as `["con"]`). Hit dice go in `hitDice`
+  ("3d12 (19 hp)") and the CR stays as printed ("1/3"). Without `d35` a stat block is 5e. The
+  offline analyzer and *Analyze with Claude* read 5e stat blocks only; 3.5e ones come from bundles
+  (ask Claude chat for 3.5e) or the bundled SRD 3.5.
+- **Spells** in a 3.5e campaign match the SRD 3.5; spells per day are not set from `classes` in
+  3.5e (the DM sets them on the character).
 - **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image`. They are world handouts unless
   `campaignOnly` is true.
 - **Quests** also need an open campaign. `"playerVisible": true` (or `"known": true`) puts a quest

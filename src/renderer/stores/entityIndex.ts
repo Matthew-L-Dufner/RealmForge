@@ -1,6 +1,6 @@
 import { Gem, WandSparkles, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
-import { editionForRules, rarityTier, spellLevelLabel, type Compendium, type SrdEdition } from '@shared/compendium'
+import { editionForRules, parseCompendiumId, rarityTier, spellLevelLabel, type Compendium, type SrdEdition } from '@shared/compendium'
 import type { EntityKind, EntityRef } from '@shared/richtext'
 import { CREATURE_META, ENTITY_META, matchesQuery } from '../lib/entities'
 import { QUEST_META } from '../lib/quests'
@@ -105,7 +105,7 @@ function build(src: Sources): EntityEntry[] {
       out.push({ kind: 'compendium', id: spellRef(c.edition, sp), title: sp.name, subtitle: `${spellLevelLabel(sp, c.edition)} · ${source}`, typeLabel: 'Spell', icon: WandSparkles, color: SPELL_COLOR })
     }
     for (const it of c.items) {
-      out.push({ kind: 'compendium', id: itemRef(c.edition, it), title: it.name, subtitle: `${it.category}, ${rarityTier(it.rarity)} · ${source}`, typeLabel: 'Magic Item', icon: Gem, color: ITEM_COLOR })
+      out.push({ kind: 'compendium', id: itemRef(c.edition, it), title: it.name, subtitle: `${c.edition === '3.5' ? [it.category, it.aura].filter(Boolean).join(', ') : `${it.category}, ${rarityTier(it.rarity)}`} · ${source}`, typeLabel: 'Magic Item', icon: Gem, color: ITEM_COLOR })
     }
   }
   return out
@@ -189,7 +189,7 @@ export function useEntityTitle(ref: EntityRef): string | null {
   })
   if (ref.kind === 'compendium' && srd === undefined) {
     // Load the entry's edition; the title appears once it's in.
-    const ed = /^\w+:(5\.[12]):/.exec(ref.id)?.[1] as SrdEdition | undefined
+    const ed = parseCompendiumId(ref.id)?.edition
     if (ed) void useCompendium.getState().load(ed)
   }
   return wiki ?? creature ?? quest ?? pc ?? map ?? encounter ?? table ?? srd ?? null

@@ -74,7 +74,7 @@ describe('bundled compendium', () => {
     expect(isEntityKind('compendium')).toBe(true)
     expect(editionForRules('5.5e')).toBe('5.2')
     expect(editionForRules('5e')).toBe('5.1')
-    expect(editionForRules('3.5e')).toBe('5.1')
+    expect(editionForRules('3.5e')).toBe('3.5')
     expect(editionForRules(null)).toBe('5.2')
     expect(spellLevelLabel({ level: 3, school: 'Evocation' }, '5.2')).toBe('Level 3 Evocation')
     expect(spellLevelLabel({ level: 1, school: 'Abjuration' }, '5.1')).toBe('1st-level abjuration')
@@ -349,7 +349,7 @@ describe('migration 0009', () => {
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO characters (id, campaign_id, name, abilities, conditions) VALUES ('p', 'c', 'Mira', '{}', '[]')`).run()
-    expect(runMigrations(old, all)).toEqual(['0009_phase9_spellcasting', '0010_phase10_party_knowledge'])
+    expect(runMigrations(old, all)).toEqual(['0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares'])
     const row = old.prepare(`SELECT spellcasting FROM characters`).get() as { spellcasting: string }
     expect(normalizeSpellcasting(JSON.parse(row.spellcasting))).toEqual(emptySpellcasting())
     expect(JSON.parse(row.spellcasting)).toEqual(emptySpellcasting())

@@ -2,13 +2,14 @@ import { Copy, ExternalLink, ImagePlus, Pencil, Swords, X } from 'lucide-react'
 import { useState } from 'react'
 import { assetUrl } from '@preload/types'
 import { CREATURE_KINDS, NPC_STATUSES, type CreaturePatch, type CreatureRecord, type Roleplay } from '@shared/domain'
-import { emptyStatBlock } from '@shared/statblock'
+import { emptyStatBlock, emptyStatBlock35 } from '@shared/statblock'
 import { CREATURE_META } from '../../lib/entities'
 import { cn } from '../../lib/utils'
 import { useCreatures } from '../../stores/codexStores'
 import { openEntity, openEntityPage } from '../../stores/entityIndex'
 import { SRD_EDITIONS } from '../../stores/srdStore'
 import { useUi } from '../../stores/uiStore'
+import { useActiveCampaign } from '../../stores/worldStore'
 import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
@@ -39,6 +40,7 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
   const select = useCreatures((s) => s.select)
   const [tab, setTab] = useState<Tab>(creature.kind === 'monster' ? 'stats' : 'profile')
   const [editingStats, setEditingStats] = useState(false)
+  const rules = useActiveCampaign()?.rules
   const set = (patch: CreaturePatch) => update(creature.id, patch)
   const setRp = (patch: Partial<Roleplay>) => set({ roleplay: { ...creature.roleplay, ...patch } })
   const meta = CREATURE_META[creature.kind]
@@ -211,11 +213,21 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
               <Button
                 size="sm"
                 onClick={() => {
-                  set({ stats: emptyStatBlock() })
+                  set({ stats: rules === '3.5e' ? emptyStatBlock35() : emptyStatBlock() })
                   setEditingStats(true)
                 }}
               >
-                Blank stat block
+                Blank {rules === '3.5e' ? '3.5e' : '5e'} stat block
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  set({ stats: rules === '3.5e' ? emptyStatBlock() : emptyStatBlock35() })
+                  setEditingStats(true)
+                }}
+              >
+                Blank {rules === '3.5e' ? '5e' : '3.5e'} stat block
               </Button>
               <SrdPicker
                 onPick={(m, ed) => set({ stats: structuredClone(m.stats), source: creature.source || `${SRD_EDITIONS[ed].source} (${m.name})` })}

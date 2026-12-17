@@ -11,9 +11,12 @@ import { EMPTY_FILTERS, findCompendium, itemRef, spellRef, useCompendium } from 
 import { ITEM_COLOR, SPELL_COLOR } from '../stores/entityIndex'
 import { useWorld } from '../stores/worldStore'
 
-const EDITION_LABEL: Record<SrdEdition, string> = { '5.2': 'SRD 5.2 (2024)', '5.1': 'SRD 5.1 (2014)' }
+const EDITION_LABEL: Record<SrdEdition, string> = { '5.2': 'SRD 5.2 (2024)', '5.1': 'SRD 5.1 (2014)', '3.5': 'SRD 3.5 (3.5e)' }
 
-const levelGroupLabel = (level: number) => (level === 0 ? 'Cantrips' : `${ordinal(level)} level`)
+const levelGroupLabel = (level: number, edition: SrdEdition) => (level === 0 ? (edition === '3.5' ? '0 level' : 'Cantrips') : `${ordinal(level)} level`)
+
+/** 3.5 spell schools include Universal. */
+const SCHOOLS_35 = [...SPELL_SCHOOLS, 'Universal']
 
 function Toggle({ on, onClick, children, title }: { on: boolean; onClick(): void; children: React.ReactNode; title?: string }) {
   return (
@@ -33,7 +36,7 @@ function Toggle({ on, onClick, children, title }: { on: boolean; onClick(): void
 
 /** SRD spells and magic items: searchable, filterable and linkable (`[[Fireball]]`). */
 export function CompendiumPage() {
-  const { tab, setTab, edition: chosen, setEdition, selected, select, filters, setFilters, data, load } = useCompendium()
+  const { tab, setTab, edition: chosen, setEdition, selected, select, setFilters, data, load } = useCompendium()
   const campaignEdition = useWorld((s) => editionForRules(s.session?.campaigns.find((c) => c.id === s.session?.activeCampaignId)?.rules))
   const edition = chosen ?? campaignEdition
   const compendium = data[edition]
@@ -42,10 +45,19 @@ export function CompendiumPage() {
     void load(edition)
   }, [edition, load])
 
-  const spellGroups = useMemo(() => (compendium ? groupByLevel(filterSpells(compendium.spells, filters)) : []), [compendium, filters])
+  const is35 = edition === '3.5'
+  // 3.5 entries have no concentration, ritual, rarity or attunement: those filters don't apply (and are hidden).
+  const rawFilters = useCompendium((s) => s.filters)
+  const filters = useMemo(() => (is35 ? { ...rawFilters, concentration: false, ritual: false, rarity: '', attunement: '' as const } : rawFilters), [rawFilters, is35])
+  const spellGroups = useMemo(() => (compendium ? groupByLevel(filterSpells(compendium.spells, filters), filters.className) : []), [compendium, filters])
   const itemGroups = useMemo(() => {
     if (!compendium) return []
     const by = new Map<string, SrdMagicItem[]>()
+    if (compendium.edition === '3.5') {
+      // 3.5 items have no rarity: group them by type.
+      for (const i of filterItems(compendium.items, filters)) by.set(i.category, [...(by.get(i.category) ?? []), i])
+      return [...by.keys()].sort().map((t) => [t, by.get(t)!] as const)
+    }
     for (const i of filterItems(compendium.items, filters)) {
       const tier = variesInRarity(i.rarity) ? 'Varies' : rarityTier(i.rarity)
       by.set(tier, [...(by.get(tier) ?? []), i])
@@ -102,13 +114,13 @@ export function CompendiumPage() {
               <option value="">Any level</option>
               {Array.from({ length: 10 }, (_, l) => (
                 <option key={l} value={l}>
-                  {l === 0 ? 'Cantrip' : `Level ${l}`}
+                  {l === 0 && !is35 ? 'Cantrip' : `Level ${l}`}
                 </option>
               ))}
             </NativeSelect>
             <NativeSelect value={filters.school} onChange={(e) => setFilters({ school: e.target.value })} className="h-8 text-xs" aria-label="School">
               <option value="">Any school</option>
-              {SPELL_SCHOOLS.map((s) => (
+              {(is35 ? SCHOOLS_35 : SPELL_SCHOOLS).map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </NativeSelect>
@@ -119,6 +131,7 @@ export function CompendiumPage() {
               <option key={c}>{c}</option>
             ))}
           </NativeSelect>
+          {!is35 && (
           <div className="flex flex-wrap gap-1.5">
             <Toggle on={filters.concentration} onClick={() => setFilters({ concentration: !filters.concentration })}>
               <Brain className="size-3" /> Concentration
@@ -127,16 +140,19 @@ export function CompendiumPage() {
               Ritual
             </Toggle>
           </div>
+          )}
         </>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <NativeSelect value={filters.rarity} onChange={(e) => setFilters({ rarity: e.target.value })} className="h-8 text-xs" aria-label="Rarity">
-              <option value="">Any rarity</option>
-              {RARITY_ORDER.filter((r) => r !== 'Varies').map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </NativeSelect>
+          <div className={cn('grid gap-2', is35 ? 'grid-cols-1' : 'grid-cols-2')}>
+            {!is35 && (
+              <NativeSelect value={filters.rarity} onChange={(e) => setFilters({ rarity: e.target.value })} className="h-8 text-xs" aria-label="Rarity">
+                <option value="">Any rarity</option>
+                {RARITY_ORDER.filter((r) => r !== 'Varies').map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </NativeSelect>
+            )}
             <NativeSelect value={filters.category} onChange={(e) => setFilters({ category: e.target.value })} className="h-8 text-xs" aria-label="Item type">
               <option value="">Any type</option>
               {categories.map((c) => (
@@ -144,11 +160,13 @@ export function CompendiumPage() {
               ))}
             </NativeSelect>
           </div>
-          <NativeSelect value={filters.attunement} onChange={(e) => setFilters({ attunement: e.target.value as '' | 'yes' | 'no' })} className="h-8 text-xs" aria-label="Attunement">
-            <option value="">Attunement: any</option>
-            <option value="yes">Requires attunement</option>
-            <option value="no">No attunement</option>
-          </NativeSelect>
+          {!is35 && (
+            <NativeSelect value={filters.attunement} onChange={(e) => setFilters({ attunement: e.target.value as '' | 'yes' | 'no' })} className="h-8 text-xs" aria-label="Attunement">
+              <option value="">Attunement: any</option>
+              <option value="yes">Requires attunement</option>
+              <option value="no">No attunement</option>
+            </NativeSelect>
+          )}
         </>
       )}
       {filtered && (
@@ -166,7 +184,7 @@ export function CompendiumPage() {
   ) : tab === 'spell' ? (
     spellGroups.map(([level, spells]) => (
       <div key={level}>
-        <ListGroupLabel count={spells.length}>{levelGroupLabel(level)}</ListGroupLabel>
+        <ListGroupLabel count={spells.length}>{levelGroupLabel(level, edition)}</ListGroupLabel>
         {spells.map((s) => {
           const id = spellRef(edition, s)
           return (
@@ -194,7 +212,7 @@ export function CompendiumPage() {
               active={selected === id}
               onClick={() => select(id)}
               title={i.name}
-              subtitle={[i.category, i.attunement && 'attunement'].filter(Boolean).join(' · ')}
+              subtitle={is35 ? [i.aura, i.price].filter(Boolean).join(' · ') : [i.category, i.attunement && 'attunement'].filter(Boolean).join(' · ')}
             />
           )
         })}

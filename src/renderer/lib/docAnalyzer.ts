@@ -335,6 +335,22 @@ export function findEncounterGroups(text: string, creatures: KnownCreature[]): B
 }
 
 /**
+ * SRD 3.5 names a creature by its variant ("Goblin, 1st-Level Warrior"): the part before the comma
+ * also finds it ("4 goblins") when no other monster has that name or shares it.
+ */
+export function withShortNames(list: KnownCreature[]): KnownCreature[] {
+  const names = new Set(list.map((m) => m.name.toLowerCase()))
+  const byShort = new Map<string, KnownCreature[]>()
+  for (const m of list) {
+    const short = m.name.split(',')[0]!.trim()
+    if (short === m.name || names.has(short.toLowerCase())) continue
+    byShort.set(short.toLowerCase(), [...(byShort.get(short.toLowerCase()) ?? []), m])
+  }
+  const extra = [...byShort.values()].filter((ms) => ms.length === 1).map(([m]) => ({ name: m!.name.split(',')[0]!.trim(), stats: m!.stats }))
+  return [...list, ...extra]
+}
+
+/**
  * Gives encounter groups that name a known creature (e.g. an SRD monster) its stat block, unless
  * the bundle has a creature of that name (Main links those). Returns a new bundle.
  */

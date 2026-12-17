@@ -23,6 +23,7 @@ import type {
   EncounterStatus,
   TableEntry,
   XpMode,
+  XpShare,
   GridType,
   PinCategory,
   QuestStage,
@@ -314,6 +315,8 @@ export const xpAwards = sqliteTable(
     each: integer('each').notNull(),
     reason: text('reason').notNull().default(''),
     recipientIds: text('recipient_ids', { mode: 'json' }).$type<string[]>().notNull(),
+    /** Per-character amounts (3.5e awards); null = split evenly. */
+    shares: text('shares', { mode: 'json' }).$type<XpShare[]>(),
     encounterId: text('encounter_id').references(() => encounters.id, { onDelete: 'set null' }),
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
   },

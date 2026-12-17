@@ -1,14 +1,16 @@
 import { BookMarked, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { searchRules, type RulesEdition } from '../../lib/rulesReference'
+import { searchRules, type QuickRefEdition } from '../../lib/rulesReference'
+import { searchRules35 } from '../../lib/rulesReference35'
 import { cn } from '../../lib/utils'
 import { useUi } from '../../stores/uiStore'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 
-const EDITIONS: { id: RulesEdition | 'both'; label: string }[] = [
+const EDITIONS: { id: QuickRefEdition; label: string }[] = [
   { id: '2024', label: '2024' },
   { id: '2014', label: '2014' },
-  { id: 'both', label: 'Both' }
+  { id: 'both', label: 'Both' },
+  { id: '3.5e', label: '3.5e' }
 ]
 
 /** Searchable SRD rules summaries for use at the table. */
@@ -17,7 +19,7 @@ export function QuickReferenceDrawer({ section, query: initialQuery }: { section
   const edition = useUi((s) => s.rulesEdition)
   const setEdition = useUi((s) => s.setRulesEdition)
   const [query, setQuery] = useState(initialQuery ?? '')
-  const results = useMemo(() => searchRules(query, edition), [query, edition])
+  const results = useMemo(() => (edition === '3.5e' ? searchRules35(query) : searchRules(query, edition)), [query, edition])
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -92,7 +94,11 @@ export function QuickReferenceDrawer({ section, query: initialQuery }: { section
             </section>
           ))}
         </div>
-        <p className="text-[10px] text-muted-foreground">Summaries of the SRD 5.1 and 5.2 (CC-BY-4.0). See Settings › Licenses.</p>
+        <p className="text-[10px] text-muted-foreground">
+          {edition === '3.5e'
+            ? 'Summaries of the SRD 3.5 (Open Game Content, Open Game License v1.0a). See Settings › Licenses.'
+            : 'Summaries of the SRD 5.1 and 5.2 (CC-BY-4.0). See Settings › Licenses.'}
+        </p>
       </div>
     </SlideOverDrawer>
   )

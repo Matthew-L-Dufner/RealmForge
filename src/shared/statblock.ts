@@ -1,7 +1,9 @@
 /**
- * 5e stat block shape shared by the NPC/monster builder, the bundled SRD compendium and
- * (later) the initiative tracker. Free-text fields keep the builder simple and match how
- * stat blocks are printed.
+ * Stat block shape shared by the NPC/monster builder, the bundled SRD compendium and the
+ * initiative tracker. Free-text fields keep the builder simple and match how stat blocks are
+ * printed. A 5e block uses the top-level fields; a 3.5e block (SRD 3.5 layout) also carries
+ * `d35` with the 3.5e lines, while size, type, AC, HP, speed, abilities, skills, CR and the
+ * special abilities (`traits`) stay in the shared fields.
  */
 export const ABILITIES = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const
 export type AbilityKey = (typeof ABILITIES)[number]
@@ -55,6 +57,94 @@ export interface StatBlock {
   legendaryActions: StatEntry[]
   /** Legendary actions per round (usually 3). */
   legendaryCount: number
+  /** Present on 3.5e stat blocks only. */
+  d35?: StatBlock35
+}
+
+/** The 3.5e lines of a stat block (SRD 3.5 order). Attack lines and saves are printed text / bonuses. */
+export interface StatBlock35 {
+  /** As printed, e.g. "4d8+19 (37 hp)". `hp` / `hpFormula` hold the numbers. */
+  hitDice: string
+  /** Initiative modifier. */
+  init: number
+  touch: number
+  flatFooted: number
+  /** "+4" */
+  baseAttack: string
+  /** "+6" ("—" for incorporeal creatures) */
+  grapple: string
+  /** "Claw +6 melee (1d4+2)" */
+  attack: string
+  fullAttack: string
+  /** "5 ft." */
+  space: string
+  reach: string
+  specialAttacks: string
+  specialQualities: string
+  /** Save bonuses; null = no save ("—"). */
+  fort: number | null
+  ref: number | null
+  will: number | null
+  feats: string
+  environment: string
+  organization: string
+  treasure: string
+  advancement: string
+  /** "+5", "—" */
+  levelAdjustment: string
+  /** Abilities the creature lacks ("Con —"); their score is stored as 0. */
+  nonabilities: AbilityKey[]
+  /** Description and tactics (paragraphs; `#####` headings and `| a | b |` tables may appear). */
+  description: string
+}
+
+/** 3.5e sizes (Fine … Colossal). */
+export const CREATURE_SIZES_35 = ['Fine', 'Diminutive', 'Tiny', 'Small', 'Medium', 'Large', 'Huge', 'Gargantuan', 'Colossal'] as const
+
+export function isStatBlock35(s: StatBlock | null | undefined): s is StatBlock & { d35: StatBlock35 } {
+  return !!s?.d35
+}
+
+export function emptyStatBlock35Lines(): StatBlock35 {
+  return {
+    hitDice: '1d8 (4 hp)',
+    init: 0,
+    touch: 10,
+    flatFooted: 10,
+    baseAttack: '+0',
+    grapple: '+0',
+    attack: '',
+    fullAttack: '',
+    space: '5 ft.',
+    reach: '5 ft.',
+    specialAttacks: '',
+    specialQualities: '',
+    fort: 0,
+    ref: 0,
+    will: 0,
+    feats: '',
+    environment: '',
+    organization: '',
+    treasure: '',
+    advancement: '',
+    levelAdjustment: '—',
+    nonabilities: [],
+    description: ''
+  }
+}
+
+/** A blank 3.5e stat block (a 1 HD Medium creature). */
+export function emptyStatBlock35(): StatBlock {
+  return {
+    ...emptyStatBlock(),
+    type: 'Humanoid',
+    alignment: 'Usually neutral',
+    senses: '',
+    languages: '',
+    cr: '1',
+    legendaryCount: 0,
+    d35: emptyStatBlock35Lines()
+  }
 }
 
 export function emptyStatBlock(): StatBlock {

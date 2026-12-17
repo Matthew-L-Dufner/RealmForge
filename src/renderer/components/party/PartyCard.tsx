@@ -32,8 +32,9 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
   const set = (patch: Partial<CharacterRecord>) => update(pc.id, patch, true)
   const down = pc.hpCurrent <= 0
   const open = () => openEntity({ kind: 'character', id: pc.id })
-  const xpMode = useActiveCampaign()?.xpMode === 'xp'
-  const earned = levelForXp(pc.xp)
+  const campaign = useActiveCampaign()
+  const xpMode = campaign?.xpMode === 'xp'
+  const earned = levelForXp(pc.xp, campaign?.rules)
 
   return (
     <article

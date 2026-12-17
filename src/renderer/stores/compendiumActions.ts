@@ -15,6 +15,12 @@ function gameNow(): number | null {
   return session?.campaigns.find((c) => c.id === session.activeCampaignId)?.gameTime ?? null
 }
 
+/** The active campaign's game rules (null on the World Hub). */
+function activeRules() {
+  const session = useWorld.getState().session
+  return session?.campaigns.find((c) => c.id === session.activeCampaignId)?.rules ?? null
+}
+
 /** A spell from the compendium as an entry of a character's spell list (prepared: the DM adds what the character can cast). */
 export function characterSpellFrom(edition: SrdEdition, spell: SrdSpell): CharacterSpell {
   return { ref: compendiumId('spell', edition, spell.slug), name: spell.name, level: spell.level, prepared: true, concentration: spell.concentration }
@@ -64,7 +70,12 @@ export function endConcentration(pc: CharacterRecord): void {
 /** Toasts the CON save DC when a concentrating character takes damage. */
 export function concentrationCheck(name: string, concentratingOn: string | null, damage: number): void {
   if (damage <= 0 || concentratingOn === null) return
-  useUi.getState().toast(`${name} took ${damage} damage while concentrating${concentratingOn ? ` on ${concentratingOn}` : ''}: CON save DC ${concentrationDc(damage)}`, 'info')
+  // 3.5e: a Concentration check against 10 + damage + the spell's level; 5e: a CON save.
+  const check =
+    activeRules() === '3.5e'
+      ? `Concentration check DC ${10 + damage} + spell level`
+      : `CON save DC ${concentrationDc(damage)}`
+  useUi.getState().toast(`${name} took ${damage} damage while concentrating${concentratingOn ? ` on ${concentratingOn}` : ''}: ${check}`, 'info')
 }
 
 /**
