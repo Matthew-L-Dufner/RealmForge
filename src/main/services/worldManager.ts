@@ -1,6 +1,8 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
+import Database from 'better-sqlite3'
+import type { BackupInfo, BackupOverview, BackupSettings, CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
 import { connection, openDatabase } from '../db/client'
 import {
   buildCampaignPackage,
@@ -12,6 +14,9 @@ import {
 import { deleteAssetFile } from './assetStore'
 import * as repo from '../db/repo'
 import { ASSET_FOLDERS } from './assetStore'
+import { sanitizeFolderName } from './fileNames'
+import { BackupManager, type WorldRef } from './backupManager'
+import { extractWorldFile, readWorldManifest, restoreWorldFile, writeWorldFile, type WorldFileManifest } from './worldPackage'
 
 export const WORLD_DB_FILE = 'world.db'
 /** Phase 1 folders stored a single campaign in campaign.db; they open as a world. */
@@ -20,20 +25,25 @@ const RECENT_FILE = 'recent-worlds.json'
 const LEGACY_RECENT_FILE = 'recent-campaigns.json'
 const MAX_RECENT = 10
 
-/** Turns a user-supplied name into a safe Windows/macOS/Linux folder name. */
-export function sanitizeFolderName(name: string): string {
-  const cleaned = name
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[. ]+$/, '')
-  const reserved = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i
-  if (!cleaned || reserved.test(cleaned)) return 'World'
-  return cleaned.slice(0, 80)
-}
+export { sanitizeFolderName } from './fileNames'
 
 export function isWorldFolder(dir: string): boolean {
   return fs.existsSync(path.join(dir, WORLD_DB_FILE)) || fs.existsSync(path.join(dir, LEGACY_DB_FILE))
+}
+
+/** The id of the world stored in a folder, or null when there is none (or it can't be read). */
+function worldIdAt(dir: string): string | null {
+  const file = path.join(dir, WORLD_DB_FILE)
+  if (!fs.existsSync(file)) return null
+  let db: Database.Database | null = null
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true })
+    return (db.prepare('SELECT id FROM worlds LIMIT 1').get() as { id: string } | undefined)?.id ?? null
+  } catch {
+    return null
+  } finally {
+    db?.close()
+  }
 }
 
 /** Renames a Phase 1 campaign.db (and its WAL/SHM side files) to world.db. */
@@ -54,8 +64,28 @@ function upgradeLegacyFolder(dir: string): void {
 export class WorldManager {
   private activeDir: string | null = null
   private activeCampaign: string | null = null
+  /** Backups, exports and restores run one at a time, in order. */
+  private queue: Promise<unknown> = Promise.resolve()
+  readonly backups: BackupManager
 
-  constructor(private readonly stateDir: string) {}
+  constructor(
+    private readonly stateDir: string,
+    private readonly appVersion: string | null = null
+  ) {
+    this.backups = new BackupManager(stateDir, appVersion)
+  }
+
+  /** Runs `fn` after every backup, export or restore started before it. */
+  exclusive<T>(fn: () => Promise<T> | T): Promise<T> {
+    const run = this.queue.then(fn, fn)
+    this.queue = run.catch(() => undefined)
+    return run
+  }
+
+  /** Resolves once no backup, export or restore is running (call before closing the connection). */
+  settle(): Promise<void> {
+    return this.queue.then(() => undefined)
+  }
 
   get dir(): string | null {
     return this.activeDir
@@ -137,14 +167,95 @@ export class WorldManager {
     return { ...row, dir }
   }
 
-  /** Writes a consistent snapshot of world.db into `<world>/backups/`. */
-  async backup(): Promise<string> {
-    const dir = this.requireDir()
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const dest = path.join(dir, 'backups', `world-${stamp}.db`)
-    fs.mkdirSync(path.dirname(dest), { recursive: true })
-    await connection.sqlite.backup(dest)
-    return dest
+  private worldRef(): WorldRef {
+    const world = this.world()
+    if (!world) throw new Error('No world is open')
+    return { id: world.id, name: world.name, dir: world.dir }
+  }
+
+  /* ------------------------------- backups ------------------------------ */
+
+  /** Backs up the open world now (kept until deleted). */
+  backup(label?: string): Promise<BackupInfo> {
+    return this.exclusive(async () => {
+      const info = await this.backups.create(this.worldRef(), connection.sqlite, 'manual', { label })
+      if (!info) throw new Error('The backup could not be listed.')
+      return info
+    })
+  }
+
+  backupOverview(now = Date.now()): BackupOverview {
+    return this.backups.overview(this.worldRef(), now)
+  }
+
+  updateBackupSettings(patch: Partial<BackupSettings>): BackupOverview {
+    this.backups.updateSettings(this.worldRef().id, patch)
+    return this.backupOverview()
+  }
+
+  deleteBackup(file: string): BackupOverview {
+    this.backups.delete(this.worldRef(), file)
+    return this.backupOverview()
+  }
+
+  /** The scheduler's tick: backs up the open world when an automatic backup is due. */
+  runScheduledBackup(now = Date.now()): Promise<BackupInfo | null> {
+    if (!this.activeDir) return Promise.resolve(null)
+    return this.exclusive(async () => {
+      if (!this.activeDir || !connection.isOpen) return null
+      return this.backups.runScheduled(this.worldRef(), connection.sqlite, now)
+    })
+  }
+
+  /**
+   * Puts the world back to a backup: every campaign in it. Unless told otherwise the current
+   * state is backed up first ("Before restore"), so the restore can itself be undone.
+   * Reopens the world on the World Hub.
+   */
+  restoreBackup(file: string, opts: { backupFirst?: boolean } = {}): Promise<WorldSession> {
+    return this.exclusive(async () => {
+      const ref = this.worldRef()
+      const backup = this.backups.find(ref, file)
+      if (!backup) throw new Error('That backup is no longer there.')
+      if (opts.backupFirst !== false) {
+        await this.backups.create(ref, connection.sqlite, 'auto', { label: 'Before restore', force: true, protect: backup.file })
+      }
+      connection.close()
+      this.activeDir = null
+      this.activeCampaign = null
+      try {
+        restoreWorldFile(backup.file, ref.dir, ref.id)
+      } finally {
+        this.openInternal(ref.dir, ref.name)
+      }
+      return this.session()!
+    })
+  }
+
+  /** Writes the whole open world (every campaign, map and image) to one `.rfworld` file. */
+  exportWorld(dest: string): Promise<WorldFileManifest> {
+    return this.exclusive(async () => {
+      const manifest = await writeWorldFile(connection.sqlite, this.requireDir(), dest, { kind: 'export', appVersion: this.appVersion })
+      return manifest!
+    })
+  }
+
+  /** Unpacks a `.rfworld` file into a new folder under `parentDir` and opens it on the World Hub. */
+  /**
+   * Import world: unpacks a `.rfworld` file into a new folder under `parentDir` and opens it.
+   * A world that is already on this computer (open or in the recent list) is imported as a copy
+   * with a new id, so the two keep separate backups and schedules.
+   */
+  async importWorldFile(file: string, parentDir: string): Promise<WorldSession> {
+    const manifest = readWorldManifest(file)
+    await this.settle()
+    const base = sanitizeFolderName(manifest.world.name)
+    let dir = path.join(parentDir, base)
+    for (let n = 2; fs.existsSync(dir) && (isWorldFolder(dir) || fs.readdirSync(dir).length > 0); n++) dir = path.join(parentDir, `${base} (${n})`)
+    const known = [this.dir, ...this.listRecent().map((r) => r.dir)].filter((d): d is string => !!d)
+    const duplicate = known.some((d) => worldIdAt(d) === manifest.world.id)
+    extractWorldFile(file, dir, duplicate ? { newId: crypto.randomUUID() } : {})
+    return this.open(dir)
   }
 
   /* ------------------------------ campaigns ----------------------------- */

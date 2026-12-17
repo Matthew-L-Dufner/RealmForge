@@ -9,6 +9,9 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  BackupInfo,
+  BackupOverview,
+  BackupSettings,
   CampaignSaveInfo,
   PastView,
   TimelineInfo,
@@ -143,8 +146,24 @@ export interface IpcContract {
   'world:update': (patch: { name?: string; description?: string }) => WorldInfo
   'world:recent': () => RecentWorld[]
   'world:removeRecent': (dir: string) => RecentWorld[]
-  'world:backup': () => string
   'world:revealFolder': () => void
+  /** Writes the whole open world to a `.rfworld` file (save dialog in Main). Returns its path, or null if cancelled. */
+  'world:export': () => string | null
+  /** Picks a `.rfworld` file and unpacks it as a new world under `parentDir`, then opens it. null if cancelled. */
+  'world:importFile': (parentDir: string) => WorldSession | null
+
+  /** The open world's backups, schedule and backup folder. */
+  'backups:overview': () => BackupOverview
+  /** Backs up the open world now (kept until deleted). */
+  'backups:create': (label?: string) => BackupInfo
+  'backups:updateSettings': (patch: Partial<Pick<BackupSettings, 'intervalHours' | 'keep'>>) => BackupOverview
+  /** Folder picker for the backup folder; `reset` goes back to `<world>/backups`. null if cancelled. */
+  'backups:chooseDir': (reset?: boolean) => BackupOverview | null
+  'backups:delete': (file: string) => BackupOverview
+  /** Restores the world to a backup (backing up the current state first unless told not to). Reopens on the World Hub. */
+  'backups:restore': (file: string, opts: { backupFirst: boolean }) => WorldSession
+  /** Shows the backup (or the backup folder) in Explorer. */
+  'backups:reveal': (file?: string) => void
 
   'campaign:create': (args: { name: string; description?: string }) => CampaignInfo
   /** Makes a campaign in the open world active. */
@@ -386,8 +405,18 @@ export interface RealmForgeApi {
     update(patch: { name?: string; description?: string }): Promise<WorldInfo>
     recent(): Promise<RecentWorld[]>
     removeRecent(dir: string): Promise<RecentWorld[]>
-    backup(): Promise<string>
     revealFolder(): Promise<void>
+    export(): Promise<string | null>
+    importFile(parentDir: string): Promise<WorldSession | null>
+  }
+  backups: {
+    overview(): Promise<BackupOverview>
+    create(label?: string): Promise<BackupInfo>
+    updateSettings(patch: Partial<Pick<BackupSettings, 'intervalHours' | 'keep'>>): Promise<BackupOverview>
+    chooseDir(reset?: boolean): Promise<BackupOverview | null>
+    delete(file: string): Promise<BackupOverview>
+    restore(file: string, opts: { backupFirst: boolean }): Promise<WorldSession>
+    reveal(file?: string): Promise<void>
   }
   campaign: {
     create(args: { name: string; description?: string }): Promise<CampaignInfo>

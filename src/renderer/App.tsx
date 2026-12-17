@@ -34,6 +34,7 @@ import { SettingsPage } from './pages/SettingsPage'
 import { WelcomePage } from './pages/WelcomePage'
 import { WorldHubPage } from './pages/WorldHubPage'
 import { useUi } from './stores/uiStore'
+import { useWorldBackups } from './stores/worldBackups'
 import { useWorld } from './stores/worldStore'
 
 function useGlobalShortcuts(enabled: boolean) {
@@ -106,6 +107,7 @@ function Shell() {
 export default function App() {
   const { session, ready, init } = useWorld()
   const inCampaign = !!session?.activeCampaignId
+  const restores = useWorldBackups((s) => s.restores)
 
   useEffect(() => {
     void init()
@@ -115,7 +117,7 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      {!ready ? null : !session ? <WelcomePage /> : inCampaign ? <Shell /> : <WorldHubPage />}
+      {!ready ? null : !session ? <WelcomePage /> : inCampaign ? <Shell /> : <WorldHubPage key={`${session.world.id}:${restores}`} />}
       <Toaster />
     </TooltipProvider>
   )

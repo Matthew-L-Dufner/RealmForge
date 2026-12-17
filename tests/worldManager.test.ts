@@ -110,7 +110,7 @@ describe('WorldManager', () => {
     manager.createWorld(root, 'Gamma')
     expect(manager.updateWorld({ name: 'Gamma Prime' }).name).toBe('Gamma Prime')
     expect(() => manager.updateWorld({ name: ' ' })).toThrow(/required/)
-    expect(fs.existsSync(await manager.backup())).toBe(true)
+    expect(fs.existsSync((await manager.backup()).file)).toBe(true)
   })
 
   it('refuses folders without a world database', () => {

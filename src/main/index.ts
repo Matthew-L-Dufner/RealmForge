@@ -178,7 +178,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     app.setAppUserModelId('com.realmforge.app')
     denyAllPermissions()
-    worlds = new WorldManager(app.getPath('userData'))
+    worlds = new WorldManager(app.getPath('userData'), app.getVersion())
     registerAssetProtocol()
     registerIpc({
       worlds,

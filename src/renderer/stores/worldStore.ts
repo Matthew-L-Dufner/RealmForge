@@ -20,6 +20,8 @@ interface WorldState {
   quickStart(parentDir: string, name: string): Promise<boolean>
   openWorld(dir: string, resumeCampaignId?: string | null): Promise<boolean>
   openDialog(): Promise<void>
+  /** Unpacks a `.rfworld` file into a new folder under `parentDir` and opens it on the World Hub. */
+  importWorldFile(parentDir: string): Promise<boolean>
   closeWorld(): Promise<void>
   updateWorld(patch: { name?: string; description?: string }): Promise<void>
   removeRecent(dir: string): Promise<void>
@@ -150,6 +152,21 @@ export const useWorld = create<WorldState>((set, get) => {
         await refreshRecent()
       } catch (err) {
         toast(err)
+      }
+    },
+
+    importWorldFile: async (parentDir) => {
+      try {
+        await leaveCurrent()
+        const session = await window.api.world.importFile(parentDir)
+        if (!session) return false
+        await apply(session)
+        await refreshRecent()
+        useUi.getState().toast(`Imported “${session.world.name}”.`, 'success')
+        return true
+      } catch (err) {
+        toast(err)
+        return false
       }
     },
 

@@ -50,6 +50,17 @@ to reproduce and the affected version. You should get a reply within a week.
 - Every bundle is re-validated in Main (`normalizeBundle()`) before anything is written, and the
   import is one database transaction.
 
+**World and campaign files** (`src/main/services/worldPackage.ts`, `campaignPackage.ts`, `zip.ts`)
+- `.rfworld` and `.rfcampaign` files are ZIPs read by a small reader in Main. Every entry's size
+  and CRC is checked; only stored and deflated entries are read (no ZIP64).
+- Only entries under `files/maps/`, `files/tokens/` and `files/handouts/` are unpacked, each path
+  checked by `resolveAssetPath()` (no `..`, absolute paths or backslashes); anything else is ignored.
+- The database inside is checked (`quick_check`, one world row, no migrations from a newer
+  version) before it replaces or creates a world. Restoring refuses a backup of another world,
+  and an import only ever writes into a new, empty folder.
+- Backups never include the backups folder itself, and a world file can't be saved into the
+  world's own maps, tokens or handouts folders.
+
 **Optional Claude API analysis** (`src/main/services/claudeAnalyzer.ts`, `secretStore.ts`)
 - This is the app's only network access. It is off until the DM saves their own Anthropic API key
   in Settings › Import, and it runs only when they click *Analyze with Claude* on a document.
@@ -66,7 +77,7 @@ to reproduce and the affected version. You should get a reply within a week.
 - Never commit secrets: `.env*`, signing certificates (`*.pfx`, `*.p12`), keys and `.npmrc`
   are git-ignored. Code-signing credentials belong in environment variables
   (`CSC_LINK`, `CSC_KEY_PASSWORD`), never in `electron-builder.yml`.
-- Never commit world data (`*.db`, world folders); it may contain a player's personal notes.
+- Never commit world data (`*.db`, `*.rfworld`, `*.rfcampaign`, world folders); it may contain a player's personal notes.
 - Keep new windows on `secureWebPreferences()` and new IPC channels on `handle()`.
 - Don't add runtime network requests (the opt-in Claude analysis above is the only one),
   `dangerouslySetInnerHTML`, or `shell.openExternal` with

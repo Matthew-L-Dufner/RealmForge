@@ -1,4 +1,4 @@
-import { Clock, FolderOpen, Globe2, Play, Swords, X, type LucideIcon } from 'lucide-react'
+import { Clock, FolderOpen, Globe2, Play, Swords, Upload, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '../components/ui/button'
 import { Input, Label } from '../components/ui/input'
@@ -54,7 +54,7 @@ function StartCard({
 }
 
 export function WelcomePage() {
-  const { recent, createWorld, quickStart, openWorld, openDialog, removeRecent } = useWorld()
+  const { recent, createWorld, quickStart, openWorld, openDialog, importWorldFile, removeRecent } = useWorld()
   const [parentDir, setParentDir] = useState<string | null>(localStorage.getItem(LAST_PARENT_KEY))
   const [busy, setBusy] = useState(false)
 
@@ -123,6 +123,9 @@ export function WelcomePage() {
           </Button>
           <Button variant="outline" size="sm" onClick={() => void openDialog()}>
             <FolderOpen /> Open existing world…
+          </Button>
+          <Button variant="outline" size="sm" disabled={busy || !parentDir} onClick={() => void run((dir) => importWorldFile(dir))}>
+            <Upload /> Import world…
           </Button>
         </div>
 

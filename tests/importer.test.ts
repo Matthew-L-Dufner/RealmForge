@@ -10,6 +10,7 @@ import { runMigrations } from '../src/main/db/migrate'
 import * as repo from '../src/main/db/repo'
 import * as schema from '../src/main/db/schema'
 import { applyBundle, resolveMonth } from '../src/main/services/bundleImporter'
+import { crc32 } from '../src/main/services/zip'
 import { harptos, gregorian, dayToDate, dateToMinutes } from '../src/shared/calendar'
 import { extractDocx, readZipEntry } from '../src/main/services/docxText'
 import { normalizeBundle, mergeBundles, parseEncounterGroup, type DocBlock } from '../src/shared/importBundle'
@@ -239,17 +240,21 @@ function makeDocx(files: Record<string, string>): Buffer {
   const central: Buffer[] = []
   let offset = 0
   for (const [name, content] of Object.entries(files)) {
-    const data = zlib.deflateRawSync(Buffer.from(content, 'utf8'))
+    const raw = Buffer.from(content, 'utf8')
+    const data = zlib.deflateRawSync(raw)
+    const crc = crc32(raw)
     const nameBuf = Buffer.from(name)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(8, 8)
+    local.writeUInt32LE(crc, 14)
     local.writeUInt32LE(data.length, 18)
     local.writeUInt32LE(Buffer.byteLength(content), 22)
     local.writeUInt16LE(nameBuf.length, 26)
     const cd = Buffer.alloc(46)
     cd.writeUInt32LE(0x02014b50, 0)
     cd.writeUInt16LE(8, 10)
+    cd.writeUInt32LE(crc, 16)
     cd.writeUInt32LE(data.length, 20)
     cd.writeUInt32LE(Buffer.byteLength(content), 24)
     cd.writeUInt16LE(nameBuf.length, 28)
