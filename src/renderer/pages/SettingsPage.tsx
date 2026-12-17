@@ -2,6 +2,7 @@ import { Archive, ClipboardCopy, Download, FileUp, FolderOpen, Globe2, KeyRound,
 import type { AiStatus } from '@preload/types'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { useEffect, useMemo, useState } from 'react'
+import oglText from '../data/OGL-1.0a.txt?raw'
 import { WorldBackups } from '../components/backups/WorldBackups'
 import { Button } from '../components/ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
@@ -202,7 +203,7 @@ export function SettingsPage() {
             </NativeSelect>
             <p className="text-[11px] text-muted-foreground">
               {GAME_RULES_META[campaign.rules].hint} Sets the difficulty rules of new encounters, the quick reference’s
-              edition, the SRD edition of the Compendium and the spell slot rules for characters.
+              edition, the SRD edition of the Compendium and the spell slot rules for characters (3.5e: spells per day are set by hand).
             </p>
           </div>
         </section>
@@ -261,6 +262,19 @@ export function SettingsPage() {
             Creative Commons Attribution 4.0 International License (creativecommons.org/licenses/by/4.0). Data prepared by
             the 5e-bits/5e-database project (MIT).
           </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            The 3.5e monster stat blocks, spells, magic items and quick reference text are Open Game Content from the System Reference
+            Document 3.5, released under the Open Game License Version 1.0a (below). System Reference Document Copyright 2000-2003,
+            Wizards of the Coast, Inc.; Authors Jonathan Tweet, Monte Cook, Skip Williams, Rich Baker, Andy Collins, David Noonan,
+            Rich Redman, Bruce R. Cordell, John D. Rateliff, Thomas Reid, James Wyatt, based on original material by E. Gary Gygax
+            and Dave Arneson. Prepared from the olimot/srd-v3.5-md Markdown edition. No other part of RealmForge is Open Game Content.
+          </p>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none text-foreground">Open Game License Version 1.0a</summary>
+            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background p-3 font-sans text-[11px] leading-relaxed">
+              {oglText}
+            </pre>
+          </details>
         </section>
       </div>
     </div>

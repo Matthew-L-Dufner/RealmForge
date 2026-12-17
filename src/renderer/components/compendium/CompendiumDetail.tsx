@@ -1,5 +1,5 @@
 import { BookMarked, Brain, ExternalLink, Gem, HandCoins, Sparkles, UserPlus, WandSparkles } from 'lucide-react'
-import { compendiumId, spellLevelLabel, type SrdEdition, type SrdMagicItem, type SrdSpell } from '@shared/compendium'
+import { compendiumId, parseCompendiumId, spellLevelLabel, type SrdEdition, type SrdMagicItem, type SrdSpell } from '@shared/compendium'
 import { itemValueGp } from '../../lib/compendium'
 import { cn } from '../../lib/utils'
 import { useParty, useWiki } from '../../stores/codexStores'
@@ -22,7 +22,10 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function SrdBadge({ edition }: { edition: SrdEdition }) {
   return (
-    <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground" title={`System Reference Document ${edition} (CC-BY-4.0)`}>
+    <span
+      className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+      title={`System Reference Document ${edition} (${edition === '3.5' ? 'Open Game Content, Open Game License v1.0a' : 'CC-BY-4.0'})`}
+    >
       SRD {edition}
     </span>
   )
@@ -49,7 +52,7 @@ function SpellView({ edition, spell, compact }: { edition: SrdEdition; spell: Sr
         <p className="text-sm italic text-muted-foreground">
           {spellLevelLabel(spell, edition)}
           {spell.ritual && ' (ritual)'}
-          {spell.classes.length > 0 && <span className="not-italic"> · {spell.classes.join(', ')}</span>}
+          {spell.classes.length > 0 && !spell.levelText && <span className="not-italic"> · {spell.classes.join(', ')}</span>}
         </p>
         <div className="flex flex-wrap gap-1.5 pt-1">
           {spell.concentration && (
@@ -66,6 +69,9 @@ function SpellView({ edition, spell, compact }: { edition: SrdEdition; spell: Sr
         <Stat label="Range" value={spell.range} />
         <Stat label="Components" value={spell.components} />
         <Stat label="Duration" value={spellDuration(spell)} />
+        {spell.target !== undefined && <Stat label={spell.targetLabel || 'Target'} value={spell.target} />}
+        {spell.save !== undefined && <Stat label="Saving throw" value={spell.save} />}
+        {spell.sr !== undefined && <Stat label="Spell resistance" value={spell.sr} />}
       </div>
 
       <CompendiumText text={spell.desc} label={spell.name} />
@@ -111,6 +117,7 @@ function ItemView({ edition, item, compact }: { edition: SrdEdition; item: SrdMa
   const data = useCompendium((s) => s.data[edition])
   const ref = compendiumId('item', edition, item.slug)
   const value = itemValueGp(item)
+  const is35 = edition === '3.5'
   const variants = item.variants.map((slug) => data?.items.find((i) => i.slug === slug)).filter((v): v is SrdMagicItem => !!v)
   return (
     <div className="flex flex-col gap-4">
@@ -121,17 +128,33 @@ function ItemView({ edition, item, compact }: { edition: SrdEdition; item: SrdMa
           <SrdBadge edition={edition} />
         </div>
         <p className="text-sm italic text-muted-foreground">
-          {item.category}, {item.rarity.toLowerCase() === 'varies' ? 'rarity varies' : item.rarity.toLowerCase()}
-          {item.attunement && ` (${item.attunement})`}
+          {is35 ? (
+            item.subtitle
+          ) : (
+            <>
+              {item.category}, {item.rarity.toLowerCase() === 'varies' ? 'rarity varies' : item.rarity.toLowerCase()}
+              {item.attunement && ` (${item.attunement})`}
+            </>
+          )}
         </p>
       </header>
 
-      <div className={cn('grid gap-2', compact ? 'grid-cols-2' : 'grid-cols-4')}>
-        <Stat label="Type" value={item.category} />
-        <Stat label="Rarity" value={item.rarity} />
-        <Stat label="Attunement" value={item.attunement ? 'Required' : 'No'} />
-        <Stat label="Suggested value" value={value ? `${value.toLocaleString()} gp` : 'Priceless / varies'} />
-      </div>
+      {is35 ? (
+        <div className={cn('grid gap-2', compact ? 'grid-cols-2' : 'grid-cols-4')}>
+          <Stat label="Type" value={item.category} />
+          <Stat label="Aura" value={item.aura ?? ''} />
+          <Stat label="Caster level" value={item.casterLevel ? String(item.casterLevel) : ''} />
+          <Stat label="Price" value={item.price || (value ? `${value.toLocaleString()} gp` : 'Varies')} />
+          {item.weight && <Stat label="Weight" value={item.weight} />}
+        </div>
+      ) : (
+        <div className={cn('grid gap-2', compact ? 'grid-cols-2' : 'grid-cols-4')}>
+          <Stat label="Type" value={item.category} />
+          <Stat label="Rarity" value={item.rarity} />
+          <Stat label="Attunement" value={item.attunement ? 'Required' : 'No'} />
+          <Stat label="Suggested value" value={value ? `${value.toLocaleString()} gp` : 'Priceless / varies'} />
+        </div>
+      )}
 
       {variants.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -149,6 +172,12 @@ function ItemView({ edition, item, compact }: { edition: SrdEdition; item: SrdMa
       )}
 
       <CompendiumText text={item.desc} label={item.name} />
+      {item.construction && (
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          <span className="font-semibold text-foreground">Construction: </span>
+          {item.construction}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <DropdownMenu>
@@ -197,7 +226,7 @@ export function CompendiumEntryView({ entry, compact = false }: { entry: Compend
 export function CompendiumDetail({ id, compact = false }: { id: string; compact?: boolean }) {
   const entry = useCompendiumEntry(id)
   const loaded = useCompendium((s) => {
-    const edition = /^(?:spell|item):(5\.[12]):/.exec(id)?.[1] as SrdEdition | undefined
+    const edition = parseCompendiumId(id)?.edition
     return !!edition && !!s.data[edition]
   })
   if (entry) return <CompendiumEntryView entry={entry} compact={compact} />

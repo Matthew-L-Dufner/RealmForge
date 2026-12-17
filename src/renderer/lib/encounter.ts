@@ -3,6 +3,7 @@ import type { Combatant, CombatCondition, EncounterRules } from '@shared/domain'
 import type { StatBlock } from '@shared/statblock'
 import { roll, type Rng } from './diceEngine'
 import { abilityMod, crInfo } from './dnd'
+import { DIFFICULTY_35, difficultyTier35, encounterLevel, partyLevel35, treasureForEl, xpShares35 } from './rules35'
 
 /* ------------------------------ Difficulty ------------------------------ */
 
@@ -81,6 +82,19 @@ export interface Difficulty {
   tier: number
   /** Adjusted XP goes past the top threshold. */
   overBudget: boolean
+  /** 3.5e only (`thresholds` is then empty and the XP fields hold the party's total award). */
+  d35?: Difficulty35
+}
+
+export interface Difficulty35 {
+  /** Encounter level from the enemies' CRs (fractional below 1); null without enemies with a CR. */
+  el: number | null
+  /** Party level the EL is compared with (average, adjusted for party size). */
+  partyLevel: number
+  /** Each character's XP for defeating every enemy, in the order of the levels given. */
+  xpEach: number[]
+  /** Suggested treasure for the encounter level, in gp. */
+  treasureGp: number
 }
 
 /** Difficulty of fighting `monsterXp` (one entry per enemy) with a party of the given levels. */
@@ -105,6 +119,33 @@ export function encounterDifficulty(rules: EncounterRules, partyLevels: number[]
   const overBudget = partyLevels.length > 0 && rules === '2024' && adjustedXp > top.xp
   const rating = partyLevels.length === 0 ? 'No party' : tier < 0 ? 'Trivial' : thresholds[tier]!.label
   return { rules, baseXp, adjustedXp, multiplier, thresholds, rating, tier, overBudget }
+}
+
+/**
+ * Difficulty of fighting `enemies` with a party of the given levels under any encounter rules:
+ * 2014 / 2024 compare the enemies' XP with the thresholds, 3.5e compares the encounter level
+ * from their CRs with the party level.
+ */
+export function combatDifficulty(rules: EncounterRules, partyLevels: number[], enemies: Pick<Combatant, 'xp' | 'cr'>[]): Difficulty {
+  if (rules !== '3.5e') return encounterDifficulty(rules, partyLevels, enemies.map((e) => e.xp))
+  const crs = enemies.map((e) => e.cr)
+  const el = encounterLevel(crs)
+  const partyLevel = partyLevel35(partyLevels)
+  const xpEach = xpShares35(partyLevels, crs)
+  const total = xpEach.reduce((a, b) => a + b, 0)
+  const tier = partyLevels.length && el !== null ? difficultyTier35(el, partyLevel) : -1
+  const rating = partyLevels.length === 0 ? 'No party' : el === null ? 'No enemies' : DIFFICULTY_35[tier]!
+  return {
+    rules,
+    baseXp: total,
+    adjustedXp: total,
+    multiplier: 1,
+    thresholds: [],
+    rating,
+    tier,
+    overBudget: false,
+    d35: { el, partyLevel, xpEach, treasureGp: treasureForEl(el) }
+  }
 }
 
 /* ------------------------------- Combatants ------------------------------ */
@@ -156,11 +197,13 @@ export function combatantFromStats(
     kind: opts.refId ? 'creature' : 'custom',
     refId: opts.refId ?? null,
     name,
-    initiativeBonus: abilityMod(stats.abilities.dex),
+    // 3.5e blocks print the initiative modifier (Improved Initiative etc.); 5e uses the Dex modifier.
+    initiativeBonus: stats.d35 ? stats.d35.init : abilityMod(stats.abilities.dex),
     ac: stats.ac,
     hpMax: hp,
     hpCurrent: hp,
-    xp: crInfo(stats.cr)?.xp ?? 0,
+    // 3.5e XP depends on each character's level (see combatDifficulty), not on the monster alone.
+    xp: stats.d35 ? 0 : (crInfo(stats.cr)?.xp ?? 0),
     cr: stats.cr,
     legendaryMax: stats.legendaryActions.length > 0 ? stats.legendaryCount || 3 : 0,
     stats: structuredClone(stats)
@@ -280,6 +323,11 @@ export function previousTurn(state: TurnState): TurnState {
 /** Constitution save DC to keep concentration after taking damage (2024: max 30). */
 export function concentrationDc(damage: number): number {
   return Math.min(30, Math.max(10, Math.floor(damage / 2)))
+}
+
+/** Enemies (not allies or PCs); `defeatedOnly` keeps only those marked defeated. */
+export function encounterEnemies(combatants: Combatant[], defeatedOnly = false): Combatant[] {
+  return combatants.filter((c) => c.kind !== 'pc' && !c.ally && (!defeatedOnly || c.defeated))
 }
 
 /** XP from the enemies (not allies or PCs); `defeatedOnly` counts only those marked defeated. */

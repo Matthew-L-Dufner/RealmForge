@@ -39,7 +39,15 @@ const ENTRY_SHAPES = `{
       "senses": "darkvision 60 ft., passive Perception 13", "languages": "Common, Elvish", "cr": "1/2",
       "traits": [ { "name": "Keen Senses", "desc": "..." } ],
       "actions": [ { "name": "Multiattack", "desc": "..." }, { "name": "Shortsword", "desc": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) piercing damage." } ],
-      "bonusActions": [], "reactions": [], "legendaryActions": [], "legendaryCount": 3
+      "bonusActions": [], "reactions": [], "legendaryActions": [], "legendaryCount": 3,
+      "d35": {                                   // 3.5e stat blocks only (omit for 5e); special abilities go in "traits"
+        "init": 2, "touch": 12, "flatFooted": 14, "baseAttack": "+4", "grapple": "+6",
+        "attack": "Claw +6 melee (1d4+2)", "fullAttack": "2 claws +6 melee (1d4+2) and bite +4 melee (1d6+1)",
+        "space": "5 ft.", "reach": "5 ft.", "specialAttacks": "", "specialQualities": "Darkvision 60 ft.",
+        "fort": 5, "ref": 6, "will": 4,          // null = no save
+        "feats": "Multiattack", "environment": "Any", "organization": "Solitary", "treasure": "Standard",
+        "advancement": "5–6 HD (Medium)", "levelAdjustment": "—", "nonabilities": ["con"], "description": ""
+      }
     },
     "notes": "<markdown>", "tags": []
   } ],
@@ -78,11 +86,11 @@ const ENTRY_SHAPES = `{
 }`
 
 /** Prompt the DM pastes into a Claude chat to get an importable bundle. */
-export const CLAUDE_CHAT_PROMPT = `I use RealmForge, an offline D&D campaign manager. When I ask you for a map, location, NPCs, monsters, quests or random tables, also give me a RealmForge import bundle: one JSON file I save as something${BUNDLE_EXTENSION} and import with "Import file".
+export const CLAUDE_CHAT_PROMPT = `I use RealmForge, an offline tabletop RPG campaign manager. When I ask you for a map, location, NPCs, monsters, quests or random tables, also give me a RealmForge import bundle: one JSON file I save as something${BUNDLE_EXTENSION} and import with "Import file".
 
 Rules for the bundle:
 - Output valid JSON only inside the file (no comments, no trailing commas). Omit sections you don't need.
-- Use D&D 5e (2024 or 2014) rules; stat blocks use the "stats" shape below, with numbers as numbers.
+- Use 5e (2024 or 2014) rules unless I ask for 3.5e; stat blocks use the "stats" shape below, with numbers as numbers. 3.5e stat blocks also fill "d35" (CR as printed, e.g. "1/3").
 - Cross-reference by exact names: quest "giver", wiki "parent", pin "link", zone "table" and [[Name]] links in text.
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.

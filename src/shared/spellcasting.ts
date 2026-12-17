@@ -37,7 +37,8 @@ export interface Spellcasting {
   concentration: Concentration | null
 }
 
-export type SpellRules = '2014' | '2024'
+/** Slot rules: 2014 or 2024 class tables; 3.5e spells per day are set by hand (automatic slots do nothing). */
+export type SpellRules = '2014' | '2024' | '3.5e'
 
 export const SPELL_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
 
@@ -204,6 +205,7 @@ function multiclassShare(c: ClassLevel, rules: SpellRules): number {
 
 /** Spell slots (levels 1–9) and pact slots for a class string such as "Cleric 3 / Paladin 4". */
 export function slotsForClasses(classes: string, totalLevel: number, rules: SpellRules): { slots: number[]; pact: { level: number; max: number } | null } {
+  if (rules === '3.5e') return { slots: Array(9).fill(0), pact: null }
   const parsed = parseClasses(classes, totalLevel)
   const casters = parsed.filter((c) => c.progression !== 'none' && c.progression !== 'pact')
   const casterLevel =
@@ -216,7 +218,8 @@ export function slotsForClasses(classes: string, totalLevel: number, rules: Spel
 
 /** Applies the class-based slots when `autoSlots` is on, keeping spent slots within the new maximums. */
 export function withAutoSlots(sc: Spellcasting, classes: string, level: number, rules: SpellRules): Spellcasting {
-  if (!sc.autoSlots) return sc
+  // 3.5e spells per day depend on bonus spells and separate class pools: the DM sets them by hand.
+  if (!sc.autoSlots || rules === '3.5e') return sc
   const { slots, pact } = slotsForClasses(classes, level, rules)
   const same = slots.every((n, i) => n === sc.slots[i]) && (pact?.max ?? 0) === (sc.pact?.max ?? 0) && (pact?.level ?? 0) === (sc.pact?.level ?? 0)
   if (same) return sc
@@ -287,5 +290,5 @@ export function hasSpellcasting(sc: Spellcasting): boolean {
   return sc.slots.some((n) => n > 0) || !!sc.pact || sc.spells.length > 0 || !!sc.concentration
 }
 
-/** Spell slot rules for a campaign's game rules (5.5e → 2024; 5e and 3.5e → 2014). */
-export const spellRulesFor = (rules: string | null | undefined): SpellRules => (rules && rules !== '5.5e' ? '2014' : '2024')
+/** Spell slot rules for a campaign's game rules (5.5e → 2024, 5e → 2014, 3.5e → by hand). */
+export const spellRulesFor = (rules: string | null | undefined): SpellRules => (rules === '3.5e' ? '3.5e' : rules === '5e' ? '2014' : '2024')

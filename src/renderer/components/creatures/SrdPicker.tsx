@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { SrdMonster } from '@shared/statblock'
 import { matchesQuery } from '../../lib/entities'
 import { cn } from '../../lib/utils'
-import { SRD_EDITIONS, useSrd, type SrdEdition } from '../../stores/srdStore'
+import { monsterSrdForRules, SRD_EDITIONS, useSrd, type SrdEdition } from '../../stores/srdStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
@@ -11,9 +11,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 /** Popover to pick an SRD monster (used to give an NPC combat stats). */
 export function SrdPicker({ onPick, label = 'Copy stats from SRD…' }: { onPick(m: SrdMonster, edition: SrdEdition): void; label?: string }) {
   const [open, setOpen] = useState(false)
-  // SRD 5.1 for 5e (and 3.5e, which uses the 5e tools for now), SRD 5.2 for 5.5e.
+  // The campaign's SRD first: 5.2 for 5.5e, 5.1 for 5e, 3.5 for 3.5e.
   const rules = useActiveCampaign()?.rules
-  const [edition, setEdition] = useState<SrdEdition>(rules && rules !== '5.5e' ? '5.1' : '5.2')
+  const [edition, setEdition] = useState<SrdEdition>(monsterSrdForRules(rules))
   const [query, setQuery] = useState('')
   const list = useSrd((s) => s.monsters[edition])
   const load = useSrd((s) => s.load)
@@ -42,7 +42,7 @@ export function SrdPicker({ onPick, label = 'Copy stats from SRD…' }: { onPick
               onClick={() => setEdition(e)}
               className={cn('flex-1 cursor-pointer rounded px-2 py-1 text-xs', edition === e ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-accent')}
             >
-              {SRD_EDITIONS[e].label}
+              {`SRD ${e}`}
             </button>
           ))}
         </div>

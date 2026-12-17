@@ -7,7 +7,8 @@ import { blankCombatant, combatantFromStats, copyNames } from '../../lib/encount
 import { matchesQuery } from '../../lib/entities'
 import { cn } from '../../lib/utils'
 import { useCreatures } from '../../stores/codexStores'
-import { SRD_EDITIONS, useSrd, type SrdEdition } from '../../stores/srdStore'
+import { monsterSrdForRules, useSrd, type SrdEdition } from '../../stores/srdStore'
+import { useActiveCampaign } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
@@ -31,6 +32,7 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
   const [count, setCount] = useState(1)
   const [rollHp, setRollHp] = useState(false)
   const creatures = useCreatures((s) => s.items)
+  const srdDefault = monsterSrdForRules(useActiveCampaign()?.rules)
   const srd = useSrd((s) => (source === 'world' ? undefined : s.monsters[source]))
   const load = useSrd((s) => s.load)
 
@@ -65,7 +67,7 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
       open={open}
       onOpenChange={(o) => {
         // An empty world has nothing to pick: open on the SRD instead.
-        if (o && source === 'world' && creatures.length === 0) setSource('5.2')
+        if (o && source === 'world' && creatures.length === 0) setSource(srdDefault)
         setOpen(o)
       }}
     >
@@ -76,7 +78,7 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
       </PopoverTrigger>
       <PopoverContent className="w-96 p-0">
         <div className="flex gap-1 border-b border-border p-1.5" role="tablist" aria-label="Creature source">
-          {(['world', '5.2', '5.1'] as Source[]).map((s) => (
+          {(['world', '5.2', '5.1', '3.5'] as Source[]).map((s) => (
             <button
               key={s}
               role="tab"
@@ -84,7 +86,7 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
               onClick={() => setSource(s)}
               className={cn('flex-1 cursor-pointer rounded px-2 py-1 text-xs', source === s ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-accent')}
             >
-              {s === 'world' ? 'This world' : SRD_EDITIONS[s].label}
+              {s === 'world' ? 'This world' : `SRD ${s}`}
             </button>
           ))}
         </div>
@@ -124,7 +126,9 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
               <span className="min-w-0 flex-1 truncate">{o.name}</span>
               {o.cr ? (
                 <span className="text-[11px] text-muted-foreground">
-                  CR {o.cr} · {(crInfo(o.cr)?.xp ?? 0).toLocaleString()} XP
+                  CR {o.cr}
+                  {/* 3.5e XP depends on the party's levels, so only 5e blocks show it here. */}
+                  {!o.stats?.d35 && ` · ${(crInfo(o.cr)?.xp ?? 0).toLocaleString()} XP`}
                 </span>
               ) : (
                 <span className="text-[11px] text-muted-foreground">no stats</span>

@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
-import { ABILITIES, CREATURE_SIZES, type AbilityKey, type StatBlock, type StatEntry } from '@shared/statblock'
+import { ABILITIES, CREATURE_SIZES, isStatBlock35, type AbilityKey, type StatBlock, type StatEntry } from '@shared/statblock'
 import { abilityMod, ABILITY_SHORT, CR_TABLE, crInfo, fmtMod } from '../../lib/dnd'
 import { Field } from '../codex/common'
 import { Input, NativeSelect, Textarea } from '../ui/input'
+import { StatBlockEditor35 } from './StatBlockEditor35'
 
 type EntryKey = 'traits' | 'actions' | 'bonusActions' | 'reactions' | 'legendaryActions'
 
@@ -19,8 +20,13 @@ const num = (v: string, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback
 }
 
-/** Form for every field of a 5e stat block. Changes are emitted as a whole new block. */
+/** Form for every field of a stat block (5e, or 3.5e for blocks with 3.5e lines). Changes are emitted as a whole new block. */
 export function StatBlockEditor({ stats, onChange }: { stats: StatBlock; onChange(stats: StatBlock): void }) {
+  if (isStatBlock35(stats)) return <StatBlockEditor35 stats={stats} onChange={onChange} />
+  return <StatBlockEditor5e stats={stats} onChange={onChange} />
+}
+
+function StatBlockEditor5e({ stats, onChange }: { stats: StatBlock; onChange(stats: StatBlock): void }) {
   const set = (patch: Partial<StatBlock>) => onChange({ ...stats, ...patch })
   const info = crInfo(stats.cr)
   const setSave = (a: AbilityKey, v: string) => {
@@ -146,7 +152,7 @@ export function StatBlockEditor({ stats, onChange }: { stats: StatBlock; onChang
   )
 }
 
-function EntryList({
+export function EntryList({
   label,
   singular,
   entries,

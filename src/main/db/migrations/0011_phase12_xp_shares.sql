@@ -1,0 +1,1 @@
+ALTER TABLE `xp_awards` ADD `shares` text;

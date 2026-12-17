@@ -258,7 +258,7 @@ describe('migration 0008', () => {
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO campaign_saves (id, campaign_id, name, data, size) VALUES ('s', 'c', 'Old save', x'00', 1)`).run()
-    expect(runMigrations(old, all)).toEqual(['0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge'])
+    expect(runMigrations(old, all)).toEqual(['0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares'])
     expect(old.prepare(`SELECT kind FROM campaign_saves`).get()).toEqual({ kind: 'manual' })
     old.close()
   })

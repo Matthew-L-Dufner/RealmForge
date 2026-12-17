@@ -6,6 +6,9 @@
 
 export type RulesEdition = '2014' | '2024'
 
+/** What the quick reference shows: one 5e edition, both, or the 3.5e reference (rulesReference35). */
+export type QuickRefEdition = RulesEdition | 'both' | '3.5e'
+
 export interface RuleEntry {
   name: string
   text: string

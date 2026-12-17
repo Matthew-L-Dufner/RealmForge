@@ -152,8 +152,8 @@ export function LootPage() {
           >
             <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]">
               {party.map((pc) => {
-                const earned = levelForXp(pc.xp)
-                const next = xpForNextLevel(pc.level)
+                const earned = levelForXp(pc.xp, campaign.rules)
+                const next = xpForNextLevel(pc.level, campaign.rules)
                 const ready = !milestone && earned > pc.level
                 return (
                   <div key={pc.id} className="flex flex-col gap-1.5 rounded-lg border border-border bg-background/40 p-3">
@@ -170,7 +170,7 @@ export function LootPage() {
                     ) : (
                       <>
                         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                          <div className="h-full bg-primary" style={{ width: `${levelProgress(pc.xp, pc.level) * 100}%` }} />
+                          <div className="h-full bg-primary" style={{ width: `${levelProgress(pc.xp, pc.level, campaign.rules) * 100}%` }} />
                         </div>
                         <div className="flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
                           <span>{pc.xp.toLocaleString()} XP</span>
@@ -196,7 +196,9 @@ export function LootPage() {
                     <span className="w-20 shrink-0 font-semibold tabular-nums">+{a.amount.toLocaleString()}</span>
                     <span className="min-w-0 flex-1 truncate">{a.reason || 'XP award'}</span>
                     <span className="text-[11px] text-muted-foreground">
-                      {a.each.toLocaleString()} each · {a.recipientIds.map((id) => nameOf(id).split(' ')[0]).join(', ')}
+                      {a.shares
+                        ? a.shares.map((sh) => `${nameOf(sh.characterId).split(' ')[0]} ${sh.xp.toLocaleString()}`).join(' · ')
+                        : `${a.each.toLocaleString()} each · ${a.recipientIds.map((id) => nameOf(id).split(' ')[0]).join(', ')}`}
                     </span>
                     <Button size="icon-sm" variant="ghost" aria-label={`Undo award ${a.reason}`} title="Undo (takes the XP back)" onClick={() => void undo(a.id)}>
                       <Undo2 />

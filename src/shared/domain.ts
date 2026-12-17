@@ -55,19 +55,22 @@ export interface CampaignInfo {
 
 export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime' | 'rules'>>
 
-/** Game rules a campaign can be set to. 3.5e uses the 5e tools until it gets its own support (PRD). */
+/** Game rules a campaign can be set to. */
 export const GAME_RULES = ['3.5e', '5e', '5.5e'] as const
 export type GameRules = (typeof GAME_RULES)[number]
 
 export const GAME_RULES_META: Record<GameRules, { label: string; hint: string }> = {
-  '3.5e': { label: 'D&D 3.5e', hint: 'Planned: 3.5e rules support. Until then the 5e (2014) tools are used.' },
-  '5e': { label: 'D&D 5e (2014)', hint: '2014 Player’s Handbook, DMG and SRD 5.1.' },
-  '5.5e': { label: 'D&D 5.5e (2024)', hint: '2024 Player’s Handbook, DMG and SRD 5.2.' }
+  '3.5e': {
+    label: '3.5e (SRD 3.5)',
+    hint: '3.5 edition rules and the SRD 3.5: 3.5e stat blocks, encounter levels, XP by character level and 3.5e spells and magic items.'
+  },
+  '5e': { label: '5e (2014)', hint: '2014 core rules and the SRD 5.1.' },
+  '5.5e': { label: '5.5e (2024)', hint: '2024 core rules and the SRD 5.2.' }
 }
 
 /** Encounter difficulty rules and quick-reference edition that match a campaign's game rules. */
-export function rulesEdition(rules: GameRules | null | undefined): '2014' | '2024' {
-  return rules === '5.5e' ? '2024' : '2014'
+export function rulesEdition(rules: GameRules | null | undefined): EncounterRules {
+  return rules === '5.5e' ? '2024' : rules === '3.5e' ? '3.5e' : '2014'
 }
 
 /** Everything the renderer needs about the open world. */
@@ -507,19 +510,31 @@ export type LootItemCreate = Pick<LootItemRecord, 'name'> & Partial<Pick<LootIte
 export type LootItemPatch = Partial<Pick<LootItemRecord, LootEditable>>
 
 /** One XP award: `amount` split evenly between `recipientIds`. */
+/** One character's part of an XP award that isn't split evenly (3.5e: XP depends on each character's level). */
+export interface XpShare {
+  characterId: string
+  xp: number
+}
+
 export interface XpAwardRecord {
   id: string
   campaignId: string
   amount: number
-  /** XP each recipient received (amount / recipients, rounded down). */
+  /** XP each recipient received (amount / recipients, rounded down); the average when `shares` is set. */
   each: number
   reason: string
   recipientIds: string[]
+  /** Per-character amounts (they add up to `amount`); null = split evenly (`each`). */
+  shares: XpShare[] | null
   encounterId: string | null
   createdAt: number
 }
 
-export type XpAwardCreate = Pick<XpAwardRecord, 'amount' | 'reason' | 'recipientIds'> & { encounterId?: string | null }
+export type XpAwardCreate = Pick<XpAwardRecord, 'amount' | 'reason' | 'recipientIds'> & {
+  encounterId?: string | null
+  /** Per-character amounts; when set, `amount` and `recipientIds` are taken from them. */
+  shares?: XpShare[] | null
+}
 
 export interface XpAwardResult {
   award: XpAwardRecord
@@ -532,8 +547,11 @@ export interface XpAwardResult {
 export const ENCOUNTER_STATUSES = ['planned', 'running', 'finished'] as const
 export type EncounterStatus = (typeof ENCOUNTER_STATUSES)[number]
 
-/** 2024 DMG (Low / Moderate / High budgets) or 2014 DMG (Easy…Deadly with multipliers). */
-export const ENCOUNTER_RULES = ['2024', '2014'] as const
+/**
+ * 2024 rules (Low / Moderate / High XP budgets), 2014 rules (Easy…Deadly with multipliers) or
+ * 3.5e (encounter level against the party level, XP by character level).
+ */
+export const ENCOUNTER_RULES = ['2024', '2014', '3.5e'] as const
 export type EncounterRules = (typeof ENCOUNTER_RULES)[number]
 
 export interface CombatCondition {

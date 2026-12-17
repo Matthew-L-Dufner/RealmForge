@@ -46,7 +46,8 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
   'characters:list': (s) => s.characters.map((c) => ({ ...c, spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting) })),
   'encounters:list': (s) => s.encounters,
   'loot:list': (s) => s.loot,
-  'xp:list': (s) => [...s.xpAwards].sort((a, b) => b.createdAt - a.createdAt),
+  // Snapshots from before Phase 12 have no shares column.
+  'xp:list': (s) => [...s.xpAwards].map((x) => ({ ...x, shares: x.shares ?? null })).sort((a, b) => b.createdAt - a.createdAt),
   'calendarEvents:list': (s) => s.calendarEvents,
   'trackers:list': (s) => s.trackers,
   'operations:list': (s) => s.operations,

@@ -12,7 +12,17 @@
  * Cross references are by **name** (`giver`, `parent`, `link`, `table`, `[[Name]]` in text)
  * and are resolved when the bundle is applied.
  */
-import { ABILITIES, CREATURE_SIZES, type AbilityKey, type StatBlock, type StatEntry, emptyStatBlock } from './statblock'
+import {
+  ABILITIES,
+  CREATURE_SIZES,
+  CREATURE_SIZES_35,
+  type AbilityKey,
+  type StatBlock,
+  type StatBlock35,
+  type StatEntry,
+  emptyStatBlock,
+  emptyStatBlock35Lines
+} from './statblock'
 import { PIN_CATEGORIES, QUEST_STATUSES, WIKI_TYPES, emptyRoleplay } from './domain'
 import type { Coins, GridType, PinCategory, QuestStatus, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
@@ -306,15 +316,52 @@ const ABILITY_ALIASES: Record<string, AbilityKey> = {
   int: 'int', intelligence: 'int', wis: 'wis', wisdom: 'wis', cha: 'cha', charisma: 'cha'
 }
 
-/** Accepts a partial / loosely-typed stat block and fills the gaps with sensible defaults. */
+const saveOrNull = (v: unknown): number | null => (v === null || v === undefined || v === '—' || !Number.isFinite(num(v, NaN)) ? null : Math.round(num(v, 0)))
+
+/** The 3.5e lines of a stat block (`stats.d35`). */
+function normalizeD35(v: Record<string, unknown>, hpFormula: string, hp: number): StatBlock35 {
+  const base = emptyStatBlock35Lines()
+  const s = (key: keyof StatBlock35, max = 400) => str(v[key], max)
+  // Lines a source leaves blank stay blank (shown as "—"); only missing ones get the default.
+  const sOr = (key: keyof StatBlock35, max: number) => (typeof v[key] === 'string' ? s(key, max) : String(base[key]))
+  return {
+    hitDice: s('hitDice', 120) || (hpFormula ? `${hpFormula} (${hp} hp)` : `${hp} hp`),
+    init: Math.round(num(v.init, 0)),
+    touch: Math.round(num(v.touch, base.touch)),
+    flatFooted: Math.round(num(v.flatFooted, base.flatFooted)),
+    baseAttack: sOr('baseAttack', 40),
+    grapple: sOr('grapple', 40),
+    attack: s('attack', 1000),
+    fullAttack: s('fullAttack', 1000),
+    space: sOr('space', 40),
+    reach: sOr('reach', 80),
+    specialAttacks: s('specialAttacks', 1000),
+    specialQualities: s('specialQualities', 1000),
+    fort: saveOrNull(v.fort),
+    ref: saveOrNull(v.ref),
+    will: saveOrNull(v.will),
+    feats: s('feats', 1000),
+    environment: s('environment', 400),
+    organization: s('organization', 1000),
+    treasure: s('treasure', 400),
+    advancement: s('advancement', 400),
+    levelAdjustment: sOr('levelAdjustment', 40),
+    nonabilities: ABILITIES.filter((a) => arr(v.nonabilities).some((x) => ABILITY_ALIASES[String(x).toLowerCase()] === a)),
+    description: str(v.description, 20000)
+  }
+}
+
+/** Accepts a partial / loosely-typed stat block and fills the gaps with sensible defaults. A `d35` object makes it a 3.5e block. */
 export function normalizeStatBlock(v: unknown): StatBlock | null {
   if (!isObj(v)) return null
+  const is35 = isObj(v.d35)
   const base = emptyStatBlock()
   const abilities = { ...base.abilities }
   const rawAbilities = isObj(v.abilities) ? v.abilities : v
   for (const [k, val] of Object.entries(rawAbilities)) {
     const key = ABILITY_ALIASES[k.toLowerCase()]
-    if (key) abilities[key] = Math.max(1, Math.min(30, Math.round(num(val, 10))))
+    // 3.5e scores go past 30 (and 0 marks an ability the creature lacks).
+    if (key) abilities[key] = is35 ? Math.max(0, Math.min(99, Math.round(num(val, 10)))) : Math.max(1, Math.min(30, Math.round(num(val, 10))))
   }
   const saves: StatBlock['saves'] = {}
   if (isObj(v.saves)) {
@@ -324,16 +371,19 @@ export function normalizeStatBlock(v: unknown): StatBlock | null {
     }
   }
   const size = str(v.size)
-  const cr = str(v.cr ?? v.challenge, 10).replace(/^CR\s*/i, '')
-  return {
+  const cr = str(v.cr ?? v.challenge, is35 ? 60 : 10).replace(/^CR\s*/i, '')
+  const sizes: readonly string[] = is35 ? CREATURE_SIZES_35 : CREATURE_SIZES
+  const hp = Math.max(1, Math.round(num(v.hp, base.hp)))
+  const hpFormula = str(v.hpFormula, 60)
+  const out: StatBlock = {
     ...base,
-    size: (CREATURE_SIZES as readonly string[]).find((s) => s.toLowerCase() === size.toLowerCase()) ?? (size || base.size),
+    size: sizes.find((s) => s.toLowerCase() === size.toLowerCase()) ?? (size || base.size),
     type: str(v.type, 120) || base.type,
     alignment: str(v.alignment, 80) || base.alignment,
     ac: Math.max(0, Math.round(num(v.ac, base.ac))),
     acNote: str(v.acNote, 120),
-    hp: Math.max(1, Math.round(num(v.hp, base.hp))),
-    hpFormula: str(v.hpFormula, 60),
+    hp,
+    hpFormula,
     speed: str(v.speed, 200) || base.speed,
     abilities,
     saves,
@@ -342,16 +392,21 @@ export function normalizeStatBlock(v: unknown): StatBlock | null {
     resistances: str(v.resistances, 400),
     immunities: str(v.immunities, 400),
     conditionImmunities: str(v.conditionImmunities, 400),
-    senses: str(v.senses, 400) || base.senses,
-    languages: str(v.languages, 400) || base.languages,
-    cr: /^(\d{1,2}|1\/[248])$/.test(cr) ? cr : base.cr,
+    senses: str(v.senses, 400) || (is35 ? '' : base.senses),
+    languages: str(v.languages, 400) || (is35 ? '' : base.languages),
+    cr: is35 ? cr || '1' : /^(\d{1,2}|1\/[248])$/.test(cr) ? cr : base.cr,
     traits: statEntries(v.traits),
     actions: statEntries(v.actions),
     bonusActions: statEntries(v.bonusActions),
     reactions: statEntries(v.reactions),
     legendaryActions: statEntries(v.legendaryActions),
-    legendaryCount: Math.max(0, Math.min(10, Math.round(num(v.legendaryCount, base.legendaryCount))))
+    legendaryCount: Math.max(0, Math.min(10, Math.round(num(v.legendaryCount, is35 ? 0 : base.legendaryCount))))
   }
+  if (is35) {
+    out.d35 = normalizeD35(v.d35 as Record<string, unknown>, hpFormula, hp)
+    for (const a of out.d35.nonabilities) out.abilities[a] = 0
+  }
+  return out
 }
 
 function roleplay(v: unknown): Roleplay {

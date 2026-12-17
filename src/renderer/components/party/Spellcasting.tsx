@@ -207,7 +207,9 @@ export function SpellcastingEditor({ pc, compact }: { pc: CharacterRecord; compa
   const sc = pc.spellcasting
   const set = (next: Spellcasting, immediate = true) => update(pc.id, { spellcasting: next }, immediate)
   const setSpell = (i: number, patch: Partial<CharacterSpell>) => set({ ...sc, spells: sc.spells.map((s, j) => (j === i ? { ...s, ...patch } : s)) }, false)
-  const levels = sc.autoSlots ? SPELL_LEVELS.filter((l) => sc.slots[l - 1]! > 0) : [...SPELL_LEVELS]
+  // 3.5e: spells per day are always set by hand.
+  const auto = sc.autoSlots && rules !== '3.5e'
+  const levels = auto ? SPELL_LEVELS.filter((l) => sc.slots[l - 1]! > 0) : [...SPELL_LEVELS]
   const groups = useMemo(() => {
     const by = new Map<number, { spell: CharacterSpell; index: number }[]>()
     sc.spells.forEach((spell, index) => by.set(spell.level, [...(by.get(spell.level) ?? []), { spell, index }]))
@@ -225,14 +227,20 @@ export function SpellcastingEditor({ pc, compact }: { pc: CharacterRecord; compa
       <div className="flex flex-wrap items-center gap-2">
         <Sparkles className="size-4" style={{ color: SPELL_COLOR }} />
         <h3 className="flex-1 font-display text-sm font-semibold">Spellcasting</h3>
-        <label className="flex items-center gap-2 text-xs text-muted-foreground" title={`Slots follow the class levels (${rules} rules); turn off to set them by hand`}>
-          Slots from class
-          <Switch
-            checked={sc.autoSlots}
-            onCheckedChange={(autoSlots) => set(autoSlots ? withAutoSlots({ ...sc, autoSlots }, pc.classes, pc.level, rules) : { ...sc, autoSlots })}
-            aria-label="Spell slots from class"
-          />
-        </label>
+        {rules === '3.5e' ? (
+          <span className="text-xs text-muted-foreground" title="Spells per day depend on class tables and bonus spells: set them by hand">
+            3.5e: spells per day by hand
+          </span>
+        ) : (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground" title={`Slots follow the class levels (${rules} rules); turn off to set them by hand`}>
+            Slots from class
+            <Switch
+              checked={sc.autoSlots}
+              onCheckedChange={(autoSlots) => set(autoSlots ? withAutoSlots({ ...sc, autoSlots }, pc.classes, pc.level, rules) : { ...sc, autoSlots })}
+              aria-label="Spell slots from class"
+            />
+          </label>
+        )}
         <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => rest('short')} disabled={!sc.pact} title="Short rest: pact slots back">
           <RotateCcw /> Short
         </Button>
@@ -243,14 +251,14 @@ export function SpellcastingEditor({ pc, compact }: { pc: CharacterRecord; compa
 
       {levels.length === 0 && !sc.pact ? (
         <p className="text-xs text-muted-foreground">
-          No spell slots{sc.autoSlots ? ` for “${pc.classes || `level ${pc.level}`}”` : ''}. {sc.autoSlots ? 'Write classes with levels, such as “Wizard 5” or “Paladin 4 / Warlock 2”, or set the slots by hand.' : ''}
+          No spell slots{auto ? ` for “${pc.classes || `level ${pc.level}`}”` : ''}. {auto ? 'Write classes with levels, such as “Wizard 5” or “Paladin 4 / Warlock 2”, or set the slots by hand.' : ''}
         </p>
       ) : (
         <div className={cn('grid gap-x-4 gap-y-2', compact ? 'grid-cols-1' : 'grid-cols-2')}>
           {levels.map((l) => (
             <div key={l} className="flex items-center gap-2">
               <span className="w-16 shrink-0 text-xs text-muted-foreground">{ordinal(l)} level</span>
-              {!sc.autoSlots && (
+              {!auto && (
                 <input
                   type="number"
                   min={0}
@@ -275,7 +283,7 @@ export function SpellcastingEditor({ pc, compact }: { pc: CharacterRecord; compa
           )}
         </div>
       )}
-      {!sc.autoSlots && (
+      {!auto && rules !== '3.5e' && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           Pact slots
           <input

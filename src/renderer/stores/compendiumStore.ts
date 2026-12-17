@@ -33,7 +33,7 @@ interface CompendiumState {
   setFilters(patch: Partial<CompendiumFilters>): void
 }
 
-/** Bundled SRD spells and magic items (CC-BY-4.0), lazy-loaded into their own chunk per edition. */
+/** Bundled SRD spells and magic items (5.1/5.2 CC-BY-4.0, 3.5 OGL 1.0a), lazy-loaded into their own chunk per edition. */
 export const useCompendium = create<CompendiumState>((set, get) => {
   const pending: Partial<Record<SrdEdition, Promise<Compendium>>> = {}
   return {
@@ -52,7 +52,9 @@ export const useCompendium = create<CompendiumState>((set, get) => {
     load: (edition) => {
       const cached = get().data[edition]
       if (cached) return Promise.resolve(cached)
-      pending[edition] ??= (edition === '5.1' ? import('../data/compendium-5.1.json') : import('../data/compendium-5.2.json')).then((mod) => {
+      pending[edition] ??= (
+        edition === '3.5' ? import('../data/compendium-3.5.json') : edition === '5.1' ? import('../data/compendium-5.1.json') : import('../data/compendium-5.2.json')
+      ).then((mod) => {
         const c = mod.default as Compendium
         set({ data: { ...get().data, [edition]: c } })
         return c

@@ -1,6 +1,7 @@
 /** Pure treasure & XP helpers (no DOM/React): coins, splitting, attunement and level thresholds. */
-import { COIN_KINDS, emptyCoins, type CoinKind, type Coins, type LootItemRecord } from '@shared/domain'
+import { COIN_KINDS, emptyCoins, type CoinKind, type Coins, type GameRules, type LootItemRecord } from '@shared/domain'
 import { COIN_CP, coinsToCp } from '@shared/economy'
+import { XP_FOR_LEVEL_35 } from './rules35'
 
 export { COIN_CP, coinsToCp }
 
@@ -106,21 +107,26 @@ export const XP_FOR_LEVEL = [
   265000, 305000, 355000
 ] as const
 
-export function levelForXp(xp: number): number {
+/** XP thresholds for levels 1–20 under the campaign's rules (3.5e uses its own table). */
+export function xpTable(rules?: GameRules | null): readonly number[] {
+  return rules === '3.5e' ? XP_FOR_LEVEL_35 : XP_FOR_LEVEL
+}
+
+export function levelForXp(xp: number, rules?: GameRules | null): number {
   let level = 1
-  XP_FOR_LEVEL.forEach((min, i) => xp >= min && (level = i + 1))
+  xpTable(rules).forEach((min, i) => xp >= min && (level = i + 1))
   return level
 }
 
 /** XP at which `level` + 1 starts; null at level 20. */
-export function xpForNextLevel(level: number): number | null {
-  return level >= 20 ? null : XP_FOR_LEVEL[Math.max(1, level)]!
+export function xpForNextLevel(level: number, rules?: GameRules | null): number | null {
+  return level >= 20 ? null : xpTable(rules)[Math.max(1, level)]!
 }
 
 /** 0–1 progress from the current level's threshold towards the next. */
-export function levelProgress(xp: number, level: number): number {
-  const next = xpForNextLevel(level)
+export function levelProgress(xp: number, level: number, rules?: GameRules | null): number {
+  const next = xpForNextLevel(level, rules)
   if (next === null) return 1
-  const cur = XP_FOR_LEVEL[Math.max(0, Math.min(19, level - 1))]!
+  const cur = xpTable(rules)[Math.max(0, Math.min(19, level - 1))]!
   return Math.max(0, Math.min(1, (xp - cur) / (next - cur)))
 }
