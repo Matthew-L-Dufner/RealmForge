@@ -5,6 +5,7 @@
 
 import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { Spellcasting } from './spellcasting'
+import type { PcSheet } from './pcSheet'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
@@ -48,12 +49,14 @@ export interface CampaignInfo {
   gameTime: number | null
   /** Rules system the campaign is played with. */
   rules: GameRules
+  /** World house rules switched off in this campaign (rule ids). */
+  houseRulesOff: string[]
   lastOpenedAt: number | null
   createdAt: number
   updatedAt: number
 }
 
-export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime' | 'rules'>>
+export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime' | 'rules' | 'houseRulesOff'>>
 
 /** Game rules a campaign can be set to. */
 export const GAME_RULES = ['3.5e', '5e', '5.5e'] as const
@@ -458,6 +461,8 @@ export interface CharacterRecord {
   portraitPath: string | null
   /** Spell slots, pact magic, known / prepared spells and concentration. */
   spellcasting: Spellcasting
+  /** Languages, saves, armor, attacks, scaling features, renown and death saves (house rules). */
+  sheet: PcSheet
   sortOrder: number
   createdAt: number
   updatedAt: number
@@ -558,6 +563,9 @@ export interface CombatCondition {
   name: string
   /** Rounds left; counts down at the end of the combatant's turn. null = until removed. */
   rounds: number | null
+  /** Damage rolled at the start of each of the combatant's turns (bleeding), e.g. "1d4". */
+  damage?: string
+  damageType?: string
 }
 
 export const COMBATANT_KINDS = ['pc', 'creature', 'custom'] as const
@@ -593,6 +601,14 @@ export interface Combatant {
   /** Stat block snapshot for the inline stat block (SRD copies, custom monsters). */
   stats: StatBlock | null
   notes: string
+  /** Action pips used this turn (cleared when its turn starts). */
+  spent?: string[]
+  /** Actions per turn set by hand; unset = from the house rules. */
+  actions?: number | null
+  /** Delayed its turn this round (it can act later with "Act now"). */
+  delayed?: boolean
+  /** Acting after a delay: the turn order continues after this combatant. */
+  resumeAfter?: string | null
 }
 
 /** Campaign content: an encounter, planned in the builder and run in the initiative tracker. */

@@ -4,12 +4,15 @@ import type { CharacterPatch, CharacterRecord } from '@shared/domain'
 import { ABILITIES } from '@shared/statblock'
 import { abilityMod, ABILITY_SHORT, fmtMod, levelFromClasses } from '../../lib/dnd'
 import { cn } from '../../lib/utils'
-import { useParty } from '../../stores/codexStores'
+import { useParty, useWiki } from '../../stores/codexStores'
 import { openEntityPage } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { spellRulesFor, withAutoSlots } from '@shared/spellcasting'
 import { SpellcastingEditor } from './Spellcasting'
+import { CharacterSheetRules } from './CharacterSheetRules'
+import { factionsOf, improvedFeatures, renownIssues, withArmorAc } from '../../lib/houseRules'
+import { useActiveRules } from '../../stores/houseRulesStore'
 import { Backlinks } from '../codex/Backlinks'
 import { CharacterReactions } from '../lore/ReactionsPanel'
 import { DeleteButton, Field, TitleInput } from '../codex/common'
@@ -26,12 +29,25 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
   const update = useParty((s) => s.update)
   const remove = useParty((s) => s.remove)
   const upsert = useParty((s) => s.upsert)
-  const set = (patch: CharacterPatch) => update(pc.id, patch)
-  const rules = spellRulesFor(useActiveCampaign()?.rules)
-  /** Class or level changes recompute automatic spell slots. */
+  const edition = useActiveCampaign()?.rules ?? '5.5e'
+  const houseRules = useActiveRules()
+  /** Every change keeps an automatic Armor Class in step (house rules: armor, materials). */
+  const set = (patch: CharacterPatch) => update(pc.id, withArmorAc(pc, patch, edition, houseRules))
+  const rules = spellRulesFor(edition)
+  /** Class or level changes recompute automatic spell slots and tell the DM what improved. */
   const setClassLevel = (classes: string, level: number) => {
     const spellcasting = withAutoSlots(pc.spellcasting, classes, level, rules)
     set({ classes, level, ...(spellcasting !== pc.spellcasting ? { spellcasting } : {}) })
+    if (level > pc.level) {
+      const better = improvedFeatures(pc.sheet, pc.level, level, houseRules)
+      if (better.length) useUi.getState().toast(`${pc.name} level ${level}: ${better.map((b) => `${b.name} ${b.before} → ${b.after}`).join(', ')}`, 'success')
+    }
+    if (houseRules.renown && classes !== pc.classes) {
+      const factions = factionsOf(useWiki.getState().items)
+      const before = new Set(renownIssues(pc, factions, houseRules).map((x) => x.subclass))
+      const added = renownIssues({ ...pc, classes }, factions, houseRules).filter((x) => !before.has(x.subclass))
+      for (const x of added) useUi.getState().toast(`${x.subclass} needs Renown ${x.threshold} with ${x.faction}; ${pc.name} has ${x.score}.`, 'error')
+    }
   }
 
   const num = (key: keyof CharacterRecord, label: string, opts: { min?: number; nullable?: boolean } = {}) => (
@@ -102,7 +118,13 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
       </div>
 
       <div className={cn('grid gap-3', compact ? 'grid-cols-3' : 'grid-cols-6')}>
-        {num('ac', 'AC', { min: 0 })}
+        {pc.sheet.armor.auto ? (
+          <Field label="AC" htmlFor="pc-ac">
+            <Input id="pc-ac" type="number" value={pc.ac} readOnly title="Worked out from armor (Armor Class below)" className="text-primary" />
+          </Field>
+        ) : (
+          num('ac', 'AC', { min: 0 })
+        )}
         {num('hpMax', 'Max HP', { min: 1 })}
         {num('hpCurrent', 'Current HP', { min: 0 })}
         {num('hpTemp', 'Temp HP', { min: 0 })}
@@ -136,6 +158,8 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
           ))}
         </div>
       </Field>
+
+      <CharacterSheetRules pc={pc} edition={edition} rules={houseRules} set={set} />
 
       <SpellcastingEditor pc={pc} compact={compact} />
 

@@ -85,6 +85,16 @@ import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
+import { normalizeSheet } from '../../shared/pcSheet'
+import {
+  HOUSE_RULE_META,
+  isHouseRuleKind,
+  normalizeEditions,
+  normalizeParams,
+  type HouseRuleCreate,
+  type HouseRulePatch,
+  type HouseRuleRecord
+} from '../../shared/houseRules'
 import type { WorldDb } from './client'
 import {
   campaigns,
@@ -112,6 +122,7 @@ import {
   operations,
   partyKnowledge,
   loreReactions,
+  houseRules,
   loreAlerts
 } from './schema'
 
@@ -179,6 +190,9 @@ export function updateCampaign(db: WorldDb, id: string, patch: CampaignPatch): C
   if (patch.rules !== undefined && !(GAME_RULES as readonly string[]).includes(patch.rules)) throw new Error(`Unknown game rules: ${patch.rules}`)
   const clean: CampaignPatch = { ...patch }
   if (patch.calendar !== undefined) clean.calendar = patch.calendar === null ? null : normalizeCalendar(patch.calendar)
+  if (patch.houseRulesOff !== undefined) {
+    clean.houseRulesOff = Array.isArray(patch.houseRulesOff) ? [...new Set(patch.houseRulesOff.filter((x) => typeof x === 'string'))].slice(0, 500) : []
+  }
   if (patch.gameTime !== undefined) {
     const t = Number(patch.gameTime)
     clean.gameTime = patch.gameTime === null || !Number.isFinite(t) ? null : Math.max(0, Math.round(t))
@@ -458,6 +472,14 @@ function forgetEntity(db: WorldDb, kind: EntityKind, id: string): void {
       .set({ targetRef: null })
       .where(and(eq(loreReactions.trigger, 'item'), eq(loreReactions.targetRef, id)))
       .run()
+    // Characters' renown with a deleted faction page keeps the faction's name.
+    const rows = db.select({ id: characters.id, sheet: characters.sheet }).from(characters).where(sql`${characters.sheet} LIKE ${'%' + id + '%'}`).all()
+    for (const r of rows) {
+      const sheet = normalizeSheet(r.sheet)
+      if (!sheet.renown.some((x) => x.factionId === id)) continue
+      const renown = sheet.renown.map((x) => (x.factionId === id ? { ...x, factionId: null } : x))
+      db.update(characters).set({ sheet: { ...sheet, renown } }).where(eq(characters.id, r.id)).run()
+    }
   }
   if (kind === 'character') {
     db.delete(loreReactions)
@@ -668,6 +690,9 @@ export function deleteQuest(db: WorldDb, id: string): void {
 
 /* ------------------------------ characters ------------------------------ */
 
+/** Characters from before Phase 15 have an empty sheet; reads always return a complete one. */
+const withSheet = (c: CharacterRecord): CharacterRecord => ({ ...c, sheet: normalizeSheet(c.sheet) })
+
 export function listCharacters(db: WorldDb, campaignId: string): CharacterRecord[] {
   return db
     .select()
@@ -675,10 +700,12 @@ export function listCharacters(db: WorldDb, campaignId: string): CharacterRecord
     .where(eq(characters.campaignId, campaignId))
     .orderBy(asc(characters.sortOrder), asc(characters.createdAt))
     .all()
+    .map(withSheet)
 }
 
 export function getCharacter(db: WorldDb, id: string): CharacterRecord | undefined {
-  return db.select().from(characters).where(eq(characters.id, id)).get()
+  const row = db.select().from(characters).where(eq(characters.id, id)).get()
+  return row && withSheet(row)
 }
 
 export function createCharacter(db: WorldDb, campaignId: string, input: CharacterCreate): CharacterRecord {
@@ -718,6 +745,7 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
       input.level ?? 1,
       spellRulesFor(getCampaign(db, campaignId)?.rules)
     ),
+    sheet: normalizeSheet(input.sheet),
     id: randomUUID(),
     campaignId,
     sortOrder: count,
@@ -730,7 +758,9 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
 }
 
 export function updateCharacter(db: WorldDb, id: string, patch: CharacterPatch): CharacterRecord {
-  const clean = patch.spellcasting !== undefined ? { ...patch, spellcasting: normalizeSpellcasting(patch.spellcasting) } : patch
+  const clean = { ...patch }
+  if (patch.spellcasting !== undefined) clean.spellcasting = normalizeSpellcasting(patch.spellcasting)
+  if (patch.sheet !== undefined) clean.sheet = normalizeSheet(patch.sheet)
   db.update(characters)
     .set({ ...clean, updatedAt: Date.now() })
     .where(eq(characters.id, id))
@@ -2043,4 +2073,64 @@ export function dismissLoreAlerts(db: WorldDb, campaignId: string, ids: string[]
     return
   }
   for (const id of ids) db.update(loreAlerts).set({ dismissed: true }).where(and(scope, eq(loreAlerts.id, id))).run()
+}
+
+/* ------------------------------ house rules ------------------------------ */
+
+const cleanRuleText = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
+
+function toHouseRule(row: typeof houseRules.$inferSelect): HouseRuleRecord {
+  const kind = isHouseRuleKind(row.kind) ? row.kind : 'reference'
+  return { ...row, kind, params: normalizeParams(kind, row.params), editions: normalizeEditions(row.editions) }
+}
+
+export function listHouseRules(db: WorldDb): HouseRuleRecord[] {
+  return db.select().from(houseRules).orderBy(asc(houseRules.sortOrder), asc(houseRules.createdAt)).all().map(toHouseRule)
+}
+
+export function getHouseRule(db: WorldDb, id: string): HouseRuleRecord | undefined {
+  const row = db.select().from(houseRules).where(eq(houseRules.id, id)).get()
+  return row && toHouseRule(row)
+}
+
+export function createHouseRule(db: WorldDb, input: HouseRuleCreate): HouseRuleRecord {
+  if (!isHouseRuleKind(input.kind)) throw new Error(`Unknown house rule: ${String(input.kind)}`)
+  const meta = HOUSE_RULE_META[input.kind]
+  const now = Date.now()
+  const row = {
+    id: randomUUID(),
+    worldId: requireWorldId(db),
+    kind: input.kind,
+    title: cleanRuleText(input.title, 200) || meta.title,
+    text: input.text === undefined ? meta.text : cleanRuleText(input.text, 20000),
+    params: normalizeParams(input.kind, input.params),
+    editions: input.editions === undefined ? [...meta.editions] : normalizeEditions(input.editions),
+    enabled: input.enabled ?? true,
+    sortOrder: db.$count(houseRules),
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(houseRules).values(row).run()
+  return getHouseRule(db, row.id)!
+}
+
+export function updateHouseRule(db: WorldDb, id: string, patch: HouseRulePatch): HouseRuleRecord {
+  const current = getHouseRule(db, id)
+  if (!current) throw new Error('That house rule no longer exists.')
+  const clean: HouseRulePatch = {}
+  if (patch.title !== undefined) clean.title = cleanRuleText(patch.title, 200) || current.title
+  if (patch.text !== undefined) clean.text = cleanRuleText(patch.text, 20000)
+  if (patch.params !== undefined) clean.params = normalizeParams(current.kind, patch.params)
+  if (patch.editions !== undefined) clean.editions = normalizeEditions(patch.editions)
+  if (patch.enabled !== undefined) clean.enabled = !!patch.enabled
+  if (patch.sortOrder !== undefined && Number.isFinite(patch.sortOrder)) clean.sortOrder = Math.round(patch.sortOrder)
+  db.update(houseRules)
+    .set({ ...clean, updatedAt: Date.now() })
+    .where(eq(houseRules.id, id))
+    .run()
+  return getHouseRule(db, id)!
+}
+
+export function deleteHouseRule(db: WorldDb, id: string): void {
+  db.delete(houseRules).where(eq(houseRules.id, id)).run()
 }

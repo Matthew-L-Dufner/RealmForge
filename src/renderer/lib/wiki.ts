@@ -45,7 +45,8 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
       { key: 'leader', label: 'Leader' },
       { key: 'headquarters', label: 'Headquarters' },
       { key: 'alignment', label: 'Alignment' },
-      { key: 'goals', label: 'Goals', placeholder: 'What do they want?' }
+      { key: 'goals', label: 'Goals', placeholder: 'What do they want?' },
+      { key: 'subclasses', label: 'Subclasses', placeholder: 'Faction subclasses, comma separated (renown)' }
     ]
   },
   lore: {

@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, calendar events, handouts and lore reactions in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, calendar events, handouts, lore reactions and house rules in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -18,7 +18,7 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 ```json
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
   "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
-  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [] }
+  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [] }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
@@ -27,7 +27,8 @@ common alternatives:
 - `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays.
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
-- `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`.
+- `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
+  `rules` for `houseRules`.
 
 ## Lore reactions
 
@@ -64,6 +65,48 @@ party right now.
   `- Afraid of fire magic: flees`, `- Wary of the item Holy symbol of Bane: calls the guard`,
   `- Friendly to pc Mira: owes her a favour`. Schools, damage types, classes and common species are
   recognised; anything else is a trait.
+
+## House rules
+
+House rules are world content: the setting's rule changes, each with settings the app applies in
+play (character sheets, combat, the party page, renaming in stat blocks and the compendium), and a
+text shown on the House Rules page and in the quick reference.
+
+```json
+{ "houseRules": [
+  { "kind": "tempHp", "title": "Temporary hit points stack", "text": "They stack, up to 10.",
+    "params": { "cap": 10 } },
+  { "kind": "downed", "title": "Downed option", "editions": ["5e", "5.5e"],
+    "params": { "maxFailed": 0, "stabilize": true, "inspire": true, "oncePerDowned": true } },
+  { "kind": "reference", "title": "Skill conversion", "text": "| 5e | 3.5e |\n| --- | --- |\n| Stealth | Hide, Move Silently |" } ] }
+```
+
+- `kind` is one of `traitSaveDc`, `naturalArmor`, `scaling`, `dimLight`, `terms`, `languages`,
+  `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
+  `freeSpeech`, `tempHp`, `enchantments`, `materials` or `reference` (shown, not run). Spellings
+  such as `trait-dc`, `death-saves` or `temporary-hit-points` are read too; an unknown kind becomes
+  `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
+  (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
+- `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
+- `editions` (`3.5e`, `5e`, `5.5e`) limits a rule to campaigns with those game rules; `[]` means
+  every campaign. Left out, it takes the kind's default (the dim-light trait is 5.5e only, the downed
+  option 5e and 5.5e).
+- `text` keeps `- ` lists and `| a | b |` table rows (a `| --- |` row marks the header).
+- Importing a rule whose kind and title match a world rule updates that rule. So does a rule of a
+  kind the world has once (everything but `terms`, `languages`, `enchantments` and `reference`,
+  which add up); the review marks those rows *updates*.
+- **Rules documents.** A Word, PDF, text or markdown file whose title or file name is about rules
+  (or that holds several rules the app runs) is read as house rules, offline, instead of lore pages
+  (`src/renderer/lib/rulesImport.ts`). Each list item or paragraph under the headings is matched to a
+  kind and its settings read from the wording ("DC = 10 + Character Level + …", "not beyond 10
+  temporary hit points", "Renown 5 or higher", "3 miles per hex"); a table with a *Language*
+  column becomes the languages rule (legacy names from a *Replaces* column, dialects from
+  `Brine = Aquan`, group rows such as `Unchanged (Celestial, Infernal)` expanded), a table with an
+  *Enchantment* column the weapon enchantments; several items of one kind become one rule. Items
+  under a *Pending* heading, other tables and anything else are kept as reference rules. In another
+  document, a section headed *House Rules* (or *Homebrew*, *Variant*, *Optional* rules) is read the
+  same way. In a notes folder, a note with `type: rules`, in a `Rules/` folder, or that reads as a
+  rules document becomes house rules.
 
 ## Campaign sections
 
@@ -185,7 +228,7 @@ plain text.
 
 ## Scope
 
-World content goes to the world: wiki pages, creatures, tables, maps, (unless
+World content goes to the world: wiki pages, creatures, tables, maps, house rules, (unless
 `campaignOnly`) handouts and reactions on wiki pages and creatures. Quests, characters, encounters,
 calendar events and reactions on quests or PCs go to the **active campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
 

@@ -19,6 +19,7 @@ import { QuickReferenceDrawer } from './components/reference/QuickReferenceDrawe
 import { PlayerViewSync } from './components/playerView/PlayerViewSync'
 import { LoreAlertCard, LoreInboxDrawer } from './components/lore/LoreInbox'
 import { LoreWatcher } from './components/lore/LoreWatcher'
+import { ArmorSync } from './components/rules/ArmorSync'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
 import { CompendiumPage } from './pages/CompendiumPage'
@@ -30,6 +31,7 @@ import { QuestsPage } from './pages/QuestsPage'
 import { TablesPage } from './pages/TablesPage'
 import { CalendarPage } from './pages/CalendarPage'
 import { SavesPage } from './pages/SavesPage'
+import { HouseRulesPage } from './pages/HouseRulesPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -85,6 +87,7 @@ function Shell() {
           {page === 'calendar' && <CalendarPage />}
           {page === 'sessions' && <SessionsPage />}
           {page === 'tracker' && <TrackerPage />}
+          {page === 'rules' && <HouseRulesPage />}
           {page === 'saves' && <SavesPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
@@ -102,6 +105,7 @@ function Shell() {
       <CommandPalette />
       <PlayerViewSync />
       <LoreWatcher />
+      <ArmorSync />
       <LoreAlertCard />
       <ImportDialog />
       <LinkSuggestMenu />

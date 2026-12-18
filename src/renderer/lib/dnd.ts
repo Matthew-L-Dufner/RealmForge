@@ -101,7 +101,11 @@ export interface HpState {
 }
 
 /** Applies an HP change: damage drains temp HP first; healing caps at max; temp HP doesn't stack. */
-export function applyHpChange(state: HpState, change: HpChange): Pick<HpState, 'hpCurrent' | 'hpTemp'> {
+/**
+ * `tempCap` (house rule): temporary hit points stack up to this many instead of keeping the
+ * larger amount; a single larger grant still applies.
+ */
+export function applyHpChange(state: HpState, change: HpChange, opts: { tempCap?: number | null } = {}): Pick<HpState, 'hpCurrent' | 'hpTemp'> {
   const { hpCurrent, hpMax, hpTemp } = state
   switch (change.kind) {
     case 'damage': {
@@ -110,8 +114,10 @@ export function applyHpChange(state: HpState, change: HpChange): Pick<HpState, '
     }
     case 'heal':
       return { hpTemp, hpCurrent: Math.min(hpMax, Math.max(0, hpCurrent) + change.amount) }
-    case 'temp':
-      return { hpCurrent, hpTemp: Math.max(hpTemp, change.amount) }
+    case 'temp': {
+      const cap = opts.tempCap ?? null
+      return { hpCurrent, hpTemp: cap === null ? Math.max(hpTemp, change.amount) : Math.max(hpTemp, change.amount, Math.min(cap, hpTemp + change.amount)) }
+    }
     case 'set':
       return { hpTemp, hpCurrent: Math.max(0, Math.min(hpMax, change.amount)) }
   }

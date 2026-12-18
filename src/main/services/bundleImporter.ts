@@ -120,7 +120,7 @@ export function characterInput(c: BundleCharacter) {
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0 },
     created: [],
     warnings: []
   }
@@ -375,6 +375,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       }
 
       applyReactions(db, campaignId, bundle, { wiki, creatures, quests, characters }, result)
+      applyHouseRules(db, bundle, result)
 
       result.created = [
         ...wiki.map((w) => ({ kind: 'wiki' as const, id: w.id })),
@@ -391,6 +392,30 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
     throw err
   }
   return result
+}
+
+/** Kinds the world has once: a bundle rule of one of these updates the world's rule of that kind. */
+const MERGED_BY_KIND = new Set(['terms', 'languages', 'enchantments', 'reference'])
+
+/**
+ * House rules (world content): a rule of the same kind and title is updated, as is the world's
+ * only rule of a single-valued kind (only the first of those would apply anyway); the rest are added.
+ */
+function applyHouseRules(db: WorldDb, bundle: ImportBundle, result: BundleApplyResult): void {
+  if (!bundle.houseRules?.length) return
+  const existing = repo.listHouseRules(db)
+  const key = (s: string) => s.trim().toLowerCase()
+  for (const r of bundle.houseRules) {
+    const same =
+      existing.find((x) => x.kind === r.kind && key(x.title) === key(r.title)) ??
+      (MERGED_BY_KIND.has(r.kind) ? undefined : existing.find((x) => x.kind === r.kind))
+    if (same) {
+      const updated = repo.updateHouseRule(db, same.id, { title: r.title, text: r.text, params: r.params, editions: r.editions })
+      existing.splice(existing.indexOf(same), 1, updated)
+      result.warnings.push(`House rule "${r.title}" updated the world's existing "${same.title}".`)
+    } else existing.push(repo.createHouseRule(db, { kind: r.kind, title: r.title, text: r.text, params: r.params, editions: r.editions }))
+    result.counts.houseRules++
+  }
 }
 
 /**

@@ -8,7 +8,7 @@ import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, typ
 import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
-import { loadCodex, useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from './codexStores'
+import { loadCodex, useCreatures, useEncounters, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
 import { monsterSrdForRules, useSrd } from './srdStore'
 import { useCompendium } from './compendiumStore'
@@ -78,7 +78,8 @@ function existingNames(): ExistingNames {
     table: set(useTables.getState().items.map((t) => t.name)),
     map: set(useMaps.getState().maps.map((m) => m.name)),
     character: set(useParty.getState().items.map((c) => c.name)),
-    encounter: set(useEncounters.getState().items.map((e) => e.name))
+    encounter: set(useEncounters.getState().items.map((e) => e.name)),
+    houseRule: useHouseRules.getState().items.map((r) => ({ kind: r.kind, title: r.title }))
   }
 }
 
@@ -399,7 +400,7 @@ export const useImport = create<ImportState>((set, get) => {
         const result = await window.api.importer.apply(bundle)
         await Promise.all([loadCodex(), useMaps.getState().load()])
         set({ stage: 'done', result })
-        const total = result.created.length
+        const total = result.created.length + result.counts.houseRules + result.counts.reactions
         useUi.getState().toast(`Imported ${total} entr${total === 1 ? 'y' : 'ies'}`, 'success')
       } catch (err) {
         set({ stage: 'review', error: errorText(err) })

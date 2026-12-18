@@ -45,6 +45,7 @@ import type {
   WikiPagePatch,
   WikiPageRecord
 } from '@shared/domain'
+import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '@shared/houseRules'
 import { errorMessage } from '../lib/utils'
 import { createCollectionStore } from './collection'
 import { useMaps } from './mapStore'
@@ -237,7 +238,14 @@ export const useReactions = createCollectionStore<LoreReactionRecord, LoreReacti
   sort: bySortOrder
 })
 
+/** The world's house rules (world content: editable on the World Hub and in the past view). */
+export const useHouseRules = createCollectionStore<HouseRuleRecord, HouseRuleCreate, HouseRulePatch>({
+  api: () => window.api.houseRules,
+  sort: bySortOrder
+})
+
 const ALL = [
+  useHouseRules,
   useWiki,
   useCreatures,
   useQuests,

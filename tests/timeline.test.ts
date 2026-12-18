@@ -46,7 +46,7 @@ describe('timeline migration', () => {
     runMigrations(old, all.slice(0, 7))
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
-    expect(runMigrations(old, all)).toEqual(['0007_timeline_saves', '0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions'])
+    expect(runMigrations(old, all)).toEqual(['0007_timeline_saves', '0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules'])
     expect(old.prepare(`SELECT rules FROM campaigns WHERE id = 'c'`).get()).toEqual({ rules: '5.5e' })
     old.close()
   })

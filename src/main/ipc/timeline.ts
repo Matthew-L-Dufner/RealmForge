@@ -1,6 +1,7 @@
 import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, ShopStateRecord } from '../../shared/domain'
 import { harptos, normalizeCalendar } from '../../shared/calendar'
 import { normalizeSpellcasting } from '../../shared/spellcasting'
+import { normalizeSheet } from '../../shared/pcSheet'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
@@ -42,8 +43,13 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
   // Snapshots from before Phase 10 have no player_visible column.
   'quests:list': (s) => s.quests.map((q) => ({ ...q, playerVisible: q.playerVisible ?? false })),
   'knowledge:list': (s) => s.knowledge,
-  // Snapshots from before Phase 9 have no spellcasting column.
-  'characters:list': (s) => s.characters.map((c) => ({ ...c, spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting) })),
+  // Snapshots from before Phase 9 have no spellcasting column, those from before Phase 15 no sheet.
+  'characters:list': (s) =>
+    s.characters.map((c) => ({
+      ...c,
+      spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting),
+      sheet: normalizeSheet((c as { sheet?: unknown }).sheet)
+    })),
   'encounters:list': (s) => s.encounters,
   'loot:list': (s) => s.loot,
   // Snapshots from before Phase 12 have no shares column.

@@ -12,6 +12,8 @@ import { useActiveCampaign } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
+import { renameDeep } from '../../lib/houseRules'
+import { currentRules } from '../../stores/houseRulesStore'
 
 type Source = 'world' | SrdEdition
 
@@ -53,7 +55,7 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
     const names = copyNames(o.name, n, existingNames)
     const list = names.map((name) =>
       o.stats
-        ? { ...combatantFromStats(name, o.stats, { refId: o.refId, rollHp }), kind: o.refId ? ('creature' as const) : ('custom' as const) }
+        ? { ...combatantFromStats(name, o.refId ? o.stats : renameDeep(o.stats, currentRules().terms), { refId: o.refId, rollHp }), kind: o.refId ? ('creature' as const) : ('custom' as const) }
         : blankCombatant({ name, kind: 'creature', refId: o.refId })
     )
     onAdd(list)
