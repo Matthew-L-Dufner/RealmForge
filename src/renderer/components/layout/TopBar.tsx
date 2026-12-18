@@ -1,10 +1,11 @@
-import { BookMarked, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Table2 } from 'lucide-react'
+import { BookMarked, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Sparkles, Table2 } from 'lucide-react'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { useImport } from '../../stores/importStore'
 import { usePlayerView } from '../../stores/playerViewStore'
 import { useUi } from '../../stores/uiStore'
 import { useGameClock } from '../../stores/gameClock'
 import { useSessions } from '../../stores/codexStores'
+import { useLore } from '../../stores/loreStore'
 import { formatDate, formatTime, partOfDay } from '@shared/calendar'
 import { Button } from '../ui/button'
 import {
@@ -22,8 +23,9 @@ export function TopBar() {
   const session = useWorld((s) => s.session)
   const { openCampaign, leaveCampaign, closeWorld } = useWorld()
   const campaign = useActiveCampaign()
-  const { setPaletteOpen, toggleDice, toggleTables, togglePlayerView, toggleReference, drawer } = useUi()
+  const { setPaletteOpen, toggleDice, toggleTables, togglePlayerView, toggleReference, toggleLore, drawer } = useUi()
   const playerOpen = usePlayerView((s) => s.open)
+  const loreCount = useLore((s) => s.alerts.filter((a) => !a.dismissed).length)
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card/40 px-4">
@@ -91,6 +93,16 @@ export function TopBar() {
         <Tooltip content="Random table roller">
           <Button variant={drawer?.kind === 'tables' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleTables} aria-label="Table roller">
             <Table2 />
+          </Button>
+        </Tooltip>
+        <Tooltip content="Lore inbox: reactions that came up in play">
+          <Button variant={drawer?.kind === 'lore' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleLore} aria-label="Lore inbox" className="relative">
+            <Sparkles />
+            {loreCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-fuchsia-400 px-1 text-[10px] font-semibold text-background" data-testid="lore-badge">
+                {loreCount > 99 ? '99+' : loreCount}
+              </span>
+            )}
           </Button>
         </Tooltip>
         <Tooltip content="Rules quick reference">

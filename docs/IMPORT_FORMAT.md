@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, calendar events and handouts in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, calendar events, handouts and lore reactions in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -18,7 +18,7 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 ```json
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
   "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
-  "characters": [], "encounters": [], "events": [], "handouts": [] }
+  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [] }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
@@ -27,7 +27,43 @@ common alternatives:
 - `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays.
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
-- `pcs` or `party` for `characters`, `calendarEvents` for `events`.
+- `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`.
+
+## Lore reactions
+
+A lore reaction says how a place, faction, item page, NPC, monster or quest reacts to the party.
+When the two meet in play (a combat, the party token within 60 ft of the entry's pin or tracker
+token, the shop counter, a quest started or finished, a spell cast near the entry), the DM gets a
+small notification with the reaction. The entry's page also shows which of its reactions match the
+party right now.
+
+```json
+{ "reactions": [
+  { "source": "Temple of Lathander", "trigger": "item", "target": "Holy symbol of Bane",
+    "attitude": "hostile", "reaction": "The doors swing shut.", "check": "DC 12 Wisdom" },
+  { "source": "Sister Garaele", "trigger": "school", "target": "Necromancy",
+    "attitude": "afraid", "reaction": "She hides in the shrine." },
+  { "source": "Old Toblen", "trigger": "class", "target": "Bard", "attitude": "friendly",
+    "reaction": "Free ale for a song." } ] }
+```
+
+- `source` is the name of a wiki page, NPC/monster or quest, in the bundle or the world. Add
+  `sourceKind` (`wiki`, `creature`, `quest`) when two entries share a name. A creature, wiki page or
+  quest can also carry its own list as `loreReactions`; the entry is then the source.
+- `trigger`: `character` (a PC by name; campaign only), `item` (an item the party carries, matched
+  to an item page of that name when there is one), `spell` (a spell name), `school` (a school of
+  magic), `damage` (a damage type such as `fire`; 3.5e energy types count too), `class`, `species`
+  or `trait` (a word in a PC's background, notes or features, such as a faction or deity). Also
+  read: `pc`, `race`, `ancestry`, `background`, `faction`, `deity`, `magic-school`, `energy`.
+- `attitude`: `friendly`, `wary`, `hostile`, `afraid`, `curious` or `other`.
+- `reaction` is what happens; `check` an optional roll ("DC 15 Persuasion").
+- Reactions on wiki pages and NPCs are world content; those on quests or naming a PC belong to the
+  active campaign and are skipped on the World Hub.
+- In a notes folder, a list under a `## Reactions` (or `Lore reactions`) heading is read the same
+  way: `- Hostile to Paladins: refuses to speak with them (DC 15 Persuasion)`,
+  `- Afraid of fire magic: flees`, `- Wary of the item Holy symbol of Bane: calls the guard`,
+  `- Friendly to pc Mira: owes her a favour`. Schools, damage types, classes and common species are
+  recognised; anything else is a trait.
 
 ## Campaign sections
 
@@ -80,18 +116,33 @@ The import dialog also reads these and turns them into a bundle for review:
   (`src/shared/monsterFormats.ts`).
 - **Homebrewery** markdown (`{{monster,frame …}}` or the legacy `> ## Name` layout) in `.md`/`.txt`
   files is rewritten into the printed stat block layout and read by the offline analyzer.
-- **Notes folders / Obsidian vaults** (*Notes folder…* or drop a folder): each note becomes an
+- **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
   embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
   names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`; anything else is
   lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
   there. NPC/monster notes with a stat block get it parsed; quest notes take their `- [ ]` tasks as
-  stages and `giver:`/`status:` from front matter (`src/renderer/lib/notesImport.ts`).
+  stages and `giver:`/`status:` from front matter; a `## Reactions` list becomes lore reactions
+  (`src/renderer/lib/notesImport.ts`).
 - **Character sheets:** fillable PDF character sheets (D&D Beyond's *Export to PDF* and the
   official fillable sheet) are read from their form fields with pdf.js, offline, including the
   spell names on the spell pages (`src/renderer/lib/characterSheet.ts`).
 - **Adventure text:** documents are searched for encounters ("4 goblins and a bugbear attack")
   in each section, matched against the world's creatures and the SRD.
+- **Images** (PNG, JPEG, WebP, GIF): an image becomes a map or an image handout. In a folder the
+  guess comes from the file name, then its folders ("Maps/", "Handouts/"), then its size (2000 px or
+  more on the longer side is a map); GIFs are always handouts. The review can switch a plain image
+  between map and handout. Images up to 40 MB; import larger maps on the Maps page.
+- **Folders** (*Folder…* or drop a folder): every file above in the folder and its subfolders, in
+  one review. Hidden files and folders, `node_modules`, links (shortcuts, symlinks) and system files
+  are never read. Notes are limited to 5,000 (50 MB); other files to 500 (2 GB, 300 MB of images,
+  200 MB each). Files that can't be imported are listed with the reason: Google Docs files (`.gdoc`,
+  `.gsheet`, …) are only links on your computer, so download them as `.docx` or PDF first; `.doc`,
+  `.odt` and `.rtf` need saving as `.docx`; VTT maps (`.dd2vtt`, `.uvtt`) and SVGs go on the Maps
+  page; `.rfcampaign` and `.rfworld` files have their own import buttons. Each entry names the file
+  it came from; a later entry with the same kind and name as an earlier one starts unticked, as do
+  images that a note shows (`![[Map.png]]`). *Analyze with Claude* sends only the documents' text
+  (PDF, Word, text) and asks first, showing about how many tokens and requests it will use.
 
 ## Cross-references
 
@@ -134,9 +185,9 @@ plain text.
 
 ## Scope
 
-World content goes to the world: wiki pages, creatures, tables, maps and (unless
-`campaignOnly`) handouts. Quests, characters, encounters and calendar events go to the **active
-campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
+World content goes to the world: wiki pages, creatures, tables, maps, (unless
+`campaignOnly`) handouts and reactions on wiki pages and creatures. Quests, characters, encounters,
+calendar events and reactions on quests or PCs go to the **active campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
 
 A map whose image can't be read (wrong type, too big, no size) is skipped with a warning. The
 rest of the import runs in one database transaction: if anything fails, nothing is added and the

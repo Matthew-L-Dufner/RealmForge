@@ -17,6 +17,8 @@ import { TableRollerDrawer } from './components/tables/TableRollerDrawer'
 import { PlayerViewDrawer } from './components/playerView/PlayerViewDrawer'
 import { QuickReferenceDrawer } from './components/reference/QuickReferenceDrawer'
 import { PlayerViewSync } from './components/playerView/PlayerViewSync'
+import { LoreAlertCard, LoreInboxDrawer } from './components/lore/LoreInbox'
+import { LoreWatcher } from './components/lore/LoreWatcher'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
 import { CompendiumPage } from './pages/CompendiumPage'
@@ -93,11 +95,14 @@ function Shell() {
           {drawer?.kind === 'reference' && <QuickReferenceDrawer key={`${drawer.section ?? ''}:${drawer.query ?? ''}`} section={drawer.section} query={drawer.query} />}
           {drawer?.kind === 'tracker' && <TrackerDrawer key={drawer.trackerId} trackerId={drawer.trackerId} />}
           {drawer?.kind === 'shop' && <ShopCounterDrawer key={drawer.shopId} shopId={drawer.shopId} />}
+          {drawer?.kind === 'lore' && <LoreInboxDrawer />}
           {drawer?.kind === 'entity' && <EntityDrawer key={`${drawer.ref.kind}:${drawer.ref.id}`} entity={drawer.ref} />}
         </main>
       </div>
       <CommandPalette />
       <PlayerViewSync />
+      <LoreWatcher />
+      <LoreAlertCard />
       <ImportDialog />
       <LinkSuggestMenu />
     </div>

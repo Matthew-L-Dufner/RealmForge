@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
-import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory } from '../../shared/domain'
+import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory, type ReactionSourceKind } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
   type BundleApplyResult,
@@ -120,7 +120,7 @@ export function characterInput(c: BundleCharacter) {
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0 },
     created: [],
     warnings: []
   }
@@ -374,6 +374,8 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         })
       }
 
+      applyReactions(db, campaignId, bundle, { wiki, creatures, quests, characters }, result)
+
       result.created = [
         ...wiki.map((w) => ({ kind: 'wiki' as const, id: w.id })),
         ...creatures.map((c) => ({ kind: 'creature' as const, id: c.id })),
@@ -389,6 +391,69 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
     throw err
   }
   return result
+}
+
+/**
+ * Lore reactions: sources and targets resolve by name, this bundle's entries first. Reactions on
+ * quests or to PCs need the open campaign.
+ */
+function applyReactions(
+  db: WorldDb,
+  campaignId: string | null,
+  bundle: ImportBundle,
+  created: { wiki: { id: string; title: string }[]; creatures: { id: string; name: string }[]; quests: { id: string; title: string }[]; characters: { id: string; name: string }[] },
+  result: BundleApplyResult
+): void {
+  if (!bundle.reactions.length) return
+  const key = (s: string) => s.trim().toLowerCase()
+  // Existing entries first, then this bundle's (which win).
+  const byName = <T extends { id: string }>(existing: T[], fresh: T[], name: (x: T) => string) => {
+    const m = new Map<string, string>()
+    for (const x of [...existing, ...fresh]) m.set(key(name(x)), x.id)
+    return m
+  }
+  const wikiPages = repo.listWikiPages(db)
+  const wiki = byName(wikiPages, created.wiki, (w) => w.title)
+  const items = byName(wikiPages.filter((w) => w.type === 'item'), [], (w) => w.title)
+  const creatures = byName(repo.listCreatures(db), created.creatures, (c) => c.name)
+  const quests = campaignId ? byName(repo.listQuests(db, campaignId), created.quests, (q) => q.title) : new Map<string, string>()
+  const pcs = campaignId ? byName(repo.listCharacters(db, campaignId), created.characters, (c) => c.name) : new Map<string, string>()
+  let needCampaign = 0
+  for (const r of bundle.reactions) {
+    const kinds: ReactionSourceKind[] = r.sourceKind ? [r.sourceKind] : ['creature', 'wiki', 'quest']
+    const lookup = { creature: creatures, wiki, quest: quests }
+    const kind = kinds.find((k) => lookup[k].has(key(r.source)))
+    if (!kind) {
+      // Without a campaign, the bundle's quests weren't imported.
+      if (!campaignId && kinds.includes('quest') && (r.sourceKind === 'quest' || bundle.quests.some((q) => key(q.title) === key(r.source)))) needCampaign++
+      else result.warnings.push(`Lore reaction of "${r.source}" was skipped: no NPC, wiki page or quest of that name.`)
+      continue
+    }
+    let targetRef: string | null = null
+    if (r.trigger === 'character') {
+      if (!campaignId) {
+        needCampaign++
+        continue
+      }
+      targetRef = pcs.get(key(r.target)) ?? null
+      if (!targetRef) {
+        result.warnings.push(`Lore reaction of "${r.source}" to "${r.target}" was skipped: no player character of that name.`)
+        continue
+      }
+    } else if (r.trigger === 'item') targetRef = items.get(key(r.target)) ?? null
+    repo.createReaction(db, {
+      sourceKind: kind,
+      sourceId: lookup[kind].get(key(r.source))!,
+      trigger: r.trigger,
+      target: r.target,
+      targetRef,
+      attitude: r.attitude,
+      reaction: r.reaction,
+      check: r.check
+    })
+    result.counts.reactions++
+  }
+  if (needCampaign) result.warnings.push(`${needCampaign} lore reaction${needCampaign === 1 ? '' : 's'} on quests or to player characters ${needCampaign === 1 ? 'was' : 'were'} skipped: open a campaign to import them.`)
 }
 
 /**

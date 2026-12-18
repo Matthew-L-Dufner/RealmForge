@@ -19,6 +19,8 @@ import type {
   CampaignSnapshot,
   CreatureRecord,
   HandoutRecord,
+  LoreAlertRecord,
+  LoreReactionRecord,
   MapRecord,
   PinRecord,
   RandomTableRecord,
@@ -32,12 +34,16 @@ import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
 import {
   campaigns,
+  characters,
   creatures,
   entityLinks,
   handouts,
+  loreAlerts,
+  loreReactions,
   mapPins,
   mapZones,
   maps,
+  quests,
   randomTables,
   sessionLog,
   sessions,
@@ -71,6 +77,10 @@ export interface CampaignContent {
   sessionLog: SessionLogRecord[]
   /** The campaign's own handouts. */
   handouts: HandoutRecord[]
+  /** The campaign's own lore reactions (to its PCs, on its quests). */
+  reactions: LoreReactionRecord[]
+  /** The Lore inbox. */
+  loreAlerts: LoreAlertRecord[]
 }
 
 export interface WorldContent {
@@ -82,6 +92,8 @@ export interface WorldContent {
   tables: RandomTableRecord[]
   /** World handouts (whole-world packages only). */
   handouts: HandoutRecord[]
+  /** World lore reactions of the included wiki pages and NPCs. */
+  reactions: LoreReactionRecord[]
   /** Link index rows of the included world entries. */
   links: SnapshotLink[]
 }
@@ -107,7 +119,14 @@ export interface BuildOptions {
   noWorld?: boolean
 }
 
-const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], links: [] })
+const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], links: [] })
+
+/** Wiki pages and NPCs a lore reaction points at: its source and the item page it is about. */
+function reactionRefs(r: Pick<LoreReactionRecord, 'sourceKind' | 'sourceId' | 'trigger' | 'targetRef'>): { entityKind: string; entityId: string }[] {
+  const refs = [{ entityKind: r.sourceKind, entityId: r.sourceId }]
+  if (r.trigger === 'item' && r.targetRef) refs.push({ entityKind: 'wiki', entityId: r.targetRef })
+  return refs
+}
 
 /* --------------------------------- build --------------------------------- */
 
@@ -142,7 +161,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     for (const l of s.links) add(l.toKind, l.toId)
     for (const k of s.knowledge ?? []) add(k.entityKind, k.entityId)
   }
-  // Campaign handouts made from a wiki page or NPC ("Show to players").
+  // Campaign handouts made from a wiki page or NPC ("Show to players"), and lore reactions.
   for (const h of handoutRefs) add(h.entityKind, h.entityId)
 
   const allMaps = new Map(db.select().from(maps).all().map((m) => [m.id, m]))
@@ -150,6 +169,8 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
   const worldPins = db.select().from(mapPins).where(isNull(mapPins.campaignId)).all()
   const worldZones = db.select().from(mapZones).where(isNull(mapZones.campaignId)).all()
   const worldLinks = db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
+  const worldReactions = db.select().from(loreReactions).where(isNull(loreReactions.campaignId)).all()
+  const sourceUsed = (r: LoreReactionRecord) => (ids as Record<string, Set<string>>)[r.sourceKind]?.has(r.sourceId) ?? false
 
   // A shared pin that points at one of the campaign's quests, PCs or encounters puts its map in use.
   const own = new Set(snapshots.flatMap((s) => [...s.quests, ...s.characters, ...s.encounters].map((r) => r.id)))
@@ -168,6 +189,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     }
     for (const z of worldZones) if (ids.map.has(z.mapId)) add('table', z.randomTableId)
     for (const l of worldLinks) if ((ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId)) add(l.toKind, l.toId)
+    for (const r of worldReactions) if (sourceUsed(r) && r.trigger === 'item') add('wiki', r.targetRef)
     changed = ids.map.size + ids.wiki.size + ids.creature.size + ids.table.size !== before
   }
 
@@ -180,6 +202,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     pins: worldPins.filter((p) => ids.map.has(p.mapId)),
     zones: worldZones.filter((z) => ids.map.has(z.mapId)),
     handouts: [],
+    reactions: worldReactions.filter(sourceUsed),
     links: worldLinks.filter((l) => (ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId))
   }
 }
@@ -193,6 +216,7 @@ function wholeWorld(db: WorldDb): WorldContent {
     pins: db.select().from(mapPins).where(isNull(mapPins.campaignId)).all(),
     zones: db.select().from(mapZones).where(isNull(mapZones.campaignId)).all(),
     handouts: db.select().from(handouts).where(isNull(handouts.campaignId)).all(),
+    reactions: db.select().from(loreReactions).where(isNull(loreReactions.campaignId)).all(),
     links: db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
   }
 }
@@ -214,14 +238,20 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
     snapshot,
     sessions: db.select().from(sessions).where(eq(sessions.campaignId, campaignId)).all(),
     sessionLog: db.select().from(sessionLog).where(eq(sessionLog.campaignId, campaignId)).all(),
-    handouts: db.select().from(handouts).where(eq(handouts.campaignId, campaignId)).all()
+    handouts: db.select().from(handouts).where(eq(handouts.campaignId, campaignId)).all(),
+    reactions: db.select().from(loreReactions).where(eq(loreReactions.campaignId, campaignId)).all(),
+    loreAlerts: db.select().from(loreAlerts).where(eq(loreAlerts.campaignId, campaignId)).all()
   }
+  // The world reactions behind the inbox's alerts put their sources in use.
+  const alerted = new Set(content.loreAlerts.map((a) => a.reactionId))
+  const alertedWorld = alerted.size ? db.select().from(loreReactions).where(isNull(loreReactions.campaignId)).all().filter((r) => alerted.has(r.id)) : []
+  const worldRefs = [...content.handouts, ...[...content.reactions, ...alertedWorld].flatMap(reactionRefs)]
   const saves = history
     ? timeline.listSaves(db, campaignId).map((s) => ({ ...s, snapshot: timeline.readSave(db, campaignId, s.id)!.snapshot }))
     : []
   const checkpoints = history ? timeline.readCheckpoints(db, campaignId) : []
   const allSnapshots = [snapshot, ...saves.map((s) => s.snapshot), ...checkpoints.map((c) => c.snapshot)]
-  const worldContent = opts.noWorld ? emptyWorld() : opts.wholeWorld ? wholeWorld(db) : usedWorld(db, allSnapshots, content.handouts)
+  const worldContent = opts.noWorld ? emptyWorld() : opts.wholeWorld ? wholeWorld(db) : usedWorld(db, allSnapshots, worldRefs)
 
   const assets = new Set<string>()
   for (const m of worldContent.maps) assets.add(m.imagePath)
@@ -314,7 +344,14 @@ export function readCampaignFile(file: string): CampaignPackage {
   }
   return {
     manifest: { ...manifest, assets: (manifest.assets ?? []).filter(isAssetPath) },
-    content: { snapshot: timeline.fillSnapshot(content.snapshot), sessions: content.sessions ?? [], sessionLog: content.sessionLog ?? [], handouts: content.handouts ?? [] },
+    content: {
+      snapshot: timeline.fillSnapshot(content.snapshot),
+      sessions: content.sessions ?? [],
+      sessionLog: content.sessionLog ?? [],
+      handouts: content.handouts ?? [],
+      reactions: Array.isArray(content.reactions) ? content.reactions : [],
+      loreAlerts: Array.isArray(content.loreAlerts) ? content.loreAlerts : []
+    },
     world,
     saves,
     checkpoints,
@@ -375,7 +412,7 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
       for (const row of (s[key] ?? []) as { id: string }[]) fresh(row.id)
     }
   }
-  for (const r of [...content.sessions, ...content.sessionLog, ...content.handouts]) fresh(r.id)
+  for (const r of [...content.sessions, ...content.sessionLog, ...content.handouts, ...content.reactions, ...content.loreAlerts]) fresh(r.id)
 
   // Campaign-only files (portraits, handout images) are copied under new names.
   const campaignAssets = new Set<string>()
@@ -427,6 +464,18 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
       insert(mapZones, w.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId: null })))
       insert(handouts, w.handouts.map((h) => ({ ...worldRow(h), campaignId: null })))
       insert(entityLinks, w.links.map((l) => ({ ...l, campaignId: null })))
+      // World reactions only for entries the world has (it may have deleted some since).
+      const worldHas: Record<'wiki' | 'creature', Set<string>> = {
+        wiki: new Set(tx.select({ id: wikiPages.id }).from(wikiPages).all().map((r) => r.id)),
+        creature: new Set(tx.select({ id: creatures.id }).from(creatures).all().map((r) => r.id))
+      }
+      const itemRef = (r: LoreReactionRecord) => (r.trigger === 'item' && r.targetRef && !worldHas.wiki.has(r.targetRef) ? null : r.targetRef)
+      insert(
+        loreReactions,
+        w.reactions
+          .filter((r) => r.sourceKind !== 'quest' && worldHas[r.sourceKind].has(r.sourceId) && r.trigger !== 'character')
+          .map((r) => ({ ...worldRow(r), campaignId: null, targetRef: itemRef(r) }))
+      )
 
       const now = Date.now()
       tx.insert(campaigns)
@@ -448,6 +497,23 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
       insert(sessions, c.sessions.map((s) => ({ ...s, campaignId })))
       insert(sessionLog, c.sessionLog.map((l) => ({ ...l, campaignId })))
       insert(handouts, c.handouts.map((h) => ({ ...h, worldId: world.id, campaignId })))
+      // The campaign's reactions, where their source and character came along.
+      const questIds = new Set(tx.select({ id: quests.id }).from(quests).where(eq(quests.campaignId, campaignId)).all().map((r) => r.id))
+      const characterIds = new Set(tx.select({ id: characters.id }).from(characters).where(eq(characters.campaignId, campaignId)).all().map((r) => r.id))
+      const sourceOk = (r: LoreReactionRecord) => (r.sourceKind === 'quest' ? questIds.has(r.sourceId) : worldHas[r.sourceKind].has(r.sourceId))
+      insert(
+        loreReactions,
+        c.reactions
+          .filter((r) => sourceOk(r) && (r.trigger !== 'character' || (r.targetRef !== null && characterIds.has(r.targetRef))))
+          .map((r) => ({ ...r, worldId: world.id, campaignId, targetRef: itemRef(r) }))
+      )
+      const reactionIds = new Set(tx.select({ id: loreReactions.id }).from(loreReactions).all().map((r) => r.id))
+      insert(
+        loreAlerts,
+        c.loreAlerts
+          .filter((a) => reactionIds.has(a.reactionId))
+          .map((a) => ({ ...a, campaignId, characterId: a.characterId && characterIds.has(a.characterId) ? a.characterId : null }))
+      )
       for (const s of pkg.saves) {
         timeline.insertSave(tx, campaignId, s.name, remapIds({ ...s.snapshot, gameTime: s.gameTime }, ids), s.kind === 'auto' ? 'auto' : 'manual', s.createdAt)
       }

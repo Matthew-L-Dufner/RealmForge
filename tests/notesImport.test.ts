@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { notesToBundle, obsidianToMarkdown, parseFrontMatter } from '../src/renderer/lib/notesImport'
-import { readNotesFolder } from '../src/main/ipc/importer'
+import { scanImportFolder } from '../src/main/services/importFiles'
 import { markdownLinkNames } from '../src/shared/markdown'
 
 describe('notes folder import', () => {
@@ -73,9 +73,7 @@ describe('notes folder import', () => {
       fs.writeFileSync(path.join(dir, 'NPCs', 'Sildar.md'), 'A knight.')
       fs.writeFileSync(path.join(dir, 'image.png'), 'x')
       fs.writeFileSync(path.join(dir, 'Home.md'), 'Start here.')
-      const res = readNotesFolder(dir)
-      expect(res.kind).toBe('notes')
-      if (res.kind !== 'notes') return
+      const res = scanImportFolder(dir)
       expect(res.notes.map((n) => n.path)).toEqual(['Home.md', 'NPCs/Sildar.md'])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })

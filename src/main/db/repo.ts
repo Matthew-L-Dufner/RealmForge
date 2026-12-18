@@ -65,6 +65,11 @@ import type {
   KnowledgeCreate,
   KnowledgePatch,
   KnowledgeRecord,
+  LoreAlertCreate,
+  LoreAlertRecord,
+  LoreReactionCreate,
+  LoreReactionPatch,
+  LoreReactionRecord,
   MapStatePatch,
   MapStateRecord,
   SessionCreate,
@@ -74,7 +79,7 @@ import type {
   SessionPatch,
   SessionRecord
 } from '../../shared/domain'
-import { emptyCoins, emptyRoleplay, KNOWLEDGE_KINDS, OPERATION_STATUSES, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
+import { ATTITUDES, emptyCoins, emptyRoleplay, KNOWLEDGE_KINDS, LORE_CONTEXTS, OPERATION_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
 import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
 import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
@@ -105,7 +110,9 @@ import {
   sessions,
   trackers,
   operations,
-  partyKnowledge
+  partyKnowledge,
+  loreReactions,
+  loreAlerts
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -439,6 +446,24 @@ function forgetEntity(db: WorldDb, kind: EntityKind, id: string): void {
       .set({ entityKind: null, entityId: null })
       .where(and(eq(handouts.entityKind, kind), eq(handouts.entityId, id)))
       .run()
+  }
+  // Its lore reactions go (with their alerts); reactions to it lose the reference.
+  if (kind === 'wiki' || kind === 'creature' || kind === 'quest') {
+    db.delete(loreReactions)
+      .where(and(eq(loreReactions.sourceKind, kind), eq(loreReactions.sourceId, id)))
+      .run()
+  }
+  if (kind === 'wiki') {
+    db.update(loreReactions)
+      .set({ targetRef: null })
+      .where(and(eq(loreReactions.trigger, 'item'), eq(loreReactions.targetRef, id)))
+      .run()
+  }
+  if (kind === 'character') {
+    db.delete(loreReactions)
+      .where(and(eq(loreReactions.trigger, 'character'), eq(loreReactions.targetRef, id)))
+      .run()
+    db.update(loreAlerts).set({ characterId: null }).where(eq(loreAlerts.characterId, id)).run()
   }
 }
 
@@ -1883,4 +1908,139 @@ export function tickTrackers(db: WorldDb, campaignId: string, from: number, to: 
     }
     return result
   })
+}
+
+/* ----------------------------- lore reactions ----------------------------- */
+
+const cleanText = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+
+/**
+ * Which campaign a reaction belongs to: a quest's, or the character's it is about; null (world
+ * content) otherwise. Throws when the source or the character doesn't exist.
+ */
+function reactionScope(db: WorldDb, r: Pick<LoreReactionRecord, 'sourceKind' | 'sourceId' | 'trigger' | 'targetRef'>): string | null {
+  let campaignId: string | null = null
+  if (r.sourceKind === 'quest') {
+    const q = getQuest(db, r.sourceId)
+    if (!q) throw new Error('That quest no longer exists.')
+    campaignId = q.campaignId
+  } else if (r.sourceKind === 'wiki' ? !getWikiPage(db, r.sourceId) : !getCreature(db, r.sourceId)) {
+    throw new Error('That entry no longer exists.')
+  }
+  if (r.trigger === 'character') {
+    const c = r.targetRef ? getCharacter(db, r.targetRef) : undefined
+    if (!c) throw new Error('Choose a player character for this reaction.')
+    if (campaignId && campaignId !== c.campaignId) throw new Error('That character plays in another campaign than the quest.')
+    campaignId = c.campaignId
+  }
+  return campaignId
+}
+
+function cleanReaction<T extends LoreReactionPatch>(patch: T): T {
+  const out = { ...patch }
+  if (out.trigger !== undefined && !(REACTION_TRIGGERS as readonly string[]).includes(out.trigger)) throw new Error('Unknown reaction trigger')
+  if (out.attitude !== undefined && !(ATTITUDES as readonly string[]).includes(out.attitude)) out.attitude = 'other'
+  if (out.target !== undefined) out.target = cleanText(out.target, 200)
+  if (out.reaction !== undefined) out.reaction = cleanText(out.reaction, 2000)
+  if (out.check !== undefined) out.check = cleanText(out.check, 200)
+  if (out.targetRef !== undefined) out.targetRef = typeof out.targetRef === 'string' && out.targetRef ? out.targetRef.slice(0, 200) : null
+  if (out.muted !== undefined) out.muted = !!out.muted
+  return out
+}
+
+/** World reactions plus the campaign's own (only world ones on the World Hub). */
+export function listReactions(db: WorldDb, campaignId: string | null): LoreReactionRecord[] {
+  return db
+    .select()
+    .from(loreReactions)
+    .where(campaignId ? or(isNull(loreReactions.campaignId), eq(loreReactions.campaignId, campaignId)) : isNull(loreReactions.campaignId))
+    .orderBy(asc(loreReactions.sortOrder), asc(loreReactions.createdAt))
+    .all()
+}
+
+export function getReaction(db: WorldDb, id: string): LoreReactionRecord | undefined {
+  return db.select().from(loreReactions).where(eq(loreReactions.id, id)).get()
+}
+
+export function createReaction(db: WorldDb, input: LoreReactionCreate): LoreReactionRecord {
+  if (!(REACTION_SOURCES as readonly string[]).includes(input.sourceKind)) throw new Error('Unknown reaction source')
+  const clean = cleanReaction({ attitude: 'other' as const, reaction: '', check: '', targetRef: null, muted: false, ...input })
+  const base = { sourceKind: input.sourceKind, sourceId: String(input.sourceId), trigger: clean.trigger ?? input.trigger, targetRef: clean.targetRef ?? null }
+  if (!clean.target && base.trigger !== 'character') throw new Error('Say what the reaction is to.')
+  const now = Date.now()
+  const row = {
+    ...clean,
+    ...base,
+    target: clean.target ?? '',
+    id: randomUUID(),
+    worldId: requireWorldId(db),
+    campaignId: reactionScope(db, base),
+    sortOrder: input.sortOrder ?? db.$count(loreReactions),
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(loreReactions).values(row).run()
+  return getReaction(db, row.id)!
+}
+
+export function updateReaction(db: WorldDb, id: string, patch: LoreReactionPatch): LoreReactionRecord {
+  const current = getReaction(db, id)
+  if (!current) throw new Error('That reaction no longer exists.')
+  const clean = cleanReaction(patch)
+  const next = { ...current, ...clean }
+  const campaignId = clean.trigger !== undefined || clean.targetRef !== undefined ? reactionScope(db, next) : current.campaignId
+  db.update(loreReactions)
+    .set({ ...clean, campaignId, updatedAt: Date.now() })
+    .where(eq(loreReactions.id, id))
+    .run()
+  return getReaction(db, id)!
+}
+
+export function deleteReaction(db: WorldDb, id: string): void {
+  db.delete(loreReactions).where(eq(loreReactions.id, id)).run()
+}
+
+/** The campaign's Lore inbox, newest first. */
+export function listLoreAlerts(db: WorldDb, campaignId: string, limit = 200): LoreAlertRecord[] {
+  return db.select().from(loreAlerts).where(eq(loreAlerts.campaignId, campaignId)).orderBy(desc(loreAlerts.createdAt)).limit(limit).all()
+}
+
+/** Records reactions that came up in play, with the live session and the campaign clock. */
+export function addLoreAlerts(db: WorldDb, campaignId: string, inputs: LoreAlertCreate[]): LoreAlertRecord[] {
+  const campaign = getCampaign(db, campaignId)
+  if (!campaign) throw new Error('No campaign is open')
+  const live = db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.campaignId, campaignId), eq(sessions.status, 'live')))
+    .get()
+  const visible = new Set(listReactions(db, campaignId).map((r) => r.id))
+  const now = Date.now()
+  const rows = inputs
+    .filter((a) => a && visible.has(a.reactionId) && (LORE_CONTEXTS as readonly string[]).includes(a.context))
+    .slice(0, 50)
+    .map((a, i) => ({
+      id: randomUUID(),
+      campaignId,
+      reactionId: a.reactionId,
+      characterId: typeof a.characterId === 'string' && a.characterId ? a.characterId : null,
+      context: a.context,
+      detail: cleanText(a.detail, 300),
+      sessionId: live?.id ?? null,
+      gameTime: campaign.gameTime,
+      dismissed: false,
+      createdAt: now + i
+    }))
+  if (rows.length) db.insert(loreAlerts).values(rows).run()
+  return rows
+}
+
+/** Dismisses alerts (all of the campaign's when `ids` is null). */
+export function dismissLoreAlerts(db: WorldDb, campaignId: string, ids: string[] | null): void {
+  const scope = eq(loreAlerts.campaignId, campaignId)
+  if (ids === null) {
+    db.update(loreAlerts).set({ dismissed: true }).where(scope).run()
+    return
+  }
+  for (const id of ids) db.update(loreAlerts).set({ dismissed: true }).where(and(scope, eq(loreAlerts.id, id))).run()
 }

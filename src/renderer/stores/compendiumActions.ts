@@ -5,6 +5,7 @@ import { castSpell, normalizeSpellcasting, type CharacterSpell, type Spellcastin
 import { COMPENDIUM_LINK_TOKEN, itemPageFields, itemPageMarkdown, itemValueGp } from '../lib/compendium'
 import { concentrationDc } from '../lib/encounter'
 import { useLoot, useParty, useWiki } from './codexStores'
+import { loreCast } from './loreStore'
 import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
@@ -56,6 +57,7 @@ export function castCharacterSpell(pc: CharacterRecord, spell: CharacterSpell, s
     const how = slot ? (slot.pact ? ` with a pact slot (level ${slot.level})` : ` at level ${slot.level}`) : ''
     const conc = spell.concentration ? (endedConcentration ? ` · ends concentration on ${endedConcentration}` : ' · concentrating') : ''
     useUi.getState().toast(`${pc.name} casts ${spell.name}${how}${conc}`, 'info')
+    loreCast({ id: pc.id, name: pc.name }, spell)
   } catch (err) {
     useUi.getState().toast(err instanceof Error ? err.message : String(err), 'error')
   }

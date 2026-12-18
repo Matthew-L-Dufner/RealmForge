@@ -5,9 +5,10 @@
  * entries. The kind comes from front matter (`type:` / `category:` / tags) or the folder names
  * (`NPCs/`, `Locations/`, `Quests/`…), else it's a lore page. Notes in a folder that has a note
  * of the same name (a "folder note") are nested under it. Stat blocks in NPC/monster notes are
- * read with the offline stat block parser.
+ * read with the offline stat block parser. A "## Reactions" list ("- Hostile to Paladins: …")
+ * becomes lore reactions of the note.
  */
-import { emptyBundle, normalizeBundle, type ImportBundle } from '@shared/importBundle'
+import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
 import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 
 export interface NoteFile {
@@ -112,7 +113,7 @@ export interface NotesResult {
 
 export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
   const warnings: string[] = []
-  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [] }
+  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [] }
   const titles = new Map<string, string>()
   for (const n of notes) {
     const t = title(n.path)
@@ -144,6 +145,9 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
     const dir = dirs.join('/')
     let parent: string | null = folderNote(dir)
     if (parent && parent.toLowerCase() === t.toLowerCase()) parent = folderNote(dirs.slice(0, -1).join('/'))
+
+    // "## Reactions" lists: how this NPC, place or quest reacts to PCs, items, magic, classes…
+    raw.reactions!.push(...reactionsInMarkdown(content, t, kind === 'npc' || kind === 'monster' ? 'creature' : kind === 'quest' ? 'quest' : 'wiki'))
 
     if (kind === 'npc' || kind === 'monster') {
       const lines: TextLine[] = content.split('\n').map((l) => {

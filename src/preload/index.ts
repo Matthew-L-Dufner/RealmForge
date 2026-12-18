@@ -25,6 +25,7 @@ const api: RealmForgeApi = {
     openFile: () => invoke('import:openFile'),
     readPath: (path) => invoke('import:readPath', path),
     openFolder: () => invoke('import:openFolder'),
+    folderFile: (id, path) => invoke('import:folderFile', id, path),
     apply: (bundle) => invoke('import:apply', bundle),
     saveBundle: (bundle) => invoke('import:saveBundle', bundle)
   },
@@ -119,6 +120,15 @@ const api: RealmForgeApi = {
     create: (input) => invoke('knowledge:create', input),
     update: (id, patch) => invoke('knowledge:update', id, patch),
     delete: (id) => invoke('knowledge:delete', id)
+  },
+  lore: {
+    list: () => invoke('lore:list'),
+    create: (input) => invoke('lore:create', input),
+    update: (id, patch) => invoke('lore:update', id, patch),
+    delete: (id) => invoke('lore:delete', id),
+    alerts: () => invoke('lore:alerts'),
+    raise: (alerts) => invoke('lore:raise', alerts),
+    dismiss: (ids) => invoke('lore:dismiss', ids)
   },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),

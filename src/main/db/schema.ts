@@ -2,6 +2,10 @@ import { sql } from 'drizzle-orm'
 import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { CalendarConfig } from '../../shared/calendar'
 import type {
+  Attitude,
+  LoreContext,
+  ReactionSourceKind,
+  ReactionTrigger,
   GameRules,
   SaveKind,
   OperationStatus,
@@ -627,4 +631,60 @@ export const partyKnowledge = sqliteTable(
     ...timestamps
   },
   (t) => [uniqueIndex('party_knowledge_entity_idx').on(t.campaignId, t.entityKind, t.entityId)]
+)
+
+/* ------------------------------ Phase 14 ------------------------------ */
+
+/**
+ * Lore reactions: a wiki page, NPC/monster or quest reacting to a character, an item, a kind of
+ * magic or a trait. `campaign_id` null = world content (like pins); set for reactions to one
+ * campaign's character and for those of a quest.
+ */
+export const loreReactions = sqliteTable(
+  'lore_reactions',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
+    sourceKind: text('source_kind').$type<ReactionSourceKind>().notNull(),
+    sourceId: text('source_id').notNull(),
+    trigger: text('trigger_kind').$type<ReactionTrigger>().notNull(),
+    targetRef: text('target_ref'),
+    target: text('target').notNull().default(''),
+    attitude: text('attitude').$type<Attitude>().notNull().default('other'),
+    reaction: text('reaction').notNull().default(''),
+    check: text('check_text').notNull().default(''),
+    muted: integer('muted', { mode: 'boolean' }).notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [
+    index('lore_reactions_source_idx').on(t.sourceKind, t.sourceId),
+    index('lore_reactions_campaign_idx').on(t.campaignId),
+    index('lore_reactions_target_idx').on(t.targetRef)
+  ]
+)
+
+/** Reactions that came up in play (the DM's Lore inbox). Campaign content, kept like the session log. */
+export const loreAlerts = sqliteTable(
+  'lore_alerts',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    reactionId: text('reaction_id')
+      .notNull()
+      .references(() => loreReactions.id, { onDelete: 'cascade' }),
+    characterId: text('character_id'),
+    context: text('context').$type<LoreContext>().notNull(),
+    detail: text('detail').notNull().default(''),
+    sessionId: text('session_id'),
+    gameTime: integer('game_time'),
+    dismissed: integer('dismissed', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
+  },
+  (t) => [index('lore_alerts_campaign_idx').on(t.campaignId, t.createdAt)]
 )

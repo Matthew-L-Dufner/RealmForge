@@ -9,6 +9,11 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  LoreAlertCreate,
+  LoreAlertRecord,
+  LoreReactionCreate,
+  LoreReactionPatch,
+  LoreReactionRecord,
   BackupInfo,
   BackupOverview,
   BackupSettings,
@@ -119,8 +124,10 @@ export interface IpcContract {
   'import:openFile': () => ImportFile | null
   /** Reads a dropped / known file path the same way. */
   'import:readPath': (path: string) => ImportFile
-  /** Picks a notes folder (Obsidian vault or any folder of .md files). */
+  /** Picks a folder to import (notes, documents, bundles, images): returns its listing (`kind: 'folder'`). */
   'import:openFolder': () => ImportFile | null
+  /** Reads one file of the folder listing `id` (only files that listing named). */
+  'import:folderFile': (id: string, path: string) => ImportFile
   /** Writes a reviewed bundle into the open world (and the active campaign for quests). */
   'import:apply': (bundle: ImportBundle) => BundleApplyResult
   /** Saves a bundle as .rforge.json (e.g. to share an analyzed document). */
@@ -235,6 +242,18 @@ export interface IpcContract {
   'knowledge:create': (input: KnowledgeCreate) => KnowledgeRecord
   'knowledge:update': (id: string, patch: KnowledgePatch) => KnowledgeRecord
   'knowledge:delete': (id: string) => void
+
+  /** Lore reactions: the world's plus the active campaign's own. */
+  'lore:list': () => LoreReactionRecord[]
+  'lore:create': (input: LoreReactionCreate) => LoreReactionRecord
+  'lore:update': (id: string, patch: LoreReactionPatch) => LoreReactionRecord
+  'lore:delete': (id: string) => void
+  /** The active campaign's Lore inbox, newest first. */
+  'lore:alerts': () => LoreAlertRecord[]
+  /** Records reactions that came up in play (with the live session and the clock). */
+  'lore:raise': (alerts: LoreAlertCreate[]) => LoreAlertRecord[]
+  /** Dismisses alerts; null = all of them. */
+  'lore:dismiss': (ids: string[] | null) => void
 
   'calendarEvents:list': () => CalendarEventRecord[]
   'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
@@ -352,8 +371,29 @@ export type ImportFile =
   | { kind: 'document'; fileName: string; blocks: DocBlock[] }
   /** PDF bytes: text is extracted in the renderer with pdf.js. */
   | { kind: 'pdf'; fileName: string; data: Uint8Array }
-  /** A folder of markdown notes (e.g. an Obsidian vault); turned into a bundle in the renderer. */
-  | { kind: 'notes'; fileName: string; notes: { path: string; text: string }[]; skipped: string[] }
+  /** An image (PNG/JPEG/WebP/GIF, checked by its header): becomes a map or a handout in the review. */
+  | { kind: 'image'; fileName: string; format: 'png' | 'jpg' | 'webp' | 'gif'; width: number; height: number; data: Uint8Array }
+  /**
+   * A chosen folder: its markdown notes (read now, so `[[links]]` resolve) and the other files it
+   * can import, read one at a time with `import:folderFile(id, path)`. Paths use `/` and are
+   * relative to the folder.
+   */
+  | { kind: 'folder'; id: string; fileName: string; notes: { path: string; text: string }[]; files: FolderFile[]; skipped: FolderSkip[] }
+
+export type FolderFileType = 'pdf' | 'docx' | 'text' | 'json' | 'image'
+
+/** A file of a chosen folder that the import can read. */
+export interface FolderFile {
+  path: string
+  type: FolderFileType
+  size: number
+}
+
+/** A file or folder the folder import left out, with the reason shown to the DM. */
+export interface FolderSkip {
+  path: string
+  reason: string
+}
 
 export interface AiStatus {
   hasKey: boolean
@@ -384,6 +424,7 @@ export interface RealmForgeApi {
     openFile(): Promise<ImportFile | null>
     readPath(path: string): Promise<ImportFile>
     openFolder(): Promise<ImportFile | null>
+    folderFile(id: string, path: string): Promise<ImportFile>
     apply(bundle: ImportBundle): Promise<BundleApplyResult>
     saveBundle(bundle: ImportBundle): Promise<boolean>
   }
@@ -472,6 +513,11 @@ export interface RealmForgeApi {
     usePortrait(id: string, kind: 'creature' | 'character', entityId: string): Promise<HandoutRecord>
   }
   knowledge: Crud<KnowledgeRecord, KnowledgeCreate, KnowledgePatch>
+  lore: Crud<LoreReactionRecord, LoreReactionCreate, LoreReactionPatch> & {
+    alerts(): Promise<LoreAlertRecord[]>
+    raise(alerts: LoreAlertCreate[]): Promise<LoreAlertRecord[]>
+    dismiss(ids: string[] | null): Promise<void>
+  }
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {

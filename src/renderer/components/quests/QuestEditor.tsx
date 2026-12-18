@@ -15,6 +15,8 @@ import { Button } from '../ui/button'
 import { Input, Label, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
 import { logToLiveSession } from '../../stores/sessionLogStore'
+import { loreMeet } from '../../stores/loreStore'
+import { ReactionsPanel } from '../lore/ReactionsPanel'
 
 export function QuestProgressBar({ stages, className }: { stages: QuestStage[]; className?: string }) {
   const { done, total } = questProgress(stages)
@@ -64,6 +66,7 @@ export function QuestEditor({ quest, compact = false }: { quest: QuestRecord; co
                   if (st === quest.status) return
                   set({ status: st })
                   logToLiveSession('quest', `${quest.title}: ${QUEST_META[st].label}`)
+                  if (st === 'active' || st === 'completed') loreMeet('quest', [{ kind: 'quest', id: quest.id }])
                 }}
                 className={cn(
                   'flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
@@ -178,6 +181,8 @@ export function QuestEditor({ quest, compact = false }: { quest: QuestRecord; co
       <Field label="Notes">
         <RichEditor key={quest.id} value={quest.notes} onChange={(notes) => set({ notes })} minHeight={compact ? 140 : 200} placeholder="Clues, hooks, branches… type [[ to link NPCs and places" />
       </Field>
+
+      <ReactionsPanel source={{ kind: 'quest', id: quest.id }} />
 
       <Backlinks entity={{ kind: 'quest', id: quest.id }} />
 

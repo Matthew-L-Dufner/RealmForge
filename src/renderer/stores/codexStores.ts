@@ -15,6 +15,9 @@ import type {
   KnowledgeCreate,
   KnowledgePatch,
   KnowledgeRecord,
+  LoreReactionCreate,
+  LoreReactionPatch,
+  LoreReactionRecord,
   SessionCreate,
   SessionPatch,
   SessionRecord,
@@ -67,6 +70,7 @@ export const useWiki = createCollectionStore<WikiPageRecord, WikiPageCreate, Wik
     unlinkPins(id)
     // Child pages were moved up a level by Main; reload to pick that up.
     void useWiki.getState().load()
+    void useReactions.getState().load()
   }
 })
 
@@ -77,6 +81,7 @@ export const useCreatures = createCollectionStore<CreatureRecord, CreatureCreate
   onRemoved: (id) => {
     unlinkPins(id)
     useQuests.setState((s) => ({ items: s.items.map((q) => (q.giverId === id ? { ...q, giverId: null } : q)) }))
+    void useReactions.getState().load()
   }
 })
 
@@ -85,7 +90,10 @@ export const useQuests = createCollectionStore<QuestRecord, QuestCreate, QuestPa
   campaignScoped: true,
   api: () => window.api.quests,
   sort: bySortOrder,
-  onRemoved: unlinkPins
+  onRemoved: (id) => {
+    unlinkPins(id)
+    void useReactions.getState().load()
+  }
 })
 
 /** Player characters of the active campaign. */
@@ -97,6 +105,7 @@ export const useParty = createCollectionStore<CharacterRecord, CharacterCreate, 
     unlinkPins(id)
     // Main returns a deleted character's items to the party stash.
     useLoot.setState((s) => ({ items: s.items.map((i) => (i.ownerId === id ? { ...i, ownerId: null, attuned: false } : i)) }))
+    void useReactions.getState().load()
   }
 })
 
@@ -219,6 +228,15 @@ export const useKnowledge = createCollectionStore<KnowledgeRecord, KnowledgeCrea
   sort: (a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
 })
 
+/**
+ * Lore reactions: the world's plus the campaign's own (to its PCs, on its quests). Not part of
+ * the campaign's timeline, so they stay editable in the past view.
+ */
+export const useReactions = createCollectionStore<LoreReactionRecord, LoreReactionCreate, LoreReactionPatch>({
+  api: () => window.api.lore,
+  sort: bySortOrder
+})
+
 const ALL = [
   useWiki,
   useCreatures,
@@ -232,7 +250,8 @@ const ALL = [
   useSessions,
   useTrackers,
   useOperations,
-  useKnowledge
+  useKnowledge,
+  useReactions
 ] as const
 
 export async function loadCodex(): Promise<void> {
