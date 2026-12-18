@@ -14,6 +14,7 @@ import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
 import { PartyKnows } from '../playerView/PartyKnows'
+import { ReactionsPanel } from '../lore/ReactionsPanel'
 import { ShowToPlayers } from '../playerView/ShowToPlayers'
 import { Button } from '../ui/button'
 import { Input, NativeSelect, Textarea } from '../ui/input'
@@ -244,6 +245,8 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
       )}
 
       <PartyKnows target={{ kind: 'creature', id: creature.id }} person={creature.kind === 'npc'} />
+
+      <ReactionsPanel source={{ kind: 'creature', id: creature.id }} />
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <span className="flex-1 text-[11px] text-muted-foreground">Shared by every campaign in this world · saves automatically</span>

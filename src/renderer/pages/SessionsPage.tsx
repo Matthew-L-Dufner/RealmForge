@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   ScrollText,
+  Sparkles,
   Square,
   Star,
   Swords,
@@ -39,7 +40,8 @@ const KIND_META: Record<LogKind, { icon: LucideIcon; color: string; label: strin
   quest: { icon: ScrollText, color: 'text-sky-300', label: 'Quest' },
   loot: { icon: Coins, color: 'text-emerald-300', label: 'Loot' },
   time: { icon: Clock, color: 'text-violet-300', label: 'Time' },
-  roll: { icon: Dices, color: 'text-orange-300', label: 'Roll' }
+  roll: { icon: Dices, color: 'text-orange-300', label: 'Roll' },
+  lore: { icon: Sparkles, color: 'text-fuchsia-300', label: 'Lore' }
 }
 
 export function SessionsPage() {

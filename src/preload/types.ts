@@ -9,6 +9,11 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  LoreAlertCreate,
+  LoreAlertRecord,
+  LoreReactionCreate,
+  LoreReactionPatch,
+  LoreReactionRecord,
   BackupInfo,
   BackupOverview,
   BackupSettings,
@@ -237,6 +242,18 @@ export interface IpcContract {
   'knowledge:create': (input: KnowledgeCreate) => KnowledgeRecord
   'knowledge:update': (id: string, patch: KnowledgePatch) => KnowledgeRecord
   'knowledge:delete': (id: string) => void
+
+  /** Lore reactions: the world's plus the active campaign's own. */
+  'lore:list': () => LoreReactionRecord[]
+  'lore:create': (input: LoreReactionCreate) => LoreReactionRecord
+  'lore:update': (id: string, patch: LoreReactionPatch) => LoreReactionRecord
+  'lore:delete': (id: string) => void
+  /** The active campaign's Lore inbox, newest first. */
+  'lore:alerts': () => LoreAlertRecord[]
+  /** Records reactions that came up in play (with the live session and the clock). */
+  'lore:raise': (alerts: LoreAlertCreate[]) => LoreAlertRecord[]
+  /** Dismisses alerts; null = all of them. */
+  'lore:dismiss': (ids: string[] | null) => void
 
   'calendarEvents:list': () => CalendarEventRecord[]
   'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
@@ -496,6 +513,11 @@ export interface RealmForgeApi {
     usePortrait(id: string, kind: 'creature' | 'character', entityId: string): Promise<HandoutRecord>
   }
   knowledge: Crud<KnowledgeRecord, KnowledgeCreate, KnowledgePatch>
+  lore: Crud<LoreReactionRecord, LoreReactionCreate, LoreReactionPatch> & {
+    alerts(): Promise<LoreAlertRecord[]>
+    raise(alerts: LoreAlertCreate[]): Promise<LoreAlertRecord[]>
+    dismiss(ids: string[] | null): Promise<void>
+  }
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {

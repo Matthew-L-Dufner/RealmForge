@@ -3,6 +3,7 @@ import { rulesEdition, type CampaignInfo, type CampaignPatch, type RecentWorld, 
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { flushCodex, loadCodex, resetCodex } from './codexStores'
+import { useLore } from './loreStore'
 import { useMaps } from './mapStore'
 import { usePlayerView } from './playerViewStore'
 import { useSessionLog } from './sessionLogStore'
@@ -75,12 +76,16 @@ export const useWorld = create<WorldState>((set, get) => {
       useMapState.getState().reset()
       usePlayerView.getState().reset()
       useSessionLog.getState().reset()
-      await Promise.all([useMaps.getState().load(), loadCodex()])
+      useLore.getState().reset()
+      await Promise.all([useMaps.getState().load(), loadCodex(), useLore.getState().load()])
+      // Alerts dedupe against the history just loaded, so the watcher waits for it.
+      useLore.setState({ ready: true })
     } else {
       useMaps.getState().reset()
       useMapState.getState().reset()
       usePlayerView.getState().reset()
       useSessionLog.getState().reset()
+      useLore.getState().reset()
       resetCodex()
     }
   }

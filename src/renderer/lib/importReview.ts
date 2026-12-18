@@ -13,11 +13,13 @@ import {
   type BundleCreature,
   type BundleMap,
   type BundleQuest,
+  type BundleReaction,
   type BundleTable,
   type BundleWikiPage,
   type ImportBundle
 } from '@shared/importBundle'
 import type { AnalysisNote } from './docAnalyzer'
+import { ATTITUDE_LABELS, TRIGGER_LABELS } from './lore'
 
 export const REVIEW_KINDS = [
   'location',
@@ -33,7 +35,8 @@ export const REVIEW_KINDS = [
   'pc',
   'encounter',
   'event',
-  'handout'
+  'handout',
+  'reaction'
 ] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
@@ -51,11 +54,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   pc: 'Player character',
   encounter: 'Encounter',
   event: 'Calendar event',
-  handout: 'Handout'
+  handout: 'Handout',
+  reaction: 'Lore reaction'
 }
 
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
-const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout']
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction']
 
 const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 
@@ -103,6 +107,8 @@ export interface ReviewItem {
     encounter?: BundleEncounter
     event?: BundleEvent
     handout?: BundleHandout
+    /** A lore reaction: the row's name is its source (the NPC, page or quest that reacts), its text the reaction. */
+    reaction?: BundleReaction
   }
 }
 
@@ -136,7 +142,8 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...bundle.characters.map((c) => row('pc', c.name, c.notes, !!existing.character?.has(norm(c.name)), { character: c })),
     ...bundle.encounters.map((e) => row('encounter', e.name, e.notes, !!existing.encounter?.has(norm(e.name)), { encounter: e })),
     ...bundle.events.map((e) => row('event', e.title, e.notes, false, { event: e })),
-    ...bundle.handouts.map((h) => row('handout', h.title, h.text, false, { handout: h }))
+    ...bundle.handouts.map((h) => row('handout', h.title, h.text, false, { handout: h })),
+    ...(bundle.reactions ?? []).map((r) => row('reaction', r.source, r.reaction, false, { reaction: r }))
   ]
 }
 
@@ -149,10 +156,16 @@ const firstLine = (text: string) => {
 /** Builds the bundle to import from the checked rows. */
 export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   const out = emptyBundle(name)
+  // Reactions follow their source when the DM renames its row.
+  const renamed = new Map<string, string>()
+  for (const it of items) {
+    const original = it.source.creature?.name ?? it.source.wiki?.title ?? it.source.quest?.title
+    if (it.include && original && it.name.trim() && original.trim().toLowerCase() !== it.name.trim().toLowerCase()) renamed.set(original.trim().toLowerCase(), it.name.trim())
+  }
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map, character, encounter, event, handout } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
@@ -215,6 +228,9 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
         if (handout) out.handouts.push({ ...handout, title, text: it.text })
         else if (map && 'dataUrl' in map.image) out.handouts.push({ ...handoutFromImage(title, map.image.dataUrl), text: it.text })
         break
+      case 'reaction':
+        if (reaction) out.reactions.push({ ...reaction, source: renamed.get(title.toLowerCase()) ?? title, reaction: it.text })
+        break
     }
   }
   return out
@@ -239,6 +255,10 @@ export function reviewSummary(it: ReviewItem): string {
   }
   if (it.kind === 'encounter' && encounter) return encounter.creatures.map((g) => (g.count > 1 ? `${g.count} × ${g.name}` : g.name)).join(', ')
   if (it.kind === 'event' && event) return `${event.day} ${event.month}${event.year !== null ? ` ${event.year}` : ''}${event.yearly ? ' · every year' : ''}`
+  if (it.kind === 'reaction' && it.source.reaction) {
+    const r = it.source.reaction
+    return [`${ATTITUDE_LABELS[r.attitude]} · ${TRIGGER_LABELS[r.trigger].label.replace(/^(A|An) /, '').toLowerCase()}: ${r.target}`, r.check].filter(Boolean).join(' · ')
+  }
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')

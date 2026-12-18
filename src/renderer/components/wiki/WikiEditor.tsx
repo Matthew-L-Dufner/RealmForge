@@ -11,6 +11,7 @@ import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { EntityPicker } from '../codex/EntityPicker'
 import { RichEditor } from '../editor/RichEditor'
 import { PartyKnows } from '../playerView/PartyKnows'
+import { ReactionsPanel } from '../lore/ReactionsPanel'
 import { ShowToPlayers } from '../playerView/ShowToPlayers'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -103,6 +104,8 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
       </Field>
 
       <PartyKnows target={{ kind: 'wiki', id: page.id }} />
+
+      <ReactionsPanel source={{ kind: 'wiki', id: page.id }} />
 
       <Backlinks entity={{ kind: 'wiki', id: page.id }} />
 

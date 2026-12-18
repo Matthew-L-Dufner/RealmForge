@@ -97,7 +97,9 @@ export function combineParts(parts: FolderPart[]): ReviewItem[] {
   let n = 0
   for (const part of parts) {
     for (const it of part.items) {
-      const key = `${nameSpace(it.kind)}:${it.name.trim().toLowerCase()}`
+      // Reactions repeat only with the same source, trigger and target.
+      const r = it.kind === 'reaction' ? it.source.reaction : undefined
+      const key = `${nameSpace(it.kind)}:${it.name.trim().toLowerCase()}${r ? `|${r.trigger}|${r.target.trim().toLowerCase()}` : ''}`
       const file = it.file ?? part.file
       const first = it.name.trim() ? seen.get(key) : undefined
       const row: ReviewItem = { ...it, uid: `r${++n}`, file, fromDocument: part.fromDocument ?? it.fromDocument }

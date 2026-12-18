@@ -707,6 +707,85 @@ type HandoutEditable = 'title' | 'kind' | 'text' | 'notes' | 'campaignId' | 'sor
 export type HandoutCreate = Pick<HandoutRecord, 'title' | 'kind'> & Partial<Pick<HandoutRecord, HandoutEditable>>
 export type HandoutPatch = Partial<Pick<HandoutRecord, HandoutEditable>>
 
+/* ----------------------------- Lore reactions ----------------------------- */
+
+/** What can react: a wiki page (location, faction, shop, lore, item), an NPC or monster, or a quest. */
+export const REACTION_SOURCES = ['wiki', 'creature', 'quest'] as const
+export type ReactionSourceKind = (typeof REACTION_SOURCES)[number]
+
+/**
+ * What a reaction is to: a particular player character, an item someone carries, a spell, a school
+ * of magic or a damage type their spells use, their class, their species, or any other trait
+ * (matched in the character's name, classes, species and notes).
+ */
+export const REACTION_TRIGGERS = ['character', 'item', 'spell', 'school', 'damage', 'class', 'species', 'trait'] as const
+export type ReactionTrigger = (typeof REACTION_TRIGGERS)[number]
+
+export const ATTITUDES = ['friendly', 'wary', 'hostile', 'afraid', 'curious', 'other'] as const
+export type Attitude = (typeof ATTITUDES)[number]
+
+/**
+ * A lore reaction: "Brother Aldous recognises the holy symbol of Bane and refuses to help its
+ * bearer." World content unless it is about one campaign's character or comes from a quest
+ * (then `campaignId` is set, like campaign pins). Not part of campaign snapshots.
+ */
+export interface LoreReactionRecord {
+  id: string
+  worldId: string
+  /** null = every campaign in the world. */
+  campaignId: string | null
+  sourceKind: ReactionSourceKind
+  sourceId: string
+  trigger: ReactionTrigger
+  /**
+   * The character id (`character`), an item wiki page id or compendium item id (`item`), or a
+   * compendium spell id (`spell`); null when only `target` is matched.
+   */
+  targetRef: string | null
+  /** What to look for and show: an item or spell name, school, damage type, class, species or trait. */
+  target: string
+  attitude: Attitude
+  /** The reaction, in a line or two. */
+  reaction: string
+  /** Optional check, e.g. "DC 15 Insight to notice the glare". */
+  check: string
+  /** No alerts while muted. */
+  muted: boolean
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+type ReactionEditable = 'trigger' | 'targetRef' | 'target' | 'attitude' | 'reaction' | 'check' | 'muted' | 'sortOrder'
+export type LoreReactionCreate = Pick<LoreReactionRecord, 'sourceKind' | 'sourceId' | 'trigger' | 'target'> & Partial<Pick<LoreReactionRecord, ReactionEditable>>
+export type LoreReactionPatch = Partial<Pick<LoreReactionRecord, ReactionEditable>>
+
+/**
+ * Where a reaction came up: the party met the source (in combat, near it on the map, at its shop,
+ * on its page during a live session, or as a quest moved on), or a character cast a spell near it.
+ */
+export const LORE_CONTEXTS = ['combat', 'cast', 'map', 'shop', 'quest'] as const
+export type LoreContext = (typeof LORE_CONTEXTS)[number]
+
+/** A reaction that came up in play: the DM's Lore inbox (campaign content, like the session log). */
+export interface LoreAlertRecord {
+  id: string
+  campaignId: string
+  reactionId: string
+  /** The character it came up for; null = the party (an item in the stash). */
+  characterId: string | null
+  context: LoreContext
+  /** What matched, e.g. "carries Holy Symbol of Bane" or "cast Animate Dead". */
+  detail: string
+  /** Live session at the time, if any. */
+  sessionId: string | null
+  gameTime: number | null
+  dismissed: boolean
+  createdAt: number
+}
+
+export type LoreAlertCreate = Pick<LoreAlertRecord, 'reactionId' | 'characterId' | 'context' | 'detail'>
+
 /* ---------------------------- Party knowledge ---------------------------- */
 
 /** World entries the party can know about: wiki pages (places, factions, lore…) and NPCs. */
@@ -781,7 +860,7 @@ type SessionEditable = 'number' | 'title' | 'status' | 'playedOn' | 'prep' | 're
 export type SessionCreate = Partial<Pick<SessionRecord, SessionEditable>>
 export type SessionPatch = Partial<Pick<SessionRecord, SessionEditable>>
 
-export const LOG_KINDS = ['note', 'combat', 'xp', 'quest', 'loot', 'time', 'roll'] as const
+export const LOG_KINDS = ['note', 'combat', 'xp', 'quest', 'loot', 'time', 'roll', 'lore'] as const
 export type LogKind = (typeof LOG_KINDS)[number]
 
 export interface SessionLogRecord {

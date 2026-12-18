@@ -54,7 +54,8 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   pc: Shield,
   encounter: Swords,
   event: CalendarDays,
-  handout: FileImage
+  handout: FileImage,
+  reaction: Sparkles
 }
 
 /** Import from PDF/Word documents and RealmForge bundles, with a review step before anything is saved. */
@@ -555,7 +556,8 @@ function DoneStage() {
     [c.characters, 'player character'],
     [c.encounters, 'encounter'],
     [c.events, 'calendar event'],
-    [c.handouts, 'handout']
+    [c.handouts, 'handout'],
+    [c.reactions, 'lore reaction']
   ] as const
   return (
     <>

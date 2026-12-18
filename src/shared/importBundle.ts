@@ -2,8 +2,8 @@
  * The RealmForge import bundle (`.rforge.json`): one JSON file holding wiki pages, NPCs and
  * monsters (with stat blocks), quests, random tables and maps (with pins and zones).
  *
- * Campaign content (quests, player characters, encounters, calendar events) needs an open
- * campaign; the rest is world content.
+ * Campaign content (quests, player characters, encounters, calendar events, lore reactions
+ * to PCs or on quests) needs an open campaign; the rest is world content.
  *
  * Every import path produces this shape: a bundle written by Claude in a chat, the offline
  * PDF/DOCX analyzer and the optional Claude API analysis. `normalizeBundle()` is the single
@@ -23,8 +23,8 @@ import {
   emptyStatBlock,
   emptyStatBlock35Lines
 } from './statblock'
-import { PIN_CATEGORIES, QUEST_STATUSES, WIKI_TYPES, emptyRoleplay } from './domain'
-import type { Coins, GridType, PinCategory, QuestStatus, Roleplay, WikiType } from './domain'
+import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
+import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
 
 export const BUNDLE_FORMAT = 'realmforge'
@@ -200,6 +200,23 @@ export interface BundleHandout {
   campaignOnly: boolean
 }
 
+/**
+ * A lore reaction: how an NPC, wiki page (place, faction…) or quest reacts to a PC, an item, a
+ * spell, a school of magic, a damage type, a class, a species or a trait.
+ */
+export interface BundleReaction {
+  /** Name of the NPC, wiki page or quest that reacts. */
+  source: string
+  /** Narrows the lookup; null = an NPC of that name, else a wiki page, else a quest. */
+  sourceKind: ReactionSourceKind | null
+  trigger: ReactionTrigger
+  /** The PC's name, or the item, spell, school, damage type, class, species or trait. */
+  target: string
+  attitude: Attitude
+  reaction: string
+  check: string
+}
+
 export interface ImportBundle {
   format: typeof BUNDLE_FORMAT
   version: typeof BUNDLE_VERSION
@@ -214,6 +231,7 @@ export interface ImportBundle {
   encounters: BundleEncounter[]
   events: BundleEvent[]
   handouts: BundleHandout[]
+  reactions: BundleReaction[]
 }
 
 export function emptyBundle(name = ''): ImportBundle {
@@ -229,7 +247,8 @@ export function emptyBundle(name = ''): ImportBundle {
     characters: [],
     encounters: [],
     events: [],
-    handouts: []
+    handouts: [],
+    reactions: []
   }
 }
 
@@ -247,6 +266,7 @@ export interface BundleApplyResult {
     encounters: number
     events: number
     handouts: number
+    reactions: number
   }
   /** Linkable entries created, in bundle order (wiki, creatures, quests, tables, maps, characters, encounters). */
   created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map' | 'character' | 'encounter'; id: string }[]
@@ -683,7 +703,132 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     })
   }
 
+  // Reactions: top level, or as "loreReactions" on the NPC, wiki page or quest that reacts
+  // (a stat block's "reactions" are its reaction actions).
+  const nested = (list: unknown[], kind: ReactionSourceKind, nameKey: 'name' | 'title') =>
+    list.filter(isObj).flatMap((e) => arr(e.loreReactions).map((r) => (isObj(r) ? { source: str(e[nameKey] ?? e.name ?? e.title, 200), sourceKind: kind, ...r } : r)))
+  const reactionSources = [
+    ...arr(raw.reactions ?? raw.loreReactions),
+    ...nested([...arr(raw.npcs), ...arr(raw.monsters), ...arr(raw.creatures)], 'creature', 'name'),
+    ...nested(wikiSources, 'wiki', 'title'),
+    ...nested(arr(raw.quests), 'quest', 'title')
+  ]
+  for (const r of reactionSources) {
+    const reaction = normalizeReaction(r)
+    if (typeof reaction === 'string') warnings.push(reaction)
+    else bundle.reactions.push(reaction)
+  }
+  bundle.reactions.splice(2000)
+
   return { bundle, warnings }
+}
+
+const TRIGGER_ALIASES: Record<string, ReactionTrigger> = {
+  pc: 'character', player: 'character', 'player-character': 'character', character: 'character',
+  item: 'item', object: 'item', 'magic-item': 'item',
+  spell: 'spell',
+  school: 'school', 'magic-school': 'school', 'school-of-magic': 'school',
+  damage: 'damage', 'damage-type': 'damage', energy: 'damage', descriptor: 'damage',
+  class: 'class',
+  species: 'species', race: 'species', ancestry: 'species', lineage: 'species',
+  trait: 'trait', background: 'trait', feature: 'trait', feat: 'trait', faction: 'trait', deity: 'trait'
+}
+const ATTITUDE_ALIASES: Record<string, Attitude> = { fearful: 'afraid', scared: 'afraid', suspicious: 'wary', neutral: 'other', interested: 'curious', helpful: 'friendly', angry: 'hostile' }
+
+/** One reaction from bundle JSON, or a warning. */
+function normalizeReaction(r: unknown): BundleReaction | string {
+  if (!isObj(r)) return 'Skipped a lore reaction that is not an object.'
+  const source = str(r.source ?? r.who ?? r.from, 200)
+  const triggerText = str(r.trigger ?? r.to ?? r.type, 40).toLowerCase().replace(/[\s_]+/g, '-')
+  const trigger: ReactionTrigger | undefined = TRIGGER_ALIASES[triggerText] ?? REACTION_TRIGGERS.find((t) => t === triggerText)
+  const target = str(r.target ?? r.what ?? r.name, 200)
+  if (!source) return 'Skipped a lore reaction without a source (the NPC, page or quest that reacts).'
+  if (!trigger) return `Skipped a lore reaction of "${source}": unknown trigger "${triggerText || '(none)'}" (use ${REACTION_TRIGGERS.join(', ')}).`
+  if (!target) return `Skipped a lore reaction of "${source}" without a target.`
+  const kindText = str(r.sourceKind, 20).toLowerCase()
+  const sourceKind = kindText === 'npc' || kindText === 'monster' ? 'creature' : (REACTION_SOURCES as readonly string[]).includes(kindText) ? (kindText as ReactionSourceKind) : null
+  const attitudeText = str(r.attitude, 20).toLowerCase()
+  return {
+    source,
+    sourceKind,
+    trigger,
+    target,
+    attitude: ATTITUDE_ALIASES[attitudeText] ?? oneOf(attitudeText, ATTITUDES, 'other'),
+    reaction: str(r.reaction ?? r.text ?? r.description, 2000),
+    check: str(r.check ?? r.dc, 200)
+  }
+}
+
+const SCHOOLS = ['abjuration', 'conjuration', 'divination', 'enchantment', 'evocation', 'illusion', 'necromancy', 'transmutation']
+const DAMAGE_WORDS = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder', 'electricity', 'sonic']
+const CLASS_WORDS = ['artificer', 'barbarian', 'bard', 'cleric', 'druid', 'fighter', 'monk', 'paladin', 'ranger', 'rogue', 'sorcerer', 'warlock', 'wizard']
+const SPECIES_WORDS: Record<string, string> = {
+  elves: 'Elf', dwarves: 'Dwarf', halflings: 'Halfling', humans: 'Human', gnomes: 'Gnome', tieflings: 'Tiefling', dragonborn: 'Dragonborn',
+  orcs: 'Orc', 'half-orcs': 'Half-Orc', 'half-elves': 'Half-Elf', goliaths: 'Goliath', aasimar: 'Aasimar', drow: 'Drow', genasi: 'Genasi'
+}
+const singular = (w: string) => w.replace(/ves$/i, 'f').replace(/s$/i, '')
+const cap = (w: string) => w.replace(/(^|[\s-])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase())
+
+/**
+ * One line of a "Reactions" list in a note → a raw reaction for `normalizeBundle`, e.g.
+ * "- Hostile to Paladins: refuses to talk (DC 15 Persuasion)", "- Wary of the item Holy Symbol of
+ * Bane: calls the guard", "- Afraid of fire magic: flees", "- Friendly to Mira: …" (a PC).
+ * Returns null for lines that don't read as a reaction.
+ */
+export function parseReactionLine(line: string, source: string, sourceKind: ReactionSourceKind): Record<string, string> | null {
+  const m = /^\s*(?:[-*+]|\d+[.)])\s+(?:\*\*)?(friendly|wary|hostile|afraid|curious|fearful|suspicious|neutral|reacts?)(?:\*\*)?\s+(?:to(?:wards?)?|of|about|at|toward)\s+(.+?)\s*(?::|\s[—–-]\s)\s*(.*)$/i.exec(line)
+  if (!m) return null
+  const attitude = m[1]!.toLowerCase().replace(/^reacts?$/, 'other')
+  let target = m[2]!.replace(/\*+/g, '').replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '$1').trim()
+  let reaction = m[3]!.trim()
+  let check = ''
+  const dc = /\s*(?:\(\s*(DC\s*\d+[^)]*)\)|(?:Check|DC check):\s*(.+))\s*$/i.exec(reaction)
+  if (dc) {
+    check = (dc[1] ?? dc[2] ?? '').trim()
+    reaction = reaction.slice(0, dc.index).trim()
+  }
+  let trigger = ''
+  const explicit = /^(?:the\s+|a\s+|an\s+)?(pc|player character|character|item|spell|school|damage(?:\s+type)?|class|species|race|trait|background|faction|deity)\s+(?:of\s+)?(.+)$/i.exec(target)
+  if (explicit) {
+    trigger = explicit[1]!.toLowerCase()
+    target = explicit[2]!.trim()
+  } else {
+    const lower = target.toLowerCase()
+    const magic = /^(.+?)\s+(magic|spells|damage)$/i.exec(target)
+    const word = (magic ? magic[1]! : target).toLowerCase()
+    if (SCHOOLS.includes(word)) {
+      trigger = 'school'
+      target = cap(word)
+    } else if (DAMAGE_WORDS.includes(word)) {
+      trigger = 'damage'
+      target = word
+    } else if (CLASS_WORDS.includes(singular(lower)) || CLASS_WORDS.includes(lower)) {
+      trigger = 'class'
+      target = cap(CLASS_WORDS.includes(lower) ? lower : singular(lower))
+    } else if (SPECIES_WORDS[lower] || Object.values(SPECIES_WORDS).some((v) => v.toLowerCase() === lower)) {
+      trigger = 'species'
+      target = SPECIES_WORDS[lower] ?? cap(lower)
+    } else trigger = 'trait'
+  }
+  return { source, sourceKind, trigger, target, attitude, reaction, check }
+}
+
+/** Reactions listed under a "Reactions" / "Lore reactions" heading of a note's markdown. */
+export function reactionsInMarkdown(md: string, source: string, sourceKind: ReactionSourceKind): Record<string, string>[] {
+  const out: Record<string, string>[] = []
+  let level = 0
+  for (const line of md.split('\n')) {
+    const h = /^(#{1,6})\s+(.*)$/.exec(line.trim())
+    if (h) {
+      if (level && h[1]!.length <= level) level = 0
+      if (/^(lore\s+)?reactions?$/i.test(h[2]!.replace(/[*_]/g, '').trim())) level = h[1]!.length
+      continue
+    }
+    if (!level) continue
+    const r = parseReactionLine(line, source, sourceKind)
+    if (r) out.push(r)
+  }
+  return out
 }
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -811,6 +956,8 @@ export function mergeBundles(name: string, parts: ImportBundle[]): ImportBundle 
     for (const e of p.encounters) if (!out.encounters.some((x) => key(x.name) === key(e.name))) out.encounters.push(e)
     out.events.push(...p.events)
     out.handouts.push(...p.handouts)
+    const rkey = (r: BundleReaction) => `${key(r.source)}|${r.trigger}|${key(r.target)}`
+    for (const r of p.reactions ?? []) if (!out.reactions.some((x) => rkey(x) === rkey(r))) out.reactions.push(r)
   }
   return out
 }
@@ -825,6 +972,7 @@ export function bundleItemCount(b: ImportBundle): number {
     b.characters.length +
     b.encounters.length +
     b.events.length +
-    b.handouts.length
+    b.handouts.length +
+    b.reactions.length
   )
 }

@@ -121,6 +121,15 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('knowledge:update', id, patch),
     delete: (id) => invoke('knowledge:delete', id)
   },
+  lore: {
+    list: () => invoke('lore:list'),
+    create: (input) => invoke('lore:create', input),
+    update: (id, patch) => invoke('lore:update', id, patch),
+    delete: (id) => invoke('lore:delete', id),
+    alerts: () => invoke('lore:alerts'),
+    raise: (alerts) => invoke('lore:raise', alerts),
+    dismiss: (ids) => invoke('lore:dismiss', ids)
+  },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),
     create: (input) => invoke('calendarEvents:create', input),

@@ -24,6 +24,8 @@ import {
   creatures,
   encounters,
   entityLinks,
+  loreAlerts,
+  loreReactions,
   lootItems,
   mapPins,
   mapStates,
@@ -300,6 +302,16 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
     .set({ stashCoins: snap.stashCoins, gameTime: snap.gameTime, updatedAt: Date.now() })
     .where(eq(campaigns.id, campaignId))
     .run()
+
+  // Lore reactions aren't part of snapshots: drop those on quests or PCs the state doesn't have.
+  const questIds = new Set(snap.quests.map((q) => q.id))
+  for (const r of db.select().from(loreReactions).where(eq(loreReactions.campaignId, campaignId)).all()) {
+    const gone = (r.sourceKind === 'quest' && !questIds.has(r.sourceId)) || (r.trigger === 'character' && !(r.targetRef && charIds.has(r.targetRef)))
+    if (gone) db.delete(loreReactions).where(eq(loreReactions.id, r.id)).run()
+  }
+  for (const a of db.select().from(loreAlerts).where(eq(loreAlerts.campaignId, campaignId)).all()) {
+    if (a.characterId && !charIds.has(a.characterId)) db.update(loreAlerts).set({ characterId: null }).where(eq(loreAlerts.id, a.id)).run()
+  }
 }
 
 export function insertSave(

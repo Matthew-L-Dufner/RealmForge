@@ -11,6 +11,7 @@ import { useActiveCampaign } from '../../stores/worldStore'
 import { spellRulesFor, withAutoSlots } from '@shared/spellcasting'
 import { SpellcastingEditor } from './Spellcasting'
 import { Backlinks } from '../codex/Backlinks'
+import { CharacterReactions } from '../lore/ReactionsPanel'
 import { DeleteButton, Field, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
 import { Button } from '../ui/button'
@@ -141,6 +142,8 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
       <Field label="Notes">
         <RichEditor key={pc.id} value={pc.notes} onChange={(notes) => set({ notes })} minHeight={compact ? 120 : 180} placeholder="Backstory hooks, goals, items to watch… type [[ to link" />
       </Field>
+
+      <CharacterReactions pc={pc} />
 
       <Backlinks entity={{ kind: 'character', id: pc.id }} />
 

@@ -85,6 +85,13 @@
       "when": 1797525280788,
       "tag": "0011_phase12_xp_shares",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797609041831,
+      "tag": "0012_phase14_lore_reactions",
+      "breakpoints": true
     }
   ]
 }

@@ -82,6 +82,14 @@ const ENTRY_SHAPES = `{
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
     "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
     "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ]   // SRD names are matched to the compendium
+  } ],
+  "reactions": [ {                                  // lore reactions: the DM is notified when the two meet in play
+    "source": "<exact name of the NPC, wiki page (place, faction…) or quest that reacts>",
+    "sourceKind": "creature" | "wiki" | "quest" or null,
+    "trigger": "character" | "item" | "spell" | "school" | "damage" | "class" | "species" | "trait",
+    "target": "<the PC's name, or e.g. Holy Symbol of Bane, Animate Dead, Necromancy, fire, Paladin, Tiefling, Zhentarim>",
+    "attitude": "friendly" | "wary" | "hostile" | "afraid" | "curious" | "other",
+    "reaction": "<what they do, in a line or two>", "check": "<optional, e.g. DC 15 Persuasion to calm them>"
   } ]
 }`
 
@@ -94,6 +102,7 @@ Rules for the bundle:
 - Cross-reference by exact names: quest "giver", wiki "parent", pin "link", zone "table" and [[Name]] links in text.
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
+- When an NPC, place, faction or quest would react to a player character, an item they carry (a holy symbol, a stolen sword), magic they use (a spell, a school such as Necromancy, a damage type such as fire), their class, species or a trait (a background, a faction, a deity), add a lore reaction: RealmForge notifies me when the two meet in play.
 
 ${CONVENTIONS}
 
@@ -112,6 +121,7 @@ Extract every distinct, reusable entry the text describes:
 - encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
 - wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore.
+- reactions: how an NPC, place, faction or quest reacts to a kind of character or what they carry or cast, when the text says so ("the priests attack anyone bearing the symbol of Bane", "the dryad flees from fire", "elves are refused entry"). "source" is the exact name of the NPC, wiki entry or quest; "trigger" is item, spell, school (of magic), damage (type), class, species or trait; "target" is what they react to; "check" a DC the text gives.
 
 Rules:
 - Use exact names from the text. Do not invent entries or facts; omit what isn't there.
@@ -197,5 +207,16 @@ export const ANALYSIS_JSON_SCHEMA = obj({
   ),
   tables: list(obj({ name: S, dice: S, folder: S, description: S, entries: list(obj({ text: S, weight: I })) })),
   encounters: list(obj({ name: S, notes: S, creatures: list(obj({ name: S, count: I })) })),
-  events: list(obj({ title: S, year: NI, month: S, day: I, yearly: { type: 'boolean' }, notes: S }))
+  events: list(obj({ title: S, year: NI, month: S, day: I, yearly: { type: 'boolean' }, notes: S })),
+  reactions: list(
+    obj({
+      source: S,
+      sourceKind: { anyOf: [enumOf(['creature', 'wiki', 'quest']), { type: 'null' }] },
+      trigger: enumOf(['item', 'spell', 'school', 'damage', 'class', 'species', 'trait']),
+      target: S,
+      attitude: enumOf(['friendly', 'wary', 'hostile', 'afraid', 'curious', 'other']),
+      reaction: S,
+      check: S
+    })
+  )
 })

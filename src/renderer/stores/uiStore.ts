@@ -17,6 +17,8 @@ export type DrawerState =
   | { kind: 'tracker'; trackerId: string }
   /** Shop counter: buy, sell and haggle at a shop wiki page. */
   | { kind: 'shop'; shopId: string }
+  /** Lore inbox: reactions that came up in play. */
+  | { kind: 'lore' }
   /** A wiki page / NPC / quest / PC opened over the current page (e.g. from a [[link]]). */
   | { kind: 'entity'; ref: EntityRef }
   | null
@@ -46,6 +48,7 @@ interface UiState {
   toggleTables(): void
   togglePlayerView(): void
   toggleReference(): void
+  toggleLore(): void
   /** Edition shown in the quick reference (remembered). */
   rulesEdition: QuickRefEdition
   setRulesEdition(e: QuickRefEdition): void
@@ -86,6 +89,7 @@ export const useUi = create<UiState>((set, get) => ({
   toggleTables: () => set({ drawer: get().drawer?.kind === 'tables' ? null : { kind: 'tables' } }),
   togglePlayerView: () => set({ drawer: get().drawer?.kind === 'playerView' ? null : { kind: 'playerView' } }),
   toggleReference: () => set({ drawer: get().drawer?.kind === 'reference' ? null : { kind: 'reference' } }),
+  toggleLore: () => set({ drawer: get().drawer?.kind === 'lore' ? null : { kind: 'lore' } }),
   rulesEdition: ((v): QuickRefEdition => (v === '2014' || v === 'both' || v === '3.5e' ? v : '2024'))(localStorage.getItem('rf.rulesEdition')),
   setRulesEdition: (rulesEdition) => {
     localStorage.setItem('rf.rulesEdition', rulesEdition)
