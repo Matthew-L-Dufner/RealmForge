@@ -126,6 +126,15 @@ describe('rules document recognizer', () => {
     for (const k of running) expect(rules.filter((r) => r.kind === k)).toHaveLength(1)
   })
 
+  it('names an unlabelled dim-light trait from its sentence, in linear time on hostile text', () => {
+    const plain = houseRulesFromBlocks([H('Table Rules'), P('- Twilight Sight replaces Low-Light Vision, so dim light counts as bright light.')]).rules
+    expect(byKind(plain, 'dimLight').params).toMatchObject({ name: 'Twilight Sight', replaces: 'Low-Light Vision' })
+    // A long run of "-A" once made the name pattern backtrack exponentially.
+    const hostile = `- A A${'-A'.repeat(50_000)}! Low-Light Vision is replaced: dim light counts as bright.`
+    const out = houseRulesFromBlocks([H('Table Rules'), P(hostile)]).rules
+    expect(byKind(out, 'dimLight').params.name).toBe('Low-Light Vision')
+  })
+
   it('reads character rules from the wording, LaTeX included', () => {
     expect(byKind(rules, 'traitSaveDc').params).toEqual({ base: 8, addLevel: true, addProficiency: true })
     expect(byKind(rules, 'traitSaveDc').text).toContain('Save DC = 8 + Character Level + Ability Modifier + Proficiency')

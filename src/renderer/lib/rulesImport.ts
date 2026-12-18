@@ -333,6 +333,19 @@ interface Match {
   apply?: (p: never) => void
 }
 
+/**
+ * The capitalized name right before a word: "Twilight Sight replaces …" → "Twilight Sight".
+ * Linear on any input: no backtracking regex over the text, only a short window per match.
+ */
+function nameBefore(text: string, word: string): string | undefined {
+  for (const hit of text.matchAll(new RegExp(`\\s${word}\\b`, 'g'))) {
+    const words = text.slice(Math.max(0, hit.index - 80), hit.index).split(/\s+/)
+    const name: string[] = []
+    for (let i = words.length - 1; i >= 0 && /^[A-Z][\w'-]*$/.test(words[i]!); i--) name.unshift(words[i]!)
+    if (name.length) return name.join(' ')
+  }
+  return undefined
+}
 const m = <K extends HouseRuleKind>(kind: K, apply?: (p: HouseRuleParamsMap[K]) => void): Match => ({ kind, apply: apply as Match['apply'] })
 
 /** What an item is, and the settings it gives. Order matters: the more specific rules come first. */
@@ -373,7 +386,7 @@ function matchItem(it: Item): Match {
     })
   if (/low[- ]light vision/.test(t) && /dim[- ]light/.test(t) && /(replac|instead)/.test(t))
     return m('dimLight', (p) => {
-      const nm = it.label.replace(/\(.*\)/, '').trim() || /([A-Z][\w-]*(?:[ -][A-Z][\w-]*)*) replaces/.exec(all)?.[1]
+      const nm = it.label.replace(/\(.*\)/, '').trim() || nameBefore(all, 'replaces')
       if (nm) p.name = nm
       const legacy = /\((?:replaces\s+)?(?:legacy\s+)?([^)]+)\)/i.exec(it.label)?.[1] ?? /replaces (?:legacy )?(low[- ]light vision)/i.exec(all)?.[1]
       if (legacy) p.replaces = legacy.replace(/^replaces\s+/i, '').trim()
