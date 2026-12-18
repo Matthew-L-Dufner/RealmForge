@@ -57,11 +57,24 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
 const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout']
 
+const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
+
+/** An image-only map (no pins, zones or grid) can become a handout, a non-GIF image handout a map. */
+function imageSwitchable(source: ReviewItem['source']): boolean {
+  const { map, handout } = source
+  if (map) return 'dataUrl' in map.image && !map.pins.length && !map.zones.length && !map.grid && !isGif(map.image.dataUrl)
+  return !!handout && handout.kind === 'image' && !!handout.image && !isGif(handout.image.dataUrl)
+}
+
 /** Kinds a row can be switched to. */
-export function kindOptions(kind: ReviewKind): ReviewKind[] {
+export function kindOptions(kind: ReviewKind, source: ReviewItem['source'] = {}): ReviewKind[] {
+  if ((kind === 'map' || kind === 'handout') && imageSwitchable(source)) return ['map', 'handout']
   if (FIXED_KINDS.includes(kind)) return [kind]
   return REVIEW_KINDS.filter((k) => !FIXED_KINDS.includes(k))
 }
+
+export const mapFromImage = (name: string, dataUrl: string): BundleMap => ({ name, image: { dataUrl }, parent: null, grid: null, pins: [], zones: [] })
+export const handoutFromImage = (title: string, dataUrl: string): BundleHandout => ({ title, kind: 'image', text: '', notes: '', image: { dataUrl }, campaignOnly: false })
 
 export interface ReviewItem {
   uid: string
@@ -74,6 +87,12 @@ export interface ReviewItem {
   reason: string
   /** Something with this name already exists in the world (unchecked by default). */
   exists: boolean
+  /** Folder import: the file (path inside the folder) the row came from. */
+  file?: string
+  /** Folder import: read from document text, so "Analyze with Claude" replaces it. */
+  fromDocument?: boolean
+  /** Folder import: an earlier row (from this file) has the same kind and name, so this one starts unticked. */
+  duplicateOf?: string
   source: {
     wiki?: BundleWikiPage
     creature?: BundleCreature
@@ -181,6 +200,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
         break
       case 'map':
         if (map) out.maps.push({ ...map, name: title })
+        else if (handout?.image && !isGif(handout.image.dataUrl)) out.maps.push(mapFromImage(title, handout.image.dataUrl))
         break
       case 'pc':
         if (character) out.characters.push({ ...character, name: title, notes: it.text })
@@ -193,6 +213,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
         break
       case 'handout':
         if (handout) out.handouts.push({ ...handout, title, text: it.text })
+        else if (map && 'dataUrl' in map.image) out.handouts.push({ ...handoutFromImage(title, map.image.dataUrl), text: it.text })
         break
     }
   }

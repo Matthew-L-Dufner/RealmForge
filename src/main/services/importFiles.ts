@@ -1,0 +1,238 @@
+/**
+ * Reading files and folders chosen for import (Electron-free, unit-tested). Nothing here writes:
+ * files are only read, and only through the checks below. The renderer turns what is read into
+ * an import bundle for review.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import type { FolderFile, FolderFileType, FolderSkip, ImportFile } from '../../preload/types'
+import { BUNDLE_EXTENSION, MAX_BUNDLE_IMAGE_BYTES, normalizeBundle, type DocBlock } from '../../shared/importBundle'
+import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
+import { extractDocx } from './docxText'
+import { readImageInfo } from './imageInfo'
+
+export const MAX_IMPORT_BYTES = 200 * 1024 * 1024
+export const DOCUMENT_EXTENSIONS = ['json', 'pdf', 'docx', 'txt', 'md', 'markdown']
+export const IMAGE_IMPORT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
+export const IMPORT_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_IMPORT_EXTENSIONS]
+
+/** Plain text / markdown: paragraphs by blank lines, `#` headings. */
+export function textToBlocks(text: string): DocBlock[] {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .split(/\n\s*\n/)
+    .flatMap((para): DocBlock[] => {
+      const lines = para.split('\n').filter((l) => l.trim())
+      const out: DocBlock[] = []
+      let body: string[] = []
+      for (const l of lines) {
+        const h = /^(#{1,6})\s+(.+)$/.exec(l.trim())
+        if (h) {
+          if (body.length) out.push({ text: body.join('\n'), level: 0 })
+          body = []
+          out.push({ text: h[2]!.trim(), level: h[1]!.length })
+        } else body.push(l.trim())
+      }
+      if (body.length) out.push({ text: body.join('\n'), level: 0 })
+      return out
+    })
+}
+
+const mb = (n: number) => `${Math.round(n / (1024 * 1024))} MB`
+
+/** Reads an image after checking its header: PNG, JPEG, WebP or GIF only (no SVG). */
+function readImage(file: string, data: Buffer): ImportFile {
+  const fileName = path.basename(file)
+  let info: ReturnType<typeof readImageInfo> = null
+  try {
+    info = readImageInfo(data)
+  } catch {
+    info = null // a truncated header
+  }
+  if (!info || info.format === 'svg' || !info.width || !info.height) throw new Error(`${fileName} is not a PNG, JPEG, WebP or GIF image.`)
+  if (data.byteLength > MAX_BUNDLE_IMAGE_BYTES) throw new Error(`${fileName} is larger than ${mb(MAX_BUNDLE_IMAGE_BYTES)}. Import big maps on the Maps page.`)
+  return { kind: 'image', fileName, format: info.format, width: info.width, height: info.height, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
+}
+
+/** Reads a file chosen for import. Throws user-facing errors. */
+export function readImportFile(file: string): ImportFile {
+  const fileName = path.basename(file)
+  const ext = path.extname(file).slice(1).toLowerCase()
+  const size = fs.statSync(file).size
+  if (size > MAX_IMPORT_BYTES) throw new Error(`${fileName} is larger than 200 MB.`)
+  if (ext === 'doc') throw new Error('Old .doc files are not supported. Open it in Word and save it as .docx first.')
+  if (!IMPORT_EXTENSIONS.includes(ext)) throw new Error(`Can't import .${ext} files. Use a PDF, Word (.docx), text, image or ${BUNDLE_EXTENSION} file, or a folder.`)
+  const data = fs.readFileSync(file)
+  if (IMAGE_IMPORT_EXTENSIONS.includes(ext)) return readImage(file, data)
+  if (ext === 'json') {
+    let raw: unknown
+    try {
+      raw = JSON.parse(data.toString('utf8').replace(/^\uFEFF/, ''))
+    } catch {
+      throw new Error(`${fileName} is not valid JSON.`)
+    }
+    const name = fileName.replace(/\.rforge\.json$|\.json$/i, '')
+    // Monster files from other tools first; anything else is read as a RealmForge bundle.
+    const foreign = convertMonsterFile(raw, name)
+    if (foreign) {
+      if (foreign.bundle.creatures.length === 0) throw new Error(`${fileName} looks like a ${MONSTER_FORMAT_LABEL[foreign.format]} file, but no creatures could be read from it.`)
+      return { kind: 'bundle', fileName, bundle: foreign.bundle, warnings: [`Read as a ${MONSTER_FORMAT_LABEL[foreign.format]} file.`, ...foreign.warnings] }
+    }
+    const { bundle, warnings } = normalizeBundle(raw)
+    if (!bundle.name) bundle.name = name
+    return { kind: 'bundle', fileName, bundle, warnings }
+  }
+  if (ext === 'pdf') {
+    if (data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error(`${fileName} is not a PDF file.`)
+    return { kind: 'pdf', fileName, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
+  }
+  if (ext === 'docx') return { kind: 'document', fileName, blocks: extractDocx(data) }
+  const text = data.toString('utf8').replace(/^\uFEFF/, '')
+  return { kind: 'document', fileName, blocks: textToBlocks(looksLikeHomebrewery(text) ? homebreweryToText(text) : text) }
+}
+
+/* --------------------------------- Folders -------------------------------- */
+
+/** Limits that keep a folder import to what a DM's prep folder holds (not a whole drive). */
+export const FOLDER_LIMITS = {
+  depth: 12,
+  entries: 50_000,
+  notes: 5000,
+  notesBytes: 50 * 1024 * 1024,
+  files: 500,
+  filesBytes: 2 * 1024 * 1024 * 1024,
+  imagesBytes: 300 * 1024 * 1024
+}
+
+const NOTE_EXTENSIONS = new Set(['md', 'markdown'])
+const FILE_TYPES: Record<string, FolderFileType> = { pdf: 'pdf', docx: 'docx', txt: 'text', json: 'json', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image' }
+
+const GOOGLE_DOCS = 'Google Docs file: on this PC it is only a link to the document. Open it in Google Docs and download it as Word (.docx) or PDF, then import that.'
+/** Files that can't be imported but deserve a hint on what to do instead. */
+const SKIP_REASONS: Record<string, string> = {
+  gdoc: GOOGLE_DOCS,
+  gsheet: GOOGLE_DOCS,
+  gslides: GOOGLE_DOCS,
+  gdraw: GOOGLE_DOCS,
+  gform: GOOGLE_DOCS,
+  gjam: GOOGLE_DOCS,
+  gmap: GOOGLE_DOCS,
+  gsite: GOOGLE_DOCS,
+  doc: 'Old Word format (.doc): open it in Word and save it as .docx.',
+  odt: 'Save it as Word (.docx), PDF or text to import it.',
+  rtf: 'Save it as Word (.docx), PDF or text to import it.',
+  pages: 'Save it as Word (.docx), PDF or text to import it.',
+  dd2vtt: 'VTT map: drop it on the Maps page to keep its grid, walls and lights.',
+  uvtt: 'VTT map: drop it on the Maps page to keep its grid, walls and lights.',
+  df2vtt: 'VTT map: drop it on the Maps page to keep its grid, walls and lights.',
+  svg: 'SVG image: import it on the Maps page.',
+  rfcampaign: 'Campaign file: use Import campaign… on the Saves page or the World Hub.',
+  rfworld: 'World file: use Import world… on the start screen.',
+  lnk: 'Shortcut: shortcuts are not followed.',
+  url: 'Shortcut: shortcuts are not followed.'
+}
+/** System and lock files that are left out without a note. */
+const IGNORED = /^(desktop\.ini|thumbs\.db|~\$.*|~.*\.tmp)$/i
+
+export interface FolderScan {
+  fileName: string
+  notes: { path: string; text: string }[]
+  files: FolderFile[]
+  skipped: FolderSkip[]
+}
+
+/**
+ * Lists what a folder import can read. Markdown notes are read now (they are small and need each
+ * other to resolve `[[links]]`); other files are listed with their type and size and read one at a
+ * time later (`readFolderFile`). Hidden files and folders (`.obsidian`, `.git`, `.trash`),
+ * `node_modules` and symbolic links are never entered or read. Throws user-facing errors.
+ */
+export function scanImportFolder(dir: string): FolderScan {
+  const fileName = path.basename(dir)
+  const notes: FolderScan['notes'] = []
+  const files: FolderFile[] = []
+  const skipped: FolderSkip[] = []
+  const other = new Map<string, number>()
+  let notesBytes = 0
+  let filesBytes = 0
+  let imagesBytes = 0
+  let seen = 0
+  const walk = (abs: string, rel: string[]) => {
+    if (rel.length > FOLDER_LIMITS.depth) return void skipped.push({ path: rel.join('/') + '/', reason: 'Folder nested too deep (more than 12 levels).' })
+    const entries = fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+    for (const ent of entries) {
+      if (++seen > FOLDER_LIMITS.entries) throw new Error(`${fileName} has too many files. Choose the folder that holds your campaign notes, not a whole drive.`)
+      if (ent.name.startsWith('.') || ent.name === 'node_modules' || IGNORED.test(ent.name)) continue
+      const relPath = [...rel, ent.name].join('/')
+      if (ent.isSymbolicLink()) {
+        skipped.push({ path: relPath, reason: 'Link to another place: links are not followed.' })
+        continue
+      }
+      const full = path.join(abs, ent.name)
+      if (ent.isDirectory()) {
+        walk(full, [...rel, ent.name])
+        continue
+      }
+      if (!ent.isFile()) continue
+      const ext = path.extname(ent.name).slice(1).toLowerCase()
+      const size = fs.statSync(full).size
+      if (NOTE_EXTENSIONS.has(ext)) {
+        if (notes.length >= FOLDER_LIMITS.notes || notesBytes + size > FOLDER_LIMITS.notesBytes) {
+          skipped.push({ path: relPath, reason: 'Over the limit of 5,000 notes or 50 MB of notes.' })
+          continue
+        }
+        notesBytes += size
+        notes.push({ path: relPath, text: fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '') })
+        continue
+      }
+      const type = FILE_TYPES[ext]
+      if (!type) {
+        const reason = SKIP_REASONS[ext]
+        if (reason) skipped.push({ path: relPath, reason })
+        else other.set(ext, (other.get(ext) ?? 0) + 1)
+        continue
+      }
+      if (size > MAX_IMPORT_BYTES || (type === 'image' && size > MAX_BUNDLE_IMAGE_BYTES)) {
+        skipped.push({ path: relPath, reason: type === 'image' ? `Image larger than ${mb(MAX_BUNDLE_IMAGE_BYTES)}: import big maps on the Maps page.` : 'Larger than 200 MB.' })
+        continue
+      }
+      if (files.length >= FOLDER_LIMITS.files || filesBytes + size > FOLDER_LIMITS.filesBytes || (type === 'image' && imagesBytes + size > FOLDER_LIMITS.imagesBytes)) {
+        skipped.push({ path: relPath, reason: type === 'image' ? 'Over the folder import’s limit of 300 MB of images.' : 'Over the folder import’s limit of 500 files or 2 GB.' })
+        continue
+      }
+      filesBytes += size
+      if (type === 'image') imagesBytes += size
+      files.push({ path: relPath, type, size })
+    }
+  }
+  walk(dir, [])
+  for (const [ext, n] of [...other.entries()].sort((a, b) => b[1] - a[1])) {
+    skipped.push({ path: ext ? `*.${ext}` : 'files without an extension', reason: `${n} file${n === 1 ? '' : 's'} of a kind RealmForge can't import.` })
+  }
+  if (notes.length === 0 && files.length === 0) {
+    // In a synced drive folder the usual cause is Google Docs links: say so first.
+    const hint = (skipped.find((s) => s.reason === GOOGLE_DOCS) ?? skipped.find((s) => !s.path.startsWith('*.')))?.reason
+    throw new Error(`${fileName} has nothing RealmForge can import (notes, PDFs, Word, text, images or bundles).${hint ? ` ${hint}` : ''}`)
+  }
+  return { fileName, notes, files, skipped }
+}
+
+/**
+ * Reads one file listed by `scanImportFolder(dir)`. The path must stay inside the folder and still
+ * be a regular file (not a link) of the listed type; images are checked by their header.
+ */
+export function readFolderFile(dir: string, file: FolderFile): ImportFile {
+  const parts = file.path.split('/')
+  if (parts.some((p) => !p || p === '.' || p === '..')) throw new Error('Invalid file path.')
+  const full = path.join(dir, ...parts)
+  const rel = path.relative(dir, full)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Invalid file path.')
+  const st = fs.lstatSync(full)
+  if (!st.isFile()) throw new Error(`${path.basename(full)} is no longer a file.`)
+  // A folder on the way may have been swapped for a link since the scan: the real path must still be inside.
+  const real = path.relative(fs.realpathSync(dir), fs.realpathSync(full))
+  if (!real || real.startsWith('..') || path.isAbsolute(real)) throw new Error('Invalid file path.')
+  const ext = path.extname(full).slice(1).toLowerCase()
+  if (FILE_TYPES[ext] !== file.type) throw new Error('Invalid file type.')
+  return readImportFile(full)
+}

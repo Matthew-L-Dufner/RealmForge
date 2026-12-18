@@ -64,7 +64,9 @@ node node_modules/electron/install.js
   - random tables
   - encounters in adventure text ("4 goblins and a bugbear"), with stat blocks from your world or the SRD
 
-  It also reads **Obsidian vaults and markdown notes folders** (each note becomes a page, NPC or quest and `[[links]]` keep working), **D&D Beyond PDF character sheets** (form fields with their spells, offline), and **monster files** from 5etools, Foundry VTT and Improved Initiative.
+  It also reads **Obsidian vaults and markdown notes folders** (each note becomes a page, NPC or quest and `[[links]]` keep working), **D&D Beyond PDF character sheets** (form fields with their spells, offline), **monster files** from 5etools, Foundry VTT and Improved Initiative, and **images** (as maps or handouts).
+
+  **Import a whole folder** (*Folder…*, or drop a folder) to bring in everything RealmForge can read in it at once: notes, adventure PDFs, character sheets, Word and text files, bundles, monster files and images, in one review where each entry shows the file it came from. This works with folders that Google Drive for desktop or OneDrive sync to your PC: RealmForge only reads the files on disk and never connects to the cloud. Files it can't use are listed with the reason (for example Google Docs, which are only links on your PC: download them as Word or PDF first), and you can stop reading a big folder at any time and review what was read so far.
 
   Names you already have are unticked, and names in the text become `[[links]]`. Analysis runs offline. For loosely written notes, an optional **Analyze with Claude** button uses your own Anthropic API key, which is stored encrypted and used only when you click.
 - **Build with Claude chat**: copy the RealmForge prompt into a Claude conversation and ask for a town, a dungeon, a cast of NPCs or a quest line. Claude answers with a `.rforge.json` bundle: an SVG map with linked pins and encounter zones, plus the wiki pages, NPCs, quests and tables it refers to. Import the bundle in one step. See [docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md).

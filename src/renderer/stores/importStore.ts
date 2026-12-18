@@ -6,6 +6,7 @@ import { characterFromFormFields } from '../lib/characterSheet'
 import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
 import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
+import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
@@ -16,7 +17,7 @@ import { useWorld } from './worldStore'
 import { useUi } from './uiStore'
 
 type Stage = 'pick' | 'reading' | 'review' | 'applying' | 'done'
-export type ReviewSource = 'bundle' | 'offline' | 'claude'
+export type ReviewSource = 'bundle' | 'offline' | 'claude' | 'folder'
 
 /** Characters per Claude request; long documents are sent in parts. */
 export const CLAUDE_PART_CHARS = 120_000
@@ -35,6 +36,12 @@ interface ImportState {
   /** The offline result, kept while Claude's replaces it. */
   offline: { items: ReviewItem[]; warnings: string[] } | null
   ai: { running: boolean; part: number; total: number }
+  /** Folder import: the documents whose text "Analyze with Claude" sends (null for a single file). */
+  folderDocs: string[] | null
+  /** Folder import: files read so far, while reading (shows Stop). */
+  reading: { done: number; total: number } | null
+  /** "Analyze with Claude" waits for the DM to confirm what it sends (folder imports). */
+  claudeAsk: boolean
   aiStatus: AiStatus | null
   result: BundleApplyResult | null
   error: string | null
@@ -45,6 +52,9 @@ interface ImportState {
   pickFile(): Promise<void>
   pickFolder(): Promise<void>
   readPath(path: string): Promise<void>
+  /** Folder import: stop reading files and review what was read so far. */
+  stopReading(): void
+  askClaude(ask: boolean): void
   update(uid: string, patch: Partial<Pick<ReviewItem, 'kind' | 'name' | 'include' | 'text'>>): void
   setAll(include: boolean, filter?: (it: ReviewItem) => boolean): void
   select(uid: string | null): void
@@ -100,9 +110,25 @@ const INITIAL = {
   source: 'offline' as ReviewSource,
   offline: null,
   ai: { running: false, part: 0, total: 0 },
+  folderDocs: null,
+  reading: null,
+  claudeAsk: false,
   result: null,
   error: null
 }
+
+const IMAGE_MIME = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' } as const
+
+function toDataUrl(data: Uint8Array, format: keyof typeof IMAGE_MIME): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('The image could not be read.'))
+    reader.readAsDataURL(new Blob([new Uint8Array(data)], { type: IMAGE_MIME[format] }))
+  })
+}
+
+const NO_CAMPAIGN = 'Open a campaign before importing: player characters belong to a campaign.'
 
 /** Matches bundle characters' spell names to the SRD compendium of the campaign's edition. */
 async function withCompendiumSpells(bundle: ImportBundle): Promise<ImportBundle> {
@@ -111,21 +137,109 @@ async function withCompendiumSpells(bundle: ImportBundle): Promise<ImportBundle>
 }
 
 export const useImport = create<ImportState>((set, get) => {
+  /** Bumped by reset(): a folder still being read stops when the dialog starts over. */
+  let loadToken = 0
+  let stopRequested = false
+
+  /** Reads a folder's files one at a time into one review list. */
+  const loadFolder = async (file: Extract<ImportFile, { kind: 'folder' }>, token: number) => {
+    stopRequested = false
+    const existing = existingNames()
+    const parts: FolderPart[] = []
+    const warnings: string[] = []
+    const docs: { file: string; blocks: DocBlock[] }[] = []
+    const embedded = embeddedFiles(file.notes)
+    const hasCampaign = !!useWorld.getState().session?.activeCampaignId
+    let known: KnownCreature[] | null = null
+    const creatures = async () => (known ??= await knownCreatures())
+    const total = file.files.length
+    if (file.notes.length) {
+      set({ progress: `Reading ${file.notes.length} note${file.notes.length === 1 ? '' : 's'}…` })
+      const res = notesToBundle(file.notes, file.fileName)
+      const items = toReview(res.bundle, [], existing).map((it) => ({ ...it, file: noteFileFor(it.name, file.notes) ?? 'Notes' }))
+      parts.push({ file: 'Notes', items })
+      warnings.push(...res.warnings)
+    }
+    let pcs = 0
+    for (let i = 0; i < total; i++) {
+      if (token !== loadToken) return
+      if (stopRequested) {
+        warnings.unshift(`Stopped: ${total - i} file${total - i === 1 ? ' was' : 's were'} not read.`)
+        break
+      }
+      const entry = file.files[i]!
+      const label = `Reading ${i + 1} of ${total} · ${entry.path}`
+      set({ progress: label, reading: { done: i, total } })
+      try {
+        const f = await window.api.importer.folderFile(file.id, entry.path)
+        if (token !== loadToken) return
+        if (f.kind === 'bundle') {
+          let bundle = f.bundle.encounters.length ? fillEncounterStats(f.bundle, await creatures()) : f.bundle
+          bundle = await withCompendiumSpells(bundle)
+          parts.push({ file: entry.path, items: toReview(bundle, [], existing) })
+          warnings.push(...f.warnings.map((w) => `${entry.path}: ${w}`))
+        } else if (f.kind === 'image') {
+          const img: FolderImage = { path: entry.path, format: f.format, width: f.width, height: f.height, dataUrl: await toDataUrl(f.data, f.format) }
+          const items = imageReview(img, existing)
+          const shown = isEmbedded(entry.path, embedded)
+          parts.push({ file: entry.path, items: shown ? items.map((it) => ({ ...it, include: false, reason: 'Shown in a note: tick it to import the image on its own too.' })) : items })
+        } else if (f.kind === 'pdf' || f.kind === 'document') {
+          let blocks: DocBlock[]
+          if (f.kind === 'pdf') {
+            const res = await extractPdf(f.data, (page, pages) => set({ progress: `${label} · page ${page} of ${pages}` }))
+            if (token !== loadToken) return
+            const pc = characterFromFormFields(res.fields)
+            if (pc) {
+              const bundle = await withCompendiumSpells({ ...emptyBundle(baseName(f.fileName)), characters: [pc] })
+              parts.push({ file: entry.path, items: toReview(bundle, [], existing) })
+              pcs++
+              continue
+            }
+            blocks = res.blocks
+          } else blocks = f.blocks
+          if (blocks.length === 0) {
+            warnings.push(`${entry.path}: no text was found${f.kind === 'pdf' ? ' (a scanned PDF needs OCR first)' : ''}.`)
+            continue
+          }
+          const { bundle, notes } = analyzeDocument(blocks, baseName(f.fileName), { creatures: await creatures() })
+          docs.push({ file: entry.path, blocks })
+          parts.push({ file: entry.path, items: toReview(bundle, notes, existing), fromDocument: true })
+        }
+      } catch (err) {
+        warnings.push(`${entry.path}: ${errorText(err)}`)
+      }
+    }
+    if (token !== loadToken) return
+    const items = combineParts(parts)
+    if (pcs && !hasCampaign) warnings.unshift(NO_CAMPAIGN)
+    if (items.length === 0) warnings.unshift('Nothing recognisable was found in this folder.')
+    set({
+      stage: 'review',
+      items,
+      selected: items[0]?.uid ?? null,
+      blocks: docs.length ? folderBlocks(docs) : null,
+      folderDocs: docs.map((d) => d.file),
+      reading: null,
+      warnings: [...warnings, ...skippedWarnings(file.skipped)],
+      source: 'folder'
+    })
+  }
+
   const load = async (file: ImportFile) => {
+    const token = ++loadToken
     set({ ...INITIAL, stage: 'reading', fileName: file.fileName, progress: 'Reading…' })
     try {
+      if (file.kind === 'folder') return await loadFolder(file, token)
+      if (file.kind === 'image') {
+        const dataUrl = await toDataUrl(file.data, file.format)
+        const items = imageReview({ path: file.fileName, format: file.format, width: file.width, height: file.height, dataUrl }, existingNames())
+        set({ stage: 'review', items, selected: items[0]?.uid ?? null, source: 'bundle' })
+        return
+      }
       if (file.kind === 'bundle') {
         const bundle = await withCompendiumSpells(file.bundle.encounters.length ? fillEncounterStats(file.bundle, await knownCreatures()) : file.bundle)
         const items = toReview(bundle, [], existingNames())
         set({ stage: 'review', items, selected: items[0]?.uid ?? null, warnings: file.warnings, source: 'bundle' })
-        return
-      }
-      if (file.kind === 'notes') {
-        set({ progress: `Reading ${file.notes.length} notes…` })
-        const res = notesToBundle(file.notes, file.fileName)
-        const items = toReview(res.bundle, [], existingNames())
-        const skipped = file.skipped.length ? [`${file.skipped.length} notes or folders were left out (the folder is over the import limits).`] : []
-        set({ stage: 'review', items, selected: items[0]?.uid ?? null, warnings: [...skipped, ...res.warnings], source: 'bundle' })
         return
       }
       let blocks: DocBlock[]
@@ -136,7 +250,7 @@ export const useImport = create<ImportState>((set, get) => {
         if (pc) {
           const bundle = await withCompendiumSpells({ ...emptyBundle(baseName(file.fileName)), characters: [pc] })
           const items = toReview(bundle, [], existingNames())
-          const warnings = useWorld.getState().session?.activeCampaignId ? [] : ['Open a campaign before importing: player characters belong to a campaign.']
+          const warnings = useWorld.getState().session?.activeCampaignId ? [] : [NO_CAMPAIGN]
           set({ stage: 'review', items, selected: items[0]?.uid ?? null, warnings, source: 'bundle' })
           return
         }
@@ -149,7 +263,7 @@ export const useImport = create<ImportState>((set, get) => {
       const warnings = items.length === 0 ? ['Nothing recognisable was found. Try “Analyze with Claude”, or check that the document has headings.'] : []
       set({ stage: 'review', blocks, items, selected: items[0]?.uid ?? null, warnings, source: 'offline' })
     } catch (err) {
-      set({ stage: 'pick', error: errorText(err), progress: '' })
+      if (token === loadToken) set({ stage: 'pick', error: errorText(err), progress: '', reading: null })
     }
   }
 
@@ -168,7 +282,10 @@ export const useImport = create<ImportState>((set, get) => {
       // Keep the state while the close animation runs, then start fresh next time.
       setTimeout(() => !get().open && get().reset(), 300)
     },
-    reset: () => set({ ...INITIAL }),
+    reset: () => {
+      loadToken++
+      set({ ...INITIAL })
+    },
 
     pickFile: async () => {
       try {
@@ -194,6 +311,11 @@ export const useImport = create<ImportState>((set, get) => {
       }
     },
 
+    stopReading: () => {
+      stopRequested = true
+    },
+    askClaude: (ask) => set({ claudeAsk: ask }),
+
     update: (uid, patch) => set((s) => ({ items: s.items.map((it) => (it.uid === uid ? { ...it, ...patch } : it)) })),
     setAll: (include, filter) => set((s) => ({ items: s.items.map((it) => (!filter || filter(it) ? { ...it, include } : it)) })),
     select: (uid) => set({ selected: uid }),
@@ -207,13 +329,14 @@ export const useImport = create<ImportState>((set, get) => {
     },
 
     analyzeWithClaude: async () => {
-      const { blocks, fileName, source, items, warnings } = get()
+      const { blocks, fileName, source, items, warnings, folderDocs } = get()
       if (!blocks || get().ai.running) return
       const parts = chunkDocument(blocks, CLAUDE_PART_CHARS)
       set({
         ai: { running: true, part: 1, total: parts.length },
+        claudeAsk: false,
         error: null,
-        offline: source === 'offline' ? { items, warnings } : get().offline
+        offline: source !== 'claude' ? { items, warnings } : get().offline
       })
       const bundles: ImportBundle[] = []
       const allWarnings: string[] = []
@@ -227,11 +350,19 @@ export const useImport = create<ImportState>((set, get) => {
         }
         let merged = mergeBundles(baseName(fileName), bundles)
         if (merged.encounters.length) merged = fillEncounterStats(merged, await knownCreatures())
-        const next = toReview(merged, [], existingNames()).map((it) => ({ ...it, confidence: null, reason: 'Claude' }))
+        let next: ReviewItem[] = toReview(merged, [], existingNames()).map((it) => ({ ...it, confidence: null, reason: 'Claude' }))
+        let kept: string[] = []
+        if (folderDocs) {
+          // A folder: Claude's rows replace only those read from document text; notes, bundles,
+          // images and character sheets stay. Duplicates are worked out again.
+          const base = (get().offline?.items ?? items).filter((it) => !it.fromDocument).map((it) => (it.duplicateOf ? { ...it, include: !it.exists, duplicateOf: undefined } : it))
+          next = combineParts([{ file: 'Folder', items: base }, { file: `Claude (${folderDocs.length} document${folderDocs.length === 1 ? '' : 's'})`, items: next, fromDocument: true }])
+          kept = get().offline?.warnings ?? warnings
+        }
         set({
           items: next,
           selected: next[0]?.uid ?? null,
-          warnings: bundleItemCount(merged) ? allWarnings : ['Claude found nothing to import in this document.', ...allWarnings],
+          warnings: [...(bundleItemCount(merged) ? [] : [`Claude found nothing to import in ${folderDocs ? 'these documents' : 'this document'}.`]), ...allWarnings, ...kept],
           source: 'claude'
         })
       } catch (err) {
@@ -247,7 +378,7 @@ export const useImport = create<ImportState>((set, get) => {
     useOffline: () => {
       const off = get().offline
       if (!off) return
-      set({ items: off.items, warnings: off.warnings, selected: off.items[0]?.uid ?? null, source: 'offline' })
+      set({ items: off.items, warnings: off.warnings, selected: off.items[0]?.uid ?? null, source: get().folderDocs ? 'folder' : 'offline' })
     },
 
     currentBundle: () => fromReview(get().items, baseName(get().fileName)),

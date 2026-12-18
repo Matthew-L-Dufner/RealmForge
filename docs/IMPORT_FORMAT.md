@@ -80,7 +80,7 @@ The import dialog also reads these and turns them into a bundle for review:
   (`src/shared/monsterFormats.ts`).
 - **Homebrewery** markdown (`{{monster,frame …}}` or the legacy `> ## Name` layout) in `.md`/`.txt`
   files is rewritten into the printed stat block layout and read by the offline analyzer.
-- **Notes folders / Obsidian vaults** (*Notes folder…* or drop a folder): each note becomes an
+- **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
   embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
   names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`; anything else is
@@ -92,6 +92,20 @@ The import dialog also reads these and turns them into a bundle for review:
   spell names on the spell pages (`src/renderer/lib/characterSheet.ts`).
 - **Adventure text:** documents are searched for encounters ("4 goblins and a bugbear attack")
   in each section, matched against the world's creatures and the SRD.
+- **Images** (PNG, JPEG, WebP, GIF): an image becomes a map or an image handout. In a folder the
+  guess comes from the file name, then its folders ("Maps/", "Handouts/"), then its size (2000 px or
+  more on the longer side is a map); GIFs are always handouts. The review can switch a plain image
+  between map and handout. Images up to 40 MB; import larger maps on the Maps page.
+- **Folders** (*Folder…* or drop a folder): every file above in the folder and its subfolders, in
+  one review. Hidden files and folders, `node_modules`, links (shortcuts, symlinks) and system files
+  are never read. Notes are limited to 5,000 (50 MB); other files to 500 (2 GB, 300 MB of images,
+  200 MB each). Files that can't be imported are listed with the reason: Google Docs files (`.gdoc`,
+  `.gsheet`, …) are only links on your computer, so download them as `.docx` or PDF first; `.doc`,
+  `.odt` and `.rtf` need saving as `.docx`; VTT maps (`.dd2vtt`, `.uvtt`) and SVGs go on the Maps
+  page; `.rfcampaign` and `.rfworld` files have their own import buttons. Each entry names the file
+  it came from; a later entry with the same kind and name as an earlier one starts unticked, as do
+  images that a note shows (`![[Map.png]]`). *Analyze with Claude* sends only the documents' text
+  (PDF, Word, text) and asks first, showing about how many tokens and requests it will use.
 
 ## Cross-references
 

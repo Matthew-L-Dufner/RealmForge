@@ -29,6 +29,7 @@ import {
 import { useMemo, useState, type DragEvent } from 'react'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { BUNDLE_EXTENSION, type BundleApplyResult } from '@shared/importBundle'
+import { approxTokens } from '../../lib/folderImport'
 import { kindOptions, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, type ReviewItem, type ReviewKind } from '../../lib/importReview'
 import { cn } from '../../lib/utils'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
@@ -126,7 +127,7 @@ function PickStage() {
         >
           <FileUp className="size-10 text-primary" />
           <div>
-            <p className="font-medium">Drop a PDF, Word document, notes folder or bundle here</p>
+            <p className="font-medium">Drop a PDF, Word document, image, folder or bundle here</p>
             <p className="mt-1 text-sm text-muted-foreground">
               NPCs, stat blocks, quests, locations, shops, magic items and random tables are found automatically. You review everything before it’s added.
             </p>
@@ -134,11 +135,15 @@ function PickStage() {
           <div className="flex flex-wrap justify-center gap-2">
             <Button onClick={() => void useImport.getState().pickFile()}>Choose file…</Button>
             <Button variant="outline" onClick={() => void useImport.getState().pickFolder()}>
-              <FolderOpen /> Notes folder…
+              <FolderOpen /> Folder…
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            .pdf · .docx · .txt · .md · {BUNDLE_EXTENSION} · 5etools / Foundry / Improved Initiative monster .json · Obsidian vaults and .md folders
+            .pdf · .docx · .txt · .md · images · {BUNDLE_EXTENSION} · 5etools / Foundry / Improved Initiative monster .json · Obsidian vaults
+          </p>
+          <p className="max-w-xl text-xs text-muted-foreground">
+            A folder imports everything it can read in one review, including folders that Google Drive or OneDrive sync to this PC. Files are only read, never changed or
+            uploaded.
           </p>
         </div>
         <ErrorLine />
@@ -193,12 +198,34 @@ function Busy() {
   const progress = useImport((s) => s.progress)
   const stage = useImport((s) => s.stage)
   const fileName = useImport((s) => s.fileName)
+  const reading = useImport((s) => s.reading)
+  const [stopping, setStopping] = useState(false)
   return (
     <>
       <Header title={fileName || 'Import'} />
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-muted-foreground">
         <Loader2 className="size-8 animate-spin text-primary" />
-        <p>{stage === 'applying' ? 'Adding to your world…' : progress}</p>
+        <p className="max-w-xl truncate" data-testid="import-progress">
+          {stage === 'applying' ? 'Adding to your world…' : progress}
+        </p>
+        {stage === 'reading' && reading && (
+          <>
+            <div className="h-1.5 w-72 overflow-hidden rounded-full bg-accent" role="progressbar" aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.done}>
+              <div className="h-full bg-primary transition-all" style={{ width: `${(reading.done / Math.max(1, reading.total)) * 100}%` }} />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={stopping}
+              onClick={() => {
+                setStopping(true)
+                useImport.getState().stopReading()
+              }}
+            >
+              <X /> {stopping ? 'Stopping after this file…' : 'Stop and review'}
+            </Button>
+          </>
+        )}
       </div>
     </>
   )
@@ -209,9 +236,14 @@ const CONFIDENCE_TEXT = { high: 'Confident', medium: 'Probably', low: 'Unsure �
 function ReviewStage() {
   const s = useImport()
   const [kindFilter, setKindFilter] = useState<ReviewKind | 'all'>('all')
+  const [chosenFile, setFileFilter] = useState<string>('all')
+  const files = useMemo(() => [...new Set(s.items.map((it) => it.file).filter((f): f is string => !!f))], [s.items])
+  // After "Analyze with Claude" a document's file can disappear from the list.
+  const fileFilter = files.includes(chosenFile) ? chosenFile : 'all'
+  const inFile = (it: ReviewItem) => fileFilter === 'all' || it.file === fileFilter
   const groups = useMemo(
-    () => REVIEW_KINDS.map((k) => ({ kind: k, items: s.items.filter((it) => it.kind === k) })).filter((g) => g.items.length > 0),
-    [s.items]
+    () => REVIEW_KINDS.map((k) => ({ kind: k, items: s.items.filter((it) => it.kind === k && (fileFilter === 'all' || it.file === fileFilter)) })).filter((g) => g.items.length > 0),
+    [s.items, fileFilter]
   )
   const shown = kindFilter === 'all' ? groups : groups.filter((g) => g.kind === kindFilter)
   const count = s.items.filter((it) => it.include && it.name.trim()).length
@@ -219,12 +251,13 @@ function ReviewStage() {
   const canClaude = !!s.blocks
   const chars = useMemo(() => (s.blocks ? s.blocks.reduce((n, b) => n + b.text.length, 0) : 0), [s.blocks])
   const parts = Math.max(1, Math.ceil(chars / CLAUDE_PART_CHARS))
+  const docs = s.folderDocs?.length ?? 0
 
   return (
     <>
       <Header title={s.fileName}>
         <span className="rounded-full bg-accent px-2 py-0.5 text-xs text-muted-foreground">
-          {s.source === 'bundle' ? 'Bundle' : s.source === 'claude' ? 'Analyzed by Claude' : 'Offline analysis'}
+          {s.source === 'bundle' ? 'Bundle' : s.source === 'claude' ? 'Analyzed by Claude' : s.source === 'folder' ? `Folder · ${files.length} file${files.length === 1 ? '' : 's'}` : 'Offline analysis'}
         </span>
         {s.source === 'claude' && s.offline && (
           <Button size="sm" variant="ghost" onClick={s.useOffline} disabled={s.ai.running}>
@@ -236,19 +269,35 @@ function ReviewStage() {
             size="sm"
             variant="outline"
             disabled={s.ai.running || !s.aiStatus?.hasKey}
-            title={s.aiStatus?.hasKey ? `Sends ~${Math.round(chars / 4).toLocaleString()} tokens of text in ${parts} part${parts === 1 ? '' : 's'} (uses your API credits)` : 'Add your Claude API key in Settings › AI import'}
-            onClick={() => void s.analyzeWithClaude()}
+            title={s.aiStatus?.hasKey ? `Sends ~${approxTokens(chars).toLocaleString()} tokens of text in ${parts} part${parts === 1 ? '' : 's'} (uses your API credits)` : 'Add your Claude API key in Settings › AI import'}
+            onClick={() => (s.folderDocs ? s.askClaude(true) : void s.analyzeWithClaude())}
           >
             <Sparkles /> {s.source === 'claude' ? 'Analyze again' : 'Analyze with Claude'}
           </Button>
         )}
       </Header>
 
+      {s.claudeAsk && !s.ai.running && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-primary/5 px-6 py-2 text-sm" role="alertdialog" aria-label="Send to Claude">
+          <Sparkles className="size-4 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1">
+            Send the text of {docs} document{docs === 1 ? '' : 's'} to Claude? About {approxTokens(chars).toLocaleString()} tokens in {parts} request{parts === 1 ? '' : 's'}, billed to
+            your API key. Notes, bundles, images and character sheets stay as they are.
+          </span>
+          <Button size="sm" onClick={() => void s.analyzeWithClaude()}>
+            Send to Claude
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => s.askClaude(false)}>
+            Cancel
+          </Button>
+        </div>
+      )}
+
       {s.ai.running && (
         <div className="flex items-center gap-3 border-b border-border bg-primary/5 px-6 py-2 text-sm">
           <Loader2 className="size-4 animate-spin text-primary" />
           <span className="flex-1">
-            Claude is reading {s.ai.total > 1 ? `part ${s.ai.part} of ${s.ai.total}` : 'the document'}… this can take a few minutes.
+            Claude is reading {s.ai.total > 1 ? `part ${s.ai.part} of ${s.ai.total}` : docs > 1 ? 'the documents' : 'the document'}… this can take a few minutes.
           </span>
           <Button size="sm" variant="ghost" onClick={s.cancelClaude}>
             <X /> Cancel
@@ -268,12 +317,22 @@ function ReviewStage() {
                 </option>
               ))}
             </NativeSelect>
+            {files.length > 1 && (
+              <NativeSelect value={fileFilter} onChange={(e) => setFileFilter(e.target.value)} className="h-7 w-auto min-w-0 max-w-48 text-xs" aria-label="File">
+                <option value="all">All files ({files.length})</option>
+                {files.map((f) => (
+                  <option key={f} value={f}>
+                    {f} ({s.items.filter((it) => it.file === f).length})
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
             <span className="flex-1" />
-            <button className="cursor-pointer text-muted-foreground hover:text-foreground" onClick={() => s.setAll(true, (it) => kindFilter === 'all' || it.kind === kindFilter)}>
+            <button className="cursor-pointer text-muted-foreground hover:text-foreground" onClick={() => s.setAll(true, (it) => (kindFilter === 'all' || it.kind === kindFilter) && inFile(it))}>
               Select all
             </button>
             <span className="text-border">|</span>
-            <button className="cursor-pointer text-muted-foreground hover:text-foreground" onClick={() => s.setAll(false, (it) => kindFilter === 'all' || it.kind === kindFilter)}>
+            <button className="cursor-pointer text-muted-foreground hover:text-foreground" onClick={() => s.setAll(false, (it) => (kindFilter === 'all' || it.kind === kindFilter) && inFile(it))}>
               None
             </button>
           </div>
@@ -337,6 +396,7 @@ function Row({ it, active }: { it: ReviewItem; active: boolean }) {
     <div
       role="listitem"
       onClick={() => select(it.uid)}
+      title={it.file ? `From ${it.file}` : undefined}
       className={cn('group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5', active ? 'bg-primary/10' : 'hover:bg-accent', !it.include && 'opacity-55')}
     >
       <input
@@ -353,6 +413,7 @@ function Row({ it, active }: { it: ReviewItem; active: boolean }) {
         <div className="truncate text-[11px] text-muted-foreground">{reviewSummary(it)}</div>
       </div>
       {it.exists && <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">exists</span>}
+      {it.duplicateOf && <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">same name</span>}
       {it.confidence === 'low' && <span className="size-2 shrink-0 rounded-full bg-amber-400" title={CONFIDENCE_TEXT.low} />}
     </div>
   )
@@ -360,12 +421,13 @@ function Row({ it, active }: { it: ReviewItem; active: boolean }) {
 
 function Detail({ it }: { it: ReviewItem }) {
   const update = useImport((s) => s.update)
-  const { creature, table, map, quest, wiki } = it.source
-  const options = kindOptions(it.kind)
+  const { creature, table, map, quest, wiki, handout } = it.source
+  const options = kindOptions(it.kind, it.source)
   const mapPreview = useMemo(() => {
-    if (!map) return null
+    if (!map) return handout?.image?.dataUrl ?? null
     return 'svg' in map.image ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(map.image.svg)}` : map.image.dataUrl
-  }, [map])
+  }, [map, handout])
+  const imageOnly = !!mapPreview && (it.kind === 'map' || it.kind === 'handout')
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-start gap-2">
@@ -378,20 +440,28 @@ function Detail({ it }: { it: ReviewItem }) {
           ))}
         </NativeSelect>
       </div>
-      {(it.reason || it.exists) && (
+      {it.file && (
+        <p className="truncate text-xs text-muted-foreground" data-testid="import-from">
+          From <span className="font-mono">{it.file}</span>
+        </p>
+      )}
+      {(it.reason || it.exists || it.duplicateOf) && (
         <p className="text-xs text-muted-foreground">
           {it.confidence && <span className={cn(it.confidence === 'low' && 'text-amber-300')}>{CONFIDENCE_TEXT[it.confidence]}: </span>}
           {it.reason}
           {it.exists && <span className="ml-1 text-amber-300">An entry with this name already exists; importing adds a second one.</span>}
+          {it.duplicateOf && <span className="ml-1 text-amber-300">Same name as an entry from {it.duplicateOf}; tick it to import both.</span>}
         </p>
       )}
 
-      {map && mapPreview && (
+      {imageOnly && (
         <div className="overflow-hidden rounded-lg border border-border bg-background">
           <img src={mapPreview} alt={`Preview of ${it.name}`} className="max-h-80 w-full object-contain" />
-          <p className="border-t border-border px-3 py-1.5 text-xs text-muted-foreground">
-            {map.pins.length} pins · {map.zones.length} encounter zones{map.grid ? ` · ${map.grid.type} grid` : ''}
-          </p>
+          {map && (
+            <p className="border-t border-border px-3 py-1.5 text-xs text-muted-foreground">
+              {map.pins.length} pins · {map.zones.length} encounter zones{map.grid ? ` · ${map.grid.type} grid` : ''}
+            </p>
+          )}
         </div>
       )}
 
@@ -437,7 +507,7 @@ function Detail({ it }: { it: ReviewItem }) {
 
       {it.kind !== 'map' && (
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : 'Notes'}</span>
+          <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : it.kind === 'handout' && imageOnly ? 'Caption (shown to the players)' : 'Notes'}</span>
           <Textarea
             value={it.text}
             onChange={(e) => update(it.uid, { text: e.target.value })}

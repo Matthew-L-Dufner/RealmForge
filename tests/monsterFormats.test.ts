@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { convertMonsterFile, fiveToolsText, homebreweryToText, htmlToText, looksLikeHomebrewery } from '../src/shared/monsterFormats'
 import { analyzeDocument } from '../src/renderer/lib/docAnalyzer'
-import { textToBlocks } from '../src/main/ipc/importer'
+import { textToBlocks } from '../src/main/services/importFiles'
 
 const fiveGoblin = {
   monster: [
