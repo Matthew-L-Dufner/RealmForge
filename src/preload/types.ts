@@ -8,6 +8,7 @@
  */
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
+import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '../shared/houseRules'
 import type {
   LoreAlertCreate,
   LoreAlertRecord,
@@ -254,6 +255,12 @@ export interface IpcContract {
   'lore:raise': (alerts: LoreAlertCreate[]) => LoreAlertRecord[]
   /** Dismisses alerts; null = all of them. */
   'lore:dismiss': (ids: string[] | null) => void
+
+  /** The world's house rules (each campaign can switch single rules off). */
+  'houseRules:list': () => HouseRuleRecord[]
+  'houseRules:create': (input: HouseRuleCreate) => HouseRuleRecord
+  'houseRules:update': (id: string, patch: HouseRulePatch) => HouseRuleRecord
+  'houseRules:delete': (id: string) => void
 
   'calendarEvents:list': () => CalendarEventRecord[]
   'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
@@ -518,6 +525,7 @@ export interface RealmForgeApi {
     raise(alerts: LoreAlertCreate[]): Promise<LoreAlertRecord[]>
     dismiss(ids: string[] | null): Promise<void>
   }
+  houseRules: Crud<HouseRuleRecord, HouseRuleCreate, HouseRulePatch>
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {

@@ -274,20 +274,38 @@ export function tickConditions(conditions: CombatCondition[]): { kept: CombatCon
   return { kept, expired }
 }
 
+/** A combatant whose turn starts: legendary actions and action pips come back, a delay is over. */
+function startTurn(c: Combatant): Combatant {
+  const out: Combatant = { ...c, legendaryUsed: 0 }
+  if (c.spent?.length) out.spent = []
+  if (c.delayed) out.delayed = false
+  return out
+}
+
 /**
  * Ends the current turn and moves to the next combatant still in the fight.
- * The ending combatant's condition timers tick down; the next one regains its legendary actions.
+ * The ending combatant's condition timers tick down (unless `tick: false`, for a delayed turn);
+ * the next one regains its legendary actions and action pips. A combatant that acted after a
+ * delay hands the turn on as if it had come after the one it waited for.
  */
-export function nextTurn(state: TurnState): TurnState & { expired: ExpiredCondition[] } {
+export function nextTurn(state: TurnState, opts: { tick?: boolean } = {}): TurnState & { expired: ExpiredCondition[] } {
   const order = sortByInitiative(state.combatants)
   const expired: ExpiredCondition[] = []
+  const current = order.find((c) => c.id === state.turnId)
+  const tick = opts.tick ?? true
   let combatants = order.map((c) => {
     if (c.id !== state.turnId) return c
-    const { kept, expired: gone } = tickConditions(c.conditions)
-    for (const name of gone) expired.push({ combatant: c.name, condition: name })
-    return { ...c, conditions: kept }
+    let out = c
+    if (tick) {
+      const { kept, expired: gone } = tickConditions(c.conditions)
+      for (const name of gone) expired.push({ combatant: c.name, condition: name })
+      out = { ...out, conditions: kept }
+    }
+    if (out.resumeAfter) out = { ...out, resumeAfter: null }
+    return out
   })
-  const idx = order.findIndex((c) => c.id === state.turnId)
+  const resume = current?.resumeAfter && order.some((c) => c.id === current.resumeAfter) ? current.resumeAfter : state.turnId
+  const idx = order.findIndex((c) => c.id === resume)
   let round = Math.max(1, state.round)
   let next: Combatant | undefined
   for (let step = 1; step <= order.length; step++) {
@@ -300,8 +318,39 @@ export function nextTurn(state: TurnState): TurnState & { expired: ExpiredCondit
     }
   }
   if (!next) return { round, turnId: null, combatants, expired }
-  combatants = combatants.map((c) => (c.id === next!.id ? { ...c, legendaryUsed: 0 } : c))
+  combatants = combatants.map((c) => (c.id === next!.id ? startTurn(c) : c))
   return { round, turnId: next.id, combatants, expired }
+}
+
+/** House rule: the current combatant delays (no timers tick) and the next one goes. */
+export function delayTurn(state: TurnState): TurnState & { expired: ExpiredCondition[] } {
+  if (!state.turnId) return { ...state, expired: [] }
+  const marked = { ...state, combatants: state.combatants.map((c) => (c.id === state.turnId ? { ...c, delayed: true } : c)) }
+  return nextTurn(marked, { tick: false })
+}
+
+/**
+ * House rule: a delayed combatant acts now, at the end of the current turn. The current turn
+ * ends (timers tick); after the delayed one, the order carries on from where it was. Nobody's
+ * place in the initiative changes.
+ */
+export function actNow(state: TurnState, id: string): TurnState & { expired: ExpiredCondition[] } {
+  const order = sortByInitiative(state.combatants)
+  const who = order.find((c) => c.id === id)
+  if (!who?.delayed || id === state.turnId) return { ...state, expired: [] }
+  const current = order.find((c) => c.id === state.turnId)
+  const resumeAfter = current ? (current.resumeAfter ?? current.id) : null
+  const expired: ExpiredCondition[] = []
+  const combatants = order.map((c) => {
+    if (c.id === state.turnId) {
+      const { kept, expired: gone } = tickConditions(c.conditions)
+      for (const name of gone) expired.push({ combatant: c.name, condition: name })
+      return { ...c, conditions: kept, resumeAfter: null }
+    }
+    if (c.id === id) return { ...startTurn(c), resumeAfter }
+    return c
+  })
+  return { round: Math.max(1, state.round), turnId: id, combatants, expired }
 }
 
 /** Steps back one turn (timers are not restored). */

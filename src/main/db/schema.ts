@@ -39,6 +39,8 @@ import type {
 } from '../../shared/domain'
 import type { EntityKind, RichDoc } from '../../shared/richtext'
 import type { Spellcasting } from '../../shared/spellcasting'
+import type { HouseRuleKind, HouseRuleParams } from '../../shared/houseRules'
+import type { PcSheet } from '../../shared/pcSheet'
 import type { AbilityKey, StatBlock } from '../../shared/statblock'
 
 const timestamps = {
@@ -73,6 +75,8 @@ export const campaigns = sqliteTable(
     gameTime: integer('game_time'),
     /** Rules system the campaign is played with (Settings › Game rules). */
     rules: text('rules').$type<GameRules>().notNull().default('5.5e'),
+    /** World house rules switched off in this campaign (rule ids). */
+    houseRulesOff: text('house_rules_off', { mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
     ...timestamps
   },
   (t) => [index('campaigns_world_idx').on(t.worldId)]
@@ -259,6 +263,8 @@ export const characters = sqliteTable(
       .$type<Spellcasting>()
       .notNull()
       .default(sql`'{"autoSlots":true,"slots":[0,0,0,0,0,0,0,0,0],"used":[0,0,0,0,0,0,0,0,0],"pact":null,"spells":[],"concentration":null}'`),
+    /** Languages, saves, armor, attacks, scaling features, renown and death saves (Phase 15). */
+    sheet: text('sheet', { mode: 'json' }).$type<PcSheet>().notNull().default(sql`'{}'`),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
@@ -687,4 +693,24 @@ export const loreAlerts = sqliteTable(
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`)
   },
   (t) => [index('lore_alerts_campaign_idx').on(t.campaignId, t.createdAt)]
+)
+
+/** World content: the setting's house rules (Phase 15). Campaigns can switch single rules off. */
+export const houseRules = sqliteTable(
+  'house_rules',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<HouseRuleKind>().notNull(),
+    title: text('title').notNull(),
+    text: text('text').notNull().default(''),
+    params: text('params', { mode: 'json' }).$type<HouseRuleParams>().notNull(),
+    editions: text('editions', { mode: 'json' }).$type<GameRules[]>().notNull().default(sql`'[]'`),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('house_rules_world_idx').on(t.worldId)]
 )

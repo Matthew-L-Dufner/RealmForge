@@ -3,7 +3,7 @@ import * as repo from '../db/repo'
 import { handle } from './handle'
 import type { MainContext } from './context'
 
-/** Lore reactions (world + campaign) and the campaign's Lore inbox. */
+/** Lore reactions (world + campaign), the campaign's Lore inbox and the world's house rules. */
 export function registerLoreIpc(ctx: MainContext): void {
   const { worlds } = ctx
   const requireCampaign = () => {
@@ -21,4 +21,10 @@ export function registerLoreIpc(ctx: MainContext): void {
   handle('lore:dismiss', (_e, ids) =>
     repo.dismissLoreAlerts(connection.db, requireCampaign(), Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : null)
   )
+
+  // House rules are world content: editable on the World Hub and in the past view.
+  handle('houseRules:list', () => repo.listHouseRules(connection.db))
+  handle('houseRules:create', (_e, input) => repo.createHouseRule(connection.db, input))
+  handle('houseRules:update', (_e, id, patch) => repo.updateHouseRule(connection.db, String(id), patch ?? {}))
+  handle('houseRules:delete', (_e, id) => repo.deleteHouseRule(connection.db, String(id)))
 }

@@ -30,10 +30,13 @@ import type {
   WikiPageRecord,
   ZoneRecord
 } from '../../shared/domain'
+import { isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleRecord } from '../../shared/houseRules'
+import { normalizeSheet } from '../../shared/pcSheet'
 import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
 import {
   campaigns,
+  houseRules,
   characters,
   creatures,
   entityLinks,
@@ -62,7 +65,8 @@ export interface PackageManifest {
   version: number
   exportedAt: number
   world: { id: string; name: string }
-  campaign: Pick<CampaignInfo, 'id' | 'name' | 'description' | 'xpMode' | 'calendar' | 'gameTime' | 'rules' | 'stashCoins' | 'createdAt'>
+  campaign: Pick<CampaignInfo, 'id' | 'name' | 'description' | 'xpMode' | 'calendar' | 'gameTime' | 'rules' | 'stashCoins' | 'createdAt'> &
+    Partial<Pick<CampaignInfo, 'houseRulesOff'>>
   /** True when the whole world was included, not only what the campaign uses. */
   wholeWorld: boolean
   saves: Pick<CampaignSaveInfo, 'id' | 'name' | 'kind' | 'gameTime' | 'createdAt'>[]
@@ -94,6 +98,8 @@ export interface WorldContent {
   handouts: HandoutRecord[]
   /** World lore reactions of the included wiki pages and NPCs. */
   reactions: LoreReactionRecord[]
+  /** The world's house rules (a campaign is played with them). */
+  houseRules: HouseRuleRecord[]
   /** Link index rows of the included world entries. */
   links: SnapshotLink[]
 }
@@ -119,7 +125,7 @@ export interface BuildOptions {
   noWorld?: boolean
 }
 
-const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], links: [] })
+const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], houseRules: [], links: [] })
 
 /** Wiki pages and NPCs a lore reaction points at: its source and the item page it is about. */
 function reactionRefs(r: Pick<LoreReactionRecord, 'sourceKind' | 'sourceId' | 'trigger' | 'targetRef'>): { entityKind: string; entityId: string }[] {
@@ -160,6 +166,8 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     for (const o of s.operations) add(o.ownerKind, o.ownerId)
     for (const l of s.links) add(l.toKind, l.toId)
     for (const k of s.knowledge ?? []) add(k.entityKind, k.entityId)
+    // Factions the PCs have renown with.
+    for (const c of s.characters) for (const r of normalizeSheet((c as { sheet?: unknown }).sheet).renown) add('wiki', r.factionId)
   }
   // Campaign handouts made from a wiki page or NPC ("Show to players"), and lore reactions.
   for (const h of handoutRefs) add(h.entityKind, h.entityId)
@@ -203,6 +211,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     zones: worldZones.filter((z) => ids.map.has(z.mapId)),
     handouts: [],
     reactions: worldReactions.filter(sourceUsed),
+    houseRules: repo.listHouseRules(db),
     links: worldLinks.filter((l) => (ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId))
   }
 }
@@ -217,6 +226,7 @@ function wholeWorld(db: WorldDb): WorldContent {
     zones: db.select().from(mapZones).where(isNull(mapZones.campaignId)).all(),
     handouts: db.select().from(handouts).where(isNull(handouts.campaignId)).all(),
     reactions: db.select().from(loreReactions).where(isNull(loreReactions.campaignId)).all(),
+    houseRules: repo.listHouseRules(db),
     links: db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
   }
 }
@@ -273,6 +283,7 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
         calendar: campaign.calendar,
         gameTime: opts.fromSaveId ? snapshot.gameTime : campaign.gameTime,
         rules: campaign.rules,
+        houseRulesOff: campaign.houseRulesOff,
         stashCoins: snapshot.stashCoins,
         createdAt: campaign.createdAt
       },
@@ -332,6 +343,7 @@ export function readCampaignFile(file: string): CampaignPackage {
   }
   const content = read('campaign.json') as CampaignContent
   const world = { ...emptyWorld(), ...(read('world.json') as Partial<WorldContent>) }
+  if (!Array.isArray(world.houseRules)) world.houseRules = []
   const names = new Set(listZipEntries(zip, what))
   const saves = (Array.isArray(manifest.saves) ? manifest.saves : [])
     .filter((s) => names.has(`saves/${s.id}.json`))
@@ -476,6 +488,11 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
           .filter((r) => r.sourceKind !== 'quest' && worldHas[r.sourceKind].has(r.sourceId) && r.trigger !== 'character')
           .map((r) => ({ ...worldRow(r), campaignId: null, targetRef: itemRef(r) }))
       )
+      // House rules keep their ids, so copying a campaign back into its world adds nothing.
+      insert(
+        houseRules,
+        w.houseRules.filter((r) => isHouseRuleKind(r.kind)).map((r) => ({ ...worldRow(r), params: normalizeParams(r.kind, r.params), editions: normalizeEditions(r.editions) }))
+      )
 
       const now = Date.now()
       tx.insert(campaigns)
@@ -487,6 +504,7 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
           xpMode: manifest.campaign.xpMode ?? 'xp',
           calendar: manifest.campaign.calendar ?? null,
           rules: manifest.campaign.rules ?? '5.5e',
+          houseRulesOff: Array.isArray(manifest.campaign.houseRulesOff) ? manifest.campaign.houseRulesOff.filter((x) => typeof x === 'string') : [],
           gameTime: manifest.campaign.gameTime ?? null,
           lastOpenedAt: null,
           createdAt: now,

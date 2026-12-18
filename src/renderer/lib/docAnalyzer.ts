@@ -21,6 +21,7 @@ import {
 } from '@shared/importBundle'
 import type { StatBlock } from '@shared/statblock'
 import { cleanStatText, findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
+import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
 import { parseTableText } from './tables'
 
 interface Line extends TextLine {
@@ -35,7 +36,7 @@ interface Section {
   lines: Line[]
 }
 
-export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter'
+export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule'
 
 export interface AnalysisNote {
   /** Bundle entry name this note is about. */
@@ -373,7 +374,29 @@ export function fillEncounterStats(bundle: ImportBundle, creatures: KnownCreatur
   }
 }
 
+/**
+ * Turns document blocks into a bundle. A rules document (see `houseRulesFromBlocks`) becomes house
+ * rules only, with their settings read from the text; a "House Rules" section inside another
+ * document is read the same way and left out of the pages.
+ */
 export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOptions = {}): AnalysisResult {
+  const asRules = houseRulesFromBlocks(blocks, { fileName: name })
+  if (asRules.isRulesDocument) {
+    const bundle = emptyBundle(name)
+    bundle.houseRules = asRules.rules
+    return { bundle, notes: asRules.notes.map((n) => ({ ...n, kind: 'houseRule' as const })) }
+  }
+  const { sections, rest } = splitHouseRuleSections(blocks)
+  const result = analyzeContent(sections.length ? rest : blocks, name, opts)
+  for (const section of sections) {
+    const found = houseRulesFromBlocks(section)
+    result.bundle.houseRules.push(...found.rules)
+    result.notes.push(...found.notes.map((n) => ({ ...n, kind: 'houseRule' as const })))
+  }
+  return result
+}
+
+function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions): AnalysisResult {
   const bundle = emptyBundle(name)
   const notes: AnalysisNote[] = []
 

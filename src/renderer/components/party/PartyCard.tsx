@@ -12,7 +12,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tooltip } from '../ui/tooltip'
 import { HpBar, HpInput } from './HpControl'
 import { SpellSlotsSummary } from './Spellcasting'
-import { applyDamageToConcentration } from '../../stores/compendiumActions'
+import { applyPcHp } from '../../stores/houseRuleActions'
+import { useActiveRules } from '../../stores/houseRulesStore'
+import { passivePerceptionIn, traitSaveDc, type LightLevel } from '../../lib/houseRules'
+import { ABILITY_SHORT } from '../../lib/dnd'
+import { DeathSavesControl } from './DeathSaves'
 
 function Stat({ icon, label, value, title }: { icon: React.ReactNode; label: string; value: React.ReactNode; title?: string }) {
   return (
@@ -27,7 +31,7 @@ function Stat({ icon, label, value, title }: { icon: React.ReactNode; label: str
 }
 
 /** One PC on the party dashboard: HP, AC, passives, inspiration, exhaustion and conditions at a glance. */
-export function PartyCard({ pc }: { pc: CharacterRecord }) {
+export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light?: LightLevel }) {
   const update = useParty((s) => s.update)
   const set = (patch: Partial<CharacterRecord>) => update(pc.id, patch, true)
   const down = pc.hpCurrent <= 0
@@ -35,6 +39,9 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
   const campaign = useActiveCampaign()
   const xpMode = campaign?.xpMode === 'xp'
   const earned = levelForXp(pc.xp, campaign?.rules)
+  const rules = useActiveRules()
+  const seen = passivePerceptionIn(pc, light, rules)
+  const traitDc = pc.sheet.traitAbility ? traitSaveDc(pc, pc.sheet.traitAbility, rules) : null
 
   return (
     <article
@@ -95,20 +102,24 @@ export function PartyCard({ pc }: { pc: CharacterRecord }) {
           <HpInput
             name={pc.name}
             state={pc}
-            onApply={(next) => {
-              set(next)
-              applyDamageToConcentration(pc, next)
-            }}
+            onApply={(next) => applyPcHp(pc, next)}
           />
         </div>
         <HpBar hpCurrent={pc.hpCurrent} hpMax={pc.hpMax} hpTemp={pc.hpTemp} />
+        <DeathSavesControl pc={pc} />
       </div>
 
-      <div className="grid grid-cols-4 gap-1.5">
-        <Stat icon={<Eye />} label="Perc" value={pc.passivePerception} title="Passive Perception" />
+      <div className={cn('grid gap-1.5', traitDc !== null ? 'grid-cols-5' : 'grid-cols-4')}>
+        <Stat
+          icon={<Eye />}
+          label={light === 'bright' ? 'Perc' : light === 'dim' ? 'Perc (dim)' : 'Perc (dark)'}
+          value={seen.value ?? '—'}
+          title={`Passive Perception${seen.note ? `: ${seen.note}` : ''}`}
+        />
         <Stat icon={<Sparkles />} label="Insight" value={pc.passiveInsight} title="Passive Insight" />
         <Stat icon={<Search />} label="Invest" value={pc.passiveInvestigation} title="Passive Investigation" />
         <Stat icon={<Zap />} label="Save DC" value={pc.spellSaveDc ?? '—'} title="Spell save DC" />
+        {traitDc !== null && <Stat icon={<Shield />} label="Trait DC" value={traitDc} title={`Trait save DC (${ABILITY_SHORT[pc.sheet.traitAbility!]}, house rule)`} />}
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground">

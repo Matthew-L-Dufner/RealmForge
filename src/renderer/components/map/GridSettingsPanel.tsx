@@ -2,6 +2,7 @@ import { Grid3x3 } from 'lucide-react'
 import type { GridType, MapRecord } from '@shared/domain'
 import { cn } from '../../lib/utils'
 import { useMaps } from '../../stores/mapStore'
+import { useActiveRules } from '../../stores/houseRulesStore'
 import { Button } from '../ui/button'
 import { Input, Label } from '../ui/input'
 import { Switch } from '../ui/switch'
@@ -47,6 +48,8 @@ function NumberField({
 export function GridSettingsPanel({ map, onClose, onCalibrate }: { map: MapRecord; onClose(): void; onCalibrate(): void }) {
   const updateMap = useMaps((s) => s.updateMap)
   const set = (patch: Parameters<typeof updateMap>[1]) => updateMap(map.id, patch)
+  const travel = useActiveRules().travelScale
+  const onTravelScale = !!travel && map.gridType === 'hex' && map.distanceUnit === 'mi' && Math.abs(map.distancePerCell - travel.milesPerHex) < 0.005
 
   return (
     <FloatingPanel id="grid" title="Grid & Scale" icon={<Grid3x3 className="size-4 shrink-0 text-primary" />} onClose={onClose} closeLabel="Close grid settings" testId="grid-panel">
@@ -124,6 +127,18 @@ export function GridSettingsPanel({ map, onClose, onCalibrate }: { map: MapRecor
             </datalist>
           </div>
         </div>
+
+        {travel && (
+          <Button
+            variant={onTravelScale ? 'ghost' : 'outline'}
+            size="sm"
+            disabled={onTravelScale}
+            onClick={() => set({ gridType: 'hex', gridVisible: true, distancePerCell: travel.milesPerHex, distanceUnit: 'mi' })}
+            title="House rule: regional maps use this many miles per hex"
+          >
+            {onTravelScale ? `Travel scale: ${travel.milesPerHex} mi per hex` : `Use the travel scale (${travel.milesPerHex} mi per hex)`}
+          </Button>
+        )}
 
         <Button variant="secondary" size="sm" onClick={onCalibrate}>
           Calibrate scale with a line…

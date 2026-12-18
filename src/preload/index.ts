@@ -130,6 +130,12 @@ const api: RealmForgeApi = {
     raise: (alerts) => invoke('lore:raise', alerts),
     dismiss: (ids) => invoke('lore:dismiss', ids)
   },
+  houseRules: {
+    list: () => invoke('houseRules:list'),
+    create: (input) => invoke('houseRules:create', input),
+    update: (id, patch) => invoke('houseRules:update', id, patch),
+    delete: (id) => invoke('houseRules:delete', id)
+  },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),
     create: (input) => invoke('calendarEvents:create', input),

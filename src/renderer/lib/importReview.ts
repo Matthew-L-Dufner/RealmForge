@@ -4,12 +4,14 @@
  * `fromReview()` turns the rows back into a bundle, converting entries whose kind changed.
  */
 import { emptyRoleplay, type WikiType } from '@shared/domain'
+import { describeParams, HOUSE_RULE_META, isAutomated, type HouseRuleKind } from '@shared/houseRules'
 import {
   emptyBundle,
   type BundleCharacter,
   type BundleEncounter,
   type BundleEvent,
   type BundleHandout,
+  type BundleHouseRule,
   type BundleCreature,
   type BundleMap,
   type BundleQuest,
@@ -36,7 +38,8 @@ export const REVIEW_KINDS = [
   'encounter',
   'event',
   'handout',
-  'reaction'
+  'reaction',
+  'houseRule'
 ] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
@@ -55,11 +58,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   encounter: 'Encounter',
   event: 'Calendar event',
   handout: 'Handout',
-  reaction: 'Lore reaction'
+  reaction: 'Lore reaction',
+  houseRule: 'House rule'
 }
 
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
-const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction']
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule']
 
 const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 
@@ -97,6 +101,8 @@ export interface ReviewItem {
   fromDocument?: boolean
   /** Folder import: an earlier row (from this file) has the same kind and name, so this one starts unticked. */
   duplicateOf?: string
+  /** House rules: the world's rule this one replaces when imported (it is updated, not added). */
+  updates?: string
   source: {
     wiki?: BundleWikiPage
     creature?: BundleCreature
@@ -109,6 +115,8 @@ export interface ReviewItem {
     handout?: BundleHandout
     /** A lore reaction: the row's name is its source (the NPC, page or quest that reacts), its text the reaction. */
     reaction?: BundleReaction
+    /** A house rule: the row's name is its title, its text the rule as written. */
+    houseRule?: BundleHouseRule
   }
 }
 
@@ -121,6 +129,17 @@ export interface ExistingNames {
   /** Optional: older callers don't know characters and encounters. */
   character?: Set<string>
   encounter?: Set<string>
+  /** The world's house rules (kind and title), so an import can say which rule it updates. */
+  houseRule?: { kind: HouseRuleKind; title: string }[]
+}
+
+/** Kinds whose rules are combined in play: an imported one is added unless a rule has the same title. */
+const COMBINED_KINDS = new Set<HouseRuleKind>(['terms', 'languages', 'enchantments', 'reference'])
+
+/** The world rule an imported house rule updates (same kind and title, or the only rule of a single-valued kind), as the import does. */
+export function houseRuleUpdates(rule: { kind: HouseRuleKind; title: string }, existing: ExistingNames['houseRule'] = []): string | undefined {
+  const same = existing.find((x) => x.kind === rule.kind && norm(x.title) === norm(rule.title)) ?? (COMBINED_KINDS.has(rule.kind) ? undefined : existing.find((x) => x.kind === rule.kind))
+  return same?.title
 }
 
 const norm = (s: string) => s.trim().toLowerCase()
@@ -143,7 +162,11 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...bundle.encounters.map((e) => row('encounter', e.name, e.notes, !!existing.encounter?.has(norm(e.name)), { encounter: e })),
     ...bundle.events.map((e) => row('event', e.title, e.notes, false, { event: e })),
     ...bundle.handouts.map((h) => row('handout', h.title, h.text, false, { handout: h })),
-    ...(bundle.reactions ?? []).map((r) => row('reaction', r.source, r.reaction, false, { reaction: r }))
+    ...(bundle.reactions ?? []).map((r) => row('reaction', r.source, r.reaction, false, { reaction: r })),
+    ...(bundle.houseRules ?? []).map((h) => {
+      const updates = houseRuleUpdates(h, existing.houseRule)
+      return { ...row('houseRule', h.title, h.text, false, { houseRule: h }), ...(updates ? { updates } : {}) }
+    })
   ]
 }
 
@@ -165,7 +188,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
@@ -231,6 +254,9 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'reaction':
         if (reaction) out.reactions.push({ ...reaction, source: renamed.get(title.toLowerCase()) ?? title, reaction: it.text })
         break
+      case 'houseRule':
+        if (houseRule) out.houseRules.push({ ...houseRule, title, text: it.text })
+        break
     }
   }
   return out
@@ -258,6 +284,12 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'reaction' && it.source.reaction) {
     const r = it.source.reaction
     return [`${ATTITUDE_LABELS[r.attitude]} · ${TRIGGER_LABELS[r.trigger].label.replace(/^(A|An) /, '').toLowerCase()}: ${r.target}`, r.check].filter(Boolean).join(' · ')
+  }
+  if (it.kind === 'houseRule' && it.source.houseRule) {
+    const h = it.source.houseRule
+    const meta = HOUSE_RULE_META[h.kind]
+    if (!isAutomated(h.kind)) return h.params && (h.params as { pending?: boolean }).pending ? 'Pending · reference only' : 'Reference only'
+    return [meta.label, describeParams(h.kind, h.params), h.editions.length < 3 && h.editions.join(', ')].filter(Boolean).join(' · ')
   }
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`

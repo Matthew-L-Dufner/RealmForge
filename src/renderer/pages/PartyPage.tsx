@@ -1,4 +1,7 @@
-import { BedDouble, Coffee, Plus, Shield, UserPlus } from 'lucide-react'
+import { BedDouble, Coffee, Moon, Plus, Shield, Sun, SunDim, UserPlus } from 'lucide-react'
+import { useState } from 'react'
+import { pcHpPatch, type LightLevel } from '../lib/houseRules'
+import { cn } from '../lib/utils'
 import { restSpellcasting } from '@shared/spellcasting'
 import { PartyCard } from '../components/party/PartyCard'
 import { EmptyDetail } from '../components/codex/common'
@@ -11,6 +14,7 @@ import { useActiveCampaign } from '../stores/worldStore'
 export function PartyPage() {
   const { items, create, update } = useParty()
   const campaign = useActiveCampaign()
+  const [light, setLight] = useState<LightLevel>('bright')
 
   const add = async () => {
     const pc = await create({ name: `Adventurer ${items.length + 1}` })
@@ -19,7 +23,7 @@ export function PartyPage() {
 
   const longRest = () => {
     for (const pc of items) {
-      update(pc.id, { hpCurrent: pc.hpMax, hpTemp: 0, exhaustion: Math.max(0, pc.exhaustion - 1), spellcasting: restSpellcasting(pc.spellcasting, 'long') }, true)
+      update(pc.id, { ...pcHpPatch(pc, { hpCurrent: pc.hpMax, hpTemp: 0 }), exhaustion: Math.max(0, pc.exhaustion - 1), spellcasting: restSpellcasting(pc.spellcasting, 'long') }, true)
     }
     useUi.getState().toast('Long rest: HP and spell slots restored, temp HP cleared, concentration ended, exhaustion −1', 'success')
   }
@@ -74,6 +78,27 @@ export function PartyPage() {
             </span>
           ))}
         </div>
+        <div className="flex items-center rounded-md border border-border p-0.5" role="radiogroup" aria-label="Light">
+          {(
+            [
+              ['bright', Sun, 'Bright light'],
+              ['dim', SunDim, 'Dim light'],
+              ['dark', Moon, 'Darkness']
+            ] as const
+          ).map(([id, Icon, label]) => (
+            <button
+              key={id}
+              role="radio"
+              aria-checked={light === id}
+              aria-label={label}
+              title={`${label}: passive Perception for sight`}
+              onClick={() => setLight(id)}
+              className={cn('grid size-7 cursor-pointer place-items-center rounded', light === id ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground')}
+            >
+              <Icon className="size-4" />
+            </button>
+          ))}
+        </div>
         <Button variant="outline" size="sm" onClick={shortRest} title="Short rest: warlock pact slots come back">
           <Coffee /> Short rest
         </Button>
@@ -86,7 +111,7 @@ export function PartyPage() {
       </div>
       <div className="grid gap-4 p-6 [grid-template-columns:repeat(auto-fill,minmax(20rem,1fr))]">
         {items.map((pc) => (
-          <PartyCard key={pc.id} pc={pc} />
+          <PartyCard key={pc.id} pc={pc} light={light} />
         ))}
       </div>
     </div>

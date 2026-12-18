@@ -6,9 +6,11 @@
  * (`NPCs/`, `Locations/`, `Quests/`…), else it's a lore page. Notes in a folder that has a note
  * of the same name (a "folder note") are nested under it. Stat blocks in NPC/monster notes are
  * read with the offline stat block parser. A "## Reactions" list ("- Hostile to Paladins: …")
- * becomes lore reactions of the note.
+ * becomes lore reactions of the note. Rules notes (`type: rules`, a `Rules/` folder, or a note the
+ * rules recognizer reads as a rules document) become house rules that run in play.
  */
 import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
+import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
 import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 
 export interface NoteFile {
@@ -17,7 +19,7 @@ export interface NoteFile {
   text: string
 }
 
-type NoteKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest'
+type NoteKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'rules'
 
 const KIND_WORDS: [RegExp, NoteKind][] = [
   [/^(npcs?|characters?|people|persons?|cast|nonplayer.*|non-player.*)$/, 'npc'],
@@ -27,7 +29,8 @@ const KIND_WORDS: [RegExp, NoteKind][] = [
   [/^(factions?|organi[sz]ations?|guilds?|groups?|religions?|deities|gods|churches|cults?|houses?)$/, 'faction'],
   [/^(shops?|stores?|merchants?|markets?|taverns?|inns?)$/, 'shop'],
   [/^(items?|magic ?items?|artifacts?|artefacts?|treasures?|equipment|loot|gear|weapons?|armou?r)$/, 'item'],
-  [/^(lore|history|notes?|sessions?|session ?notes?|journal|timeline|events?|legends?|myths?|world)$/, 'lore']
+  [/^(lore|history|notes?|sessions?|session ?notes?|journal|timeline|events?|legends?|myths?|world)$/, 'lore'],
+  [/^(rules?|house ?rules?|homebrew( rules?)?|mechanics|variant rules?|table rules?|custom rules?)$/, 'rules']
 ]
 
 function kindOfWord(word: string): NoteKind | null {
@@ -113,7 +116,7 @@ export interface NotesResult {
 
 export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
   const warnings: string[] = []
-  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [] }
+  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [], houseRules: [] }
   const titles = new Map<string, string>()
   for (const n of notes) {
     const t = title(n.path)
@@ -145,6 +148,15 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
     const dir = dirs.join('/')
     let parent: string | null = folderNote(dir)
     if (parent && parent.toLowerCase() === t.toLowerCase()) parent = folderNote(dirs.slice(0, -1).join('/'))
+
+    // Rules notes: read as house rules (their settings from the text) instead of a page.
+    if (kind === 'rules' || kind === 'lore') {
+      const found = houseRulesFromBlocks(markdownToBlocks(`# ${t}\n\n${content}`), { fileName: t })
+      if (kind === 'rules' || found.isRulesDocument) {
+        raw.houseRules!.push(...(found.rules.length ? found.rules : [{ kind: 'reference', title: t, text: content }]))
+        continue
+      }
+    }
 
     // "## Reactions" lists: how this NPC, place or quest reacts to PCs, items, magic, classes…
     raw.reactions!.push(...reactionsInMarkdown(content, t, kind === 'npc' || kind === 'monster' ? 'creature' : kind === 'quest' ? 'quest' : 'wiki'))

@@ -10,6 +10,9 @@ import { Backlinks } from '../codex/Backlinks'
 import { Button } from '../ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { CompendiumText } from './CompendiumText'
+import { useMemo } from 'react'
+import { renameDeep } from '../../lib/houseRules'
+import { useActiveRules } from '../../stores/houseRulesStore'
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -218,7 +221,10 @@ function ItemView({ edition, item, compact }: { edition: SrdEdition; item: SrdMa
 }
 
 /** A compendium entry already looked up. */
-export function CompendiumEntryView({ entry, compact = false }: { entry: CompendiumEntry; compact?: boolean }) {
+export function CompendiumEntryView({ entry: raw, compact = false }: { entry: CompendiumEntry; compact?: boolean }) {
+  const terms = useActiveRules().terms
+  // The setting's names for planes, materials and languages (house rules).
+  const entry = useMemo(() => renameDeep(raw, terms), [raw, terms])
   return entry.type === 'spell' ? <SpellView edition={entry.edition} spell={entry.spell} compact={compact} /> : <ItemView edition={entry.edition} item={entry.item} compact={compact} />
 }
 

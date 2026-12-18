@@ -3,6 +3,7 @@
  * NPCs, quests made in a conversation), the system prompt for the optional API analysis of
  * PDF/DOCX files, and the JSON schema that constrains the API's output.
  */
+import { defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META } from './houseRules'
 import { BUNDLE_EXTENSION } from './importBundle'
 
 const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
@@ -10,6 +11,25 @@ const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
 - "- item" bullet lists, "1. item" numbered lists, **bold**, *italic*.
 - "> text" is a boxed read-aloud passage for the players; ">! text" is a DM-only secret.
 - [[Exact Name]] links to another entry by its exact name/title (any kind). Link generously: NPCs to their locations, quests to their givers and places.`
+
+/** A kind's settings with lists cut to one example entry, so the prompts stay short and follow the catalogue. */
+/** Example entries for list settings whose defaults rename nothing. */
+const LIST_EXAMPLES: Partial<Record<(typeof HOUSE_RULE_KINDS)[number], Record<string, unknown>>> = {
+  terms: { pairs: [{ from: '<standard name>', to: '<setting name>', matchCase: false }] },
+  languages: { languages: [{ name: '<setting language>', family: '<group>', replaces: ['<standard language>'], notes: '<who speaks it>' }] }
+}
+
+function paramsExample(kind: (typeof HOUSE_RULE_KINDS)[number]): string {
+  const p = { ...(defaultParams(kind) as unknown as Record<string, unknown>), ...LIST_EXAMPLES[kind] }
+  const short = Object.fromEntries(Object.entries(p).map(([k, v]) => [k, Array.isArray(v) && v.length > 1 && typeof v[0] === 'object' ? [v[0]] : v]))
+  return JSON.stringify(short)
+}
+
+/** The house rule kinds the app runs, each with its settings ("params"). */
+export const HOUSE_RULE_SHAPES = [
+  ...HOUSE_RULE_KINDS.map((k) => `- ${k} (${HOUSE_RULE_META[k].label}): ${paramsExample(k)}`),
+  `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`
+].join('\n')
 
 const ENTRY_SHAPES = `{
   "format": "realmforge", "version": 1, "name": "<adventure or set name>",
@@ -90,8 +110,17 @@ const ENTRY_SHAPES = `{
     "target": "<the PC's name, or e.g. Holy Symbol of Bane, Animate Dead, Necromancy, fire, Paladin, Tiefling, Zhentarim>",
     "attitude": "friendly" | "wary" | "hostile" | "afraid" | "curious" | "other",
     "reaction": "<what they do, in a line or two>", "check": "<optional, e.g. DC 15 Persuasion to calm them>"
+  } ],
+  "houseRules": [ {                                 // house rules: RealmForge applies their settings in play
+    "kind": "<a kind from the house rule list below; \"reference\" for a rule it should only show>",
+    "title": "...", "text": "<the rule as written; '- ' lists and '| a | b |' table rows are kept>",
+    "params": { },                                  // the kind's settings, as in the list below
+    "editions": [ "3.5e", "5e", "5.5e" ]            // the game rules it applies to; [] = every campaign
   } ]
-}`
+}
+
+House rule kinds and their settings:
+${HOUSE_RULE_SHAPES}`
 
 /** Prompt the DM pastes into a Claude chat to get an importable bundle. */
 export const CLAUDE_CHAT_PROMPT = `I use RealmForge, an offline tabletop RPG campaign manager. When I ask you for a map, location, NPCs, monsters, quests or random tables, also give me a RealmForge import bundle: one JSON file I save as something${BUNDLE_EXTENSION} and import with "Import file".
@@ -102,6 +131,7 @@ Rules for the bundle:
 - Cross-reference by exact names: quest "giver", wiki "parent", pin "link", zone "table" and [[Name]] links in text.
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
+- When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.
 - When an NPC, place, faction or quest would react to a player character, an item they carry (a holy symbol, a stolen sword), magic they use (a spell, a school such as Necromancy, a damage type such as fire), their class, species or a trait (a background, a faction, a deity), add a lore reaction: RealmForge notifies me when the two meet in play.
 
 ${CONVENTIONS}
@@ -122,6 +152,10 @@ Extract every distinct, reusable entry the text describes:
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
 - wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore.
 - reactions: how an NPC, place, faction or quest reacts to a kind of character or what they carry or cast, when the text says so ("the priests attack anyone bearing the symbol of Bane", "the dryad flees from fire", "elves are refused entry"). "source" is the exact name of the NPC, wiki entry or quest; "trigger" is item, spell, school (of magic), damage (type), class, species or trait; "target" is what they react to; "check" a DC the text gives.
+- houseRules: rule changes the text states (house rules, variant or setting rules). "kind" is the matching kind from the list below and "params" its settings as a JSON object written as a string, read from the text; a rule no kind covers is "reference" with "params": "{}". "text" is the rule as written. "editions" lists the game rules it is limited to ("3.5e", "5e", "5.5e"), or [] for all. A document that is a set of rules gives only houseRules.
+
+House rule kinds and their settings:
+${HOUSE_RULE_SHAPES}
 
 Rules:
 - Use exact names from the text. Do not invent entries or facts; omit what isn't there.
@@ -218,5 +252,6 @@ export const ANALYSIS_JSON_SCHEMA = obj({
       reaction: S,
       check: S
     })
-  )
+  ),
+  houseRules: list(obj({ kind: enumOf([...HOUSE_RULE_KINDS]), title: S, text: S, params: S, editions: list(enumOf(['3.5e', '5e', '5.5e'])) }))
 })

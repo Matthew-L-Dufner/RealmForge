@@ -6,6 +6,7 @@ import {
   Crown,
   Eye,
   EyeOff,
+  Hourglass,
   HeartHandshake,
   MoreHorizontal,
   Plus,
@@ -15,13 +16,18 @@ import {
   X
 } from 'lucide-react'
 import { useState } from 'react'
-import type { CharacterRecord, Combatant, CombatCondition } from '@shared/domain'
+import type { CharacterRecord, Combatant, CombatCondition, GameRules } from '@shared/domain'
+import type { ActiveRules } from '@shared/houseRules'
+import { actionCount, actionPips } from '../../lib/houseRules'
+import { applyPcHp } from '../../stores/houseRuleActions'
+import { DeathSavesControl } from '../party/DeathSaves'
+import { AttackRoller, type AttackTargetOption } from './AttackRoller'
 import { CONDITIONS, fmtMod } from '../../lib/dnd'
 import { cn } from '../../lib/utils'
 import { useCreatures, useParty } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
-import { applyDamageToConcentration, concentrationCheck, endConcentration } from '../../stores/compendiumActions'
+import { concentrationCheck, endConcentration } from '../../stores/compendiumActions'
 import { StatBlockView } from '../creatures/StatBlockView'
 import { HpBar, HpInput } from '../party/HpControl'
 import {
@@ -51,6 +57,7 @@ function ConditionChip({ condition, onChange, onRemove }: { condition: CombatCon
           title="Set duration or remove"
         >
           {condition.name}
+          {condition.damage && <span className="tabular-nums">{condition.damage}</span>}
           {condition.rounds !== null && <span className="rounded bg-background/60 px-1 tabular-nums">{condition.rounds}</span>}
         </button>
       </PopoverTrigger>
@@ -89,10 +96,47 @@ interface Props {
   onChange(patch: Partial<Combatant>): void
   onRemove(): void
   onDuplicate(): void
+  /** House rules for pips, delays and the attack roller (combat running). */
+  running?: boolean
+  edition?: GameRules
+  rules?: ActiveRules
+  targets?: AttackTargetOption[]
+  onHit?(targetId: string, damage: number, conditions: CombatCondition[], crit: boolean): void
+  onActNow?(): void
+}
+
+/** Action, bonus action and reaction pips (house rule: more actions per turn); spent ones are hollow. */
+function ActionPips({ c, edition, rules, pcLevel, onChange }: { c: Combatant; edition: GameRules; rules: ActiveRules; pcLevel: number | undefined; onChange(patch: Partial<Combatant>): void }) {
+  const n = actionCount(c, pcLevel, rules)
+  const pips = actionPips(edition, n)
+  const spent = new Set(c.spent ?? [])
+  return (
+    <div className="flex items-center gap-0.5" role="group" aria-label={`Actions of ${c.name}`} data-testid="action-pips" data-actions={n}>
+      {pips.map((p) => {
+        const used = spent.has(p.key)
+        const main = p.key.startsWith('a') || p.key === 'std' || p.key === 'move'
+        return (
+          <button
+            key={p.key}
+            aria-label={`${p.label}${used ? ' (used)' : ''}`}
+            aria-pressed={used}
+            title={`${p.label}${used ? ' — used (click to restore)' : ' — click when used'}`}
+            onClick={() => onChange({ spent: used ? [...spent].filter((k) => k !== p.key) : [...spent, p.key] })}
+            className={cn(
+              'cursor-pointer border transition-colors',
+              main ? 'size-3.5 rounded-sm' : 'size-3 rounded-full',
+              main ? 'border-[#f5b544]' : p.key === 'bonus' || p.key === 'swift' ? 'border-[#34d399]' : 'border-[#c084fc]',
+              !used && (main ? 'bg-[#f5b544]' : p.key === 'bonus' || p.key === 'swift' ? 'bg-[#34d399]' : 'bg-[#c084fc]')
+            )}
+          />
+        )
+      })}
+    </div>
+  )
 }
 
 /** One line of the initiative tracker. */
-export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDuplicate }: Props) {
+export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDuplicate, running = false, edition = '5.5e', rules, targets = [], onHit, onActNow }: Props) {
   const pc = useParty((s) => (c.kind === 'pc' ? s.items.find((p) => p.id === c.refId) : undefined))
   const creature = useCreatures((s) => (c.kind === 'creature' ? s.items.find((x) => x.id === c.refId) : undefined))
   const updatePc = useParty((s) => s.update)
@@ -112,13 +156,9 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
 
   const applyHp = (next: { hpCurrent: number; hpTemp: number }) => {
     const damage = vitals.hpCurrent + vitals.hpTemp - (next.hpCurrent + next.hpTemp)
-    if (pc) applyDamageToConcentration(pc, next)
-    else concentrationCheck(c.name, c.concentration, damage)
-    if (pc) {
-      updatePc(pc.id, next, true)
-      if (next.hpCurrent === 0 && !pc.conditions.includes('Unconscious')) updatePc(pc.id, { conditions: [...pc.conditions, 'Unconscious'] }, true)
-      return
-    }
+    // PCs: death saves, Unconscious and concentration follow the HP change.
+    if (pc) return applyPcHp(pc, next)
+    concentrationCheck(c.name, c.concentration, damage)
     // Monsters drop at 0 HP; healing brings them back.
     onChange({ ...next, defeated: next.hpCurrent <= 0 ? true : c.defeated && next.hpCurrent > 0 ? false : c.defeated })
   }
@@ -177,6 +217,11 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
               )}
               <span className={cn('truncate font-medium', c.defeated && 'line-through')}>{c.name}</span>
               {c.hidden && <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-label="Hidden from players" />}
+              {c.delayed && (
+                <span className="flex items-center gap-0.5 rounded bg-secondary px-1 text-[10px] text-muted-foreground">
+                  <Hourglass className="size-2.5" /> Delayed
+                </span>
+              )}
             </span>
             <span className="block truncate text-[11px] text-muted-foreground">
               {missingPc
@@ -229,6 +274,14 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
           </div>
         )}
 
+        {running && rules && !c.defeated && <ActionPips c={c} edition={edition} rules={rules} pcLevel={pc?.level} onChange={onChange} />}
+        {c.delayed && onActNow && !isTurn && (
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onActNow} title="Act now, after the current turn (delay house rule)">
+            Act now
+          </Button>
+        )}
+        {pc && rules && onHit && pc.sheet.attacks.length > 0 && targets.length > 0 && <AttackRoller pc={pc} edition={edition} rules={rules} targets={targets} onHit={onHit} />}
+
         <button
           onClick={() => setConcentration(concentration === null ? '' : null)}
           aria-pressed={concentration !== null}
@@ -265,6 +318,19 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
                 </DropdownMenuItem>
               </>
             )}
+            {rules && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Actions per turn</DropdownMenuLabel>
+                {([undefined, 1, 2, 3] as const).map((n) => (
+                  <DropdownMenuItem key={n ?? 'auto'} onSelect={() => onChange({ actions: n ?? null })}>
+                    {(c.actions ?? undefined) === n ? '● ' : ''}
+                    {n === undefined ? `By the rules (${actionCount({ ...c, actions: null }, pc?.level, rules)})` : n}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+              </>
+            )}
             {(pc || creature) && (
               <DropdownMenuItem onSelect={() => openEntity(pc ? { kind: 'character', id: pc.id } : { kind: 'creature', id: creature!.id })}>
                 <ChevronRight /> Open {pc ? 'character' : 'creature'}
@@ -277,6 +343,12 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {pc && pc.hpCurrent <= 0 && (
+        <div className="border-t border-border/60 px-3 py-1.5">
+          <DeathSavesControl pc={pc} compact />
+        </div>
+      )}
 
       {(c.conditions.length > 0 || concentration !== null || expanded) && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 px-3 py-1.5">

@@ -349,7 +349,7 @@ describe('migration 0009', () => {
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO characters (id, campaign_id, name, abilities, conditions) VALUES ('p', 'c', 'Mira', '{}', '[]')`).run()
-    expect(runMigrations(old, all)).toEqual(['0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions'])
+    expect(runMigrations(old, all)).toEqual(['0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules'])
     const row = old.prepare(`SELECT spellcasting FROM characters`).get() as { spellcasting: string }
     expect(normalizeSpellcasting(JSON.parse(row.spellcasting))).toEqual(emptySpellcasting())
     expect(JSON.parse(row.spellcasting)).toEqual(emptySpellcasting())

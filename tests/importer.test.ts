@@ -323,12 +323,14 @@ describe('docx extraction', () => {
     const doc = `<w:document xmlns:w="x"><w:body>
       <w:p><w:pPr><w:pStyle w:val="ListNumber"/></w:pPr><w:r><w:t>Talk to the fishers.</w:t></w:r></w:p>
       <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Row out to the reef.</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>At low tide.</w:t></w:r></w:p>
       <w:p><w:r><w:t>Plain text.</w:t></w:r></w:p>
     </w:body></w:document>`
     const styles = `<w:styles><w:style w:type="paragraph" w:styleId="ListNumber"><w:name w:val="List Number"/></w:style></w:styles>`
     expect(extractDocx(makeDocx({ 'word/document.xml': doc, 'word/styles.xml': styles })).map((b) => b.text)).toEqual([
       '- Talk to the fishers.',
       '- Row out to the reef.',
+      '  - At low tide.',
       'Plain text.'
     ])
   })
@@ -435,7 +437,7 @@ describe('applying a bundle', () => {
     repo.createCreature(db, { kind: 'npc', name: 'Old Friend' })
     const { bundle } = normalizeBundle(BUNDLE)
     const res = applyBundle(db, dir, campaign, bundle)
-    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0 })
+    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0 })
     expect(res.warnings).toEqual([])
 
     const coast = repo.listWikiPages(db).find((w) => w.title === 'Sword Coast')!

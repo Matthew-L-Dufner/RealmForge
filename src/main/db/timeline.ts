@@ -13,6 +13,7 @@ import type {
 } from '../../shared/domain'
 import { emptyCoins } from '../../shared/domain'
 import { dueSteps, stepTracker } from '../../shared/tracker'
+import { normalizeSheet, sheetWithoutMissingFactions } from '../../shared/pcSheet'
 import type { WorldDb } from './client'
 import { getCampaign } from './repo'
 import {
@@ -268,7 +269,8 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
   const keep = <T>(id: T | null, ok: Set<T>) => (id !== null && ok.has(id) ? id : null)
 
   const rows: Record<SnapshotKey, unknown[]> = {
-    characters: snap.characters.map((c) => ({ ...c, campaignId })),
+    // Older snapshots have no sheet; renown loses links to faction pages deleted since.
+    characters: snap.characters.map((c) => ({ ...c, campaignId, sheet: sheetWithoutMissingFactions(normalizeSheet((c as { sheet?: unknown }).sheet), wikiIds) })),
     encounters: snap.encounters.map((e) => ({ ...e, campaignId })),
     quests: snap.quests.map((q) => ({ ...q, campaignId, giverId: keep(q.giverId, creatureIds) })),
     loot: snap.loot.map((l) => ({ ...l, campaignId, ownerId: keep(l.ownerId, charIds), wikiId: keep(l.wikiId, wikiIds) })),

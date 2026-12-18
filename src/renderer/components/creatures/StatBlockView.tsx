@@ -4,6 +4,9 @@ import { cn } from '../../lib/utils'
 import { useDice } from '../../stores/diceStore'
 import { useUi } from '../../stores/uiStore'
 import { StatBlockView35 } from './StatBlockView35'
+import { useMemo } from 'react'
+import { renameDeep } from '../../lib/houseRules'
+import { useActiveRules } from '../../stores/houseRulesStore'
 
 /** Rolls an expression from a stat block and shows the result as a toast. */
 export function quickRoll(expr: string, label: string): void {
@@ -57,7 +60,10 @@ function Section({ title, entries, name, intro }: { title: string; entries: Stat
 }
 
 /** Printed-style stat block (5e, or 3.5e when the block has 3.5e lines) with clickable attack and damage rolls. */
-export function StatBlockView({ name, stats, className }: { name: string; stats: StatBlock; className?: string }) {
+/** A stat block, with the setting's names for legacy terms and languages (house rules). */
+export function StatBlockView({ name, stats: raw, className }: { name: string; stats: StatBlock; className?: string }) {
+  const terms = useActiveRules().terms
+  const stats = useMemo(() => renameDeep(raw, terms), [raw, terms])
   if (isStatBlock35(stats)) return <StatBlockView35 name={name} stats={stats} className={className} />
   return <StatBlockView5e name={name} stats={stats} className={className} />
 }

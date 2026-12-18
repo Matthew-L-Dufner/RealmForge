@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { applyHpChange, describeHpChange, parseHpInput, type HpState } from '../../lib/dnd'
 import { cn } from '../../lib/utils'
+import { currentRules } from '../../stores/houseRulesStore'
 import { useUi } from '../../stores/uiStore'
 
 export function HpBar({ hpCurrent, hpMax, hpTemp, className }: HpState & { className?: string }) {
@@ -36,7 +37,8 @@ export function HpInput({ name, state, onApply, className }: { name: string; sta
           setError(true)
           return
         }
-        onApply(applyHpChange(state, change))
+        // House rule: temporary hit points stack up to a cap.
+        onApply(applyHpChange(state, change, { tempCap: currentRules().tempHp?.cap ?? null }))
         useUi.getState().toast(`${name}: ${describeHpChange(change)}`, change.kind === 'damage' ? 'error' : 'success')
         setValue('')
       }}

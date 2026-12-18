@@ -21,6 +21,8 @@ import { Input, NativeSelect, Textarea } from '../ui/input'
 import { SrdPicker } from './SrdPicker'
 import { StatBlockEditor } from './StatBlockEditor'
 import { StatBlockView } from './StatBlockView'
+import { renameDeep } from '../../lib/houseRules'
+import { currentRules } from '../../stores/houseRulesStore'
 
 type Tab = 'profile' | 'stats' | 'notes'
 
@@ -231,7 +233,7 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
                 Blank {rules === '3.5e' ? '5e' : '3.5e'} stat block
               </Button>
               <SrdPicker
-                onPick={(m, ed) => set({ stats: structuredClone(m.stats), source: creature.source || `${SRD_EDITIONS[ed].source} (${m.name})` })}
+                onPick={(m, ed) => set({ stats: renameDeep(structuredClone(m.stats), currentRules().terms), source: creature.source || `${SRD_EDITIONS[ed].source} (${m.name})` })}
               />
             </div>
           </div>

@@ -103,9 +103,11 @@ export function extractDocx(file: Buffer): DocBlock[] {
       const runs = [...inner.matchAll(/<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g)].filter((r) => /<w:t[\s>]/.test(r[1]!))
       if (runs.length && runs.every((r) => /<w:b(?:\s+w:val="(?:1|true|on)")?\s*\/>/.test(r[1]!))) level = 4
     }
-    // List paragraphs (direct numbering or a "List …" style) keep a bullet so quest steps and lists survive.
+    // List paragraphs (direct numbering or a "List …" style) keep a bullet so quest steps and lists survive;
+    // nested items (list level 1+) are indented two spaces per level, as in markdown.
     const isList = !level && (/<w:numPr>/.test(inner) || (style !== undefined && lists.has(style)))
-    blocks.push({ text: isList && !/^\s*(?:[-•*]|\d{1,3}[.)])\s/.test(text) ? `- ${text}` : text, level })
+    const indent = isList ? '  '.repeat(Math.min(5, Number(/<w:ilvl w:val="(\d)"/.exec(inner)?.[1] ?? 0))) : ''
+    blocks.push({ text: isList && !/^\s*(?:[-•*]|\d{1,3}[.)])\s/.test(text) ? `${indent}- ${text}` : text, level })
   }
   return blocks
 }

@@ -1,8 +1,10 @@
-import { Award, ChevronLeft, ChevronRight, Dices, Flag, Play, RotateCcw, Square, UserPlus, Users } from 'lucide-react'
+import { Award, ChevronLeft, ChevronRight, Dices, Flag, Gavel, Hourglass, Play, RotateCcw, Square, UserPlus, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type { Combatant, EncounterPatch, EncounterRecord } from '@shared/domain'
+import type { Combatant, CombatCondition, EncounterPatch, EncounterRecord } from '@shared/domain'
 import {
+  actNow,
   blankCombatant,
+  delayTurn,
   combatDifficulty,
   copyNames,
   encounterEnemies,
@@ -15,8 +17,15 @@ import {
   startCombat
 } from '../../lib/encounter'
 import { formatEl } from '../../lib/rules35'
+import { applyHpChange } from '../../lib/dnd'
+import { addBleed, turnReminders, turnStartDamage } from '../../lib/houseRules'
+import { applyPcHp } from '../../stores/houseRuleActions'
+import { useActiveRules } from '../../stores/houseRulesStore'
+import { combatantVitals } from './CombatantRow'
+import type { AttackTargetOption } from './AttackRoller'
 import { cn } from '../../lib/utils'
-import { useEncounters, useParty } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useParty } from '../../stores/codexStores'
+import { concentrationCheck } from '../../stores/compendiumActions'
 import { logToLiveSession } from '../../stores/sessionLogStore'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
@@ -42,10 +51,14 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   const update = useEncounters((s) => s.update)
   const remove = useEncounters((s) => s.remove)
   const party = useParty((s) => s.items)
+  const creatures = useCreatures((s) => s.items)
   const campaign = useActiveCampaign()
   const [awardOpen, setAwardOpen] = useState(false)
   const set = (patch: EncounterPatch, immediate = false) => update(e.id, patch, immediate)
   const running = e.status === 'running'
+  const houseRules = useActiveRules()
+  const edition = e.rules === '3.5e' ? '3.5e' : (campaign?.rules ?? '5.5e')
+  const reminders = running ? turnReminders(houseRules, e.combatants) : []
 
   const order = useMemo(() => (running ? sortByInitiative(e.combatants) : e.combatants), [e.combatants, running])
   const pcsHere = e.combatants.filter((c) => c.kind === 'pc')
@@ -103,17 +116,78 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     logToLiveSession('combat', `Combat started: ${e.name}`)
   }
 
-  const advance = () => {
-    const s = nextTurn(e)
-    for (const x of s.expired) useUi.getState().toast(`${x.combatant}: ${x.condition} ended`, 'info')
-    // Mirror expired conditions onto PCs' party cards.
-    for (const x of s.expired) {
+  /** Toasts ended conditions and mirrors them onto PCs' party cards. */
+  const reportExpired = (expired: { combatant: string; condition: string }[]) => {
+    for (const x of expired) useUi.getState().toast(`${x.combatant}: ${x.condition} ended`, 'info')
+    for (const x of expired) {
       const c = e.combatants.find((cc) => cc.name === x.combatant && cc.kind === 'pc')
       const pc = c && party.find((p) => p.id === c.refId)
       if (pc) useParty.getState().update(pc.id, { conditions: pc.conditions.filter((n) => n !== x.condition) })
     }
+  }
+
+  /** Damage to one combatant: PCs through their character (death saves), others on the row. */
+  const damageCombatants = (combatants: Combatant[], id: string, amount: number, extra: CombatCondition[] = [], crit = false): Combatant[] => {
+    const c = combatants.find((x) => x.id === id)
+    if (!c) return combatants
+    const pc = c.kind === 'pc' ? party.find((p) => p.id === c.refId) : undefined
+    const conditions = extra.reduce((list, cond) => addBleed(list, cond), c.conditions)
+    if (pc) {
+      if (amount > 0) applyPcHp(pc, applyHpChange(pc, { kind: 'damage', amount }), crit)
+      if (conditions === c.conditions) return combatants
+      const names = new Set([...pc.conditions, ...conditions.map((x) => x.name)])
+      if (names.size !== pc.conditions.length) useParty.getState().update(pc.id, { conditions: [...names] })
+      return combatants.map((x) => (x.id === id ? { ...x, conditions } : x))
+    }
+    if (amount > 0 && c.concentration !== null) concentrationCheck(c.name, c.concentration, amount)
+    const vit = combatantVitals(c, undefined)
+    const next = amount > 0 ? applyHpChange(vit, { kind: 'damage', amount }) : vit
+    return combatants.map((x) => (x.id === id ? { ...x, ...next, conditions, defeated: next.hpCurrent <= 0 ? true : x.defeated } : x))
+  }
+
+  /** Bleeding (and other damage over time) at the start of the new turn. */
+  const startOfTurn = (turnId: string | null, combatants: Combatant[]): Combatant[] => {
+    const who = combatants.find((c) => c.id === turnId)
+    if (!who) return combatants
+    let out = combatants
+    for (const d of turnStartDamage(who.conditions)) {
+      if (d.amount <= 0) continue
+      out = damageCombatants(out, who.id, d.amount)
+      const text = `${who.name} takes ${d.amount} damage from ${d.condition}`
+      useUi.getState().toast(text, 'error')
+      logToLiveSession('combat', text)
+    }
+    return out
+  }
+
+  const advance = () => {
+    const s = nextTurn(e)
+    reportExpired(s.expired)
+    set({ round: s.round, turnId: s.turnId, combatants: startOfTurn(s.turnId, s.combatants) }, true)
+  }
+
+  const delay = () => {
+    const who = e.combatants.find((c) => c.id === e.turnId)
+    const s = delayTurn(e)
+    set({ round: s.round, turnId: s.turnId, combatants: startOfTurn(s.turnId, s.combatants) }, true)
+    if (who) logToLiveSession('combat', `${who.name} delays`)
+  }
+
+  const actNowFor = (id: string) => {
+    const s = actNow(e, id)
+    reportExpired(s.expired)
     set({ round: s.round, turnId: s.turnId, combatants: s.combatants }, true)
   }
+
+  const hit = (targetId: string, damage: number, conditions: CombatCondition[], crit: boolean) => setCombatants(damageCombatants(e.combatants, targetId, damage, conditions, crit))
+
+  const targets: AttackTargetOption[] = order
+    .filter((c) => !c.defeated)
+    .map((c) => {
+      const pc = c.kind === 'pc' ? party.find((p) => p.id === c.refId) : undefined
+      const stats = (c.kind === 'creature' ? creatures.find((x) => x.id === c.refId)?.stats : null) ?? c.stats
+      return { id: c.id, name: c.name, ac: combatantVitals(c, pc).ac, type: stats?.type ?? '' }
+    })
 
   const back = () => {
     const s = previousTurn(e)
@@ -200,6 +274,11 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
             <Button size="sm" onClick={advance} title="Next turn (N)">
               Next turn <ChevronRight />
             </Button>
+            {houseRules.delay && (
+              <Button size="sm" variant="outline" onClick={delay} disabled={!current} title="Delay this turn: act later in the round (house rule)">
+                <Hourglass /> Delay
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={() => rollMissing()} title="Roll for creatures without initiative">
               <Dices /> Roll missing
             </Button>
@@ -240,6 +319,16 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
         )}
       </div>
 
+      {reminders.length > 0 && (
+        <div className="flex flex-col gap-0.5 rounded-lg border border-border bg-card/60 px-3 py-2 text-xs text-muted-foreground" aria-label="House rule reminders" data-testid="turn-reminders">
+          {reminders.map((r) => (
+            <p key={r} className="flex items-start gap-1.5">
+              <Gavel className="mt-0.5 size-3 shrink-0 text-primary" /> {r}
+            </p>
+          ))}
+        </div>
+      )}
+
       {e.combatants.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
           Add the party and some creatures to see how tough the fight is, then start combat to run initiative.
@@ -251,6 +340,12 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
               key={c.id}
               combatant={c}
               isTurn={running && c.id === e.turnId}
+              running={running}
+              edition={edition}
+              rules={houseRules}
+              targets={targets.filter((t) => t.id !== c.id)}
+              onHit={hit}
+              onActNow={houseRules.delay ? () => actNowFor(c.id) : undefined}
               onChange={(patch) => patchCombatant(c.id, patch)}
               onRemove={() => setCombatants(e.combatants.filter((x) => x.id !== c.id), e.turnId === c.id ? { turnId: null } : {})}
               onDuplicate={() => {

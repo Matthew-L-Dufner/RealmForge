@@ -26,6 +26,8 @@ import {
 import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
 import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
+import type { GameRules } from './domain'
+import { HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
 
 export const BUNDLE_FORMAT = 'realmforge'
 export const BUNDLE_VERSION = 1
@@ -217,6 +219,20 @@ export interface BundleReaction {
   check: string
 }
 
+/**
+ * A house rule of the world (world content). Automated kinds carry the settings the app runs
+ * them with; anything else is a `reference` rule. Applying a bundle updates a rule of the same
+ * kind and title (single-valued kinds: the world's rule of that kind) instead of adding another.
+ */
+export interface BundleHouseRule {
+  kind: HouseRuleKind
+  title: string
+  text: string
+  params: HouseRuleParams
+  /** Game rules it applies to; empty = every campaign. */
+  editions: GameRules[]
+}
+
 export interface ImportBundle {
   format: typeof BUNDLE_FORMAT
   version: typeof BUNDLE_VERSION
@@ -232,6 +248,7 @@ export interface ImportBundle {
   events: BundleEvent[]
   handouts: BundleHandout[]
   reactions: BundleReaction[]
+  houseRules: BundleHouseRule[]
 }
 
 export function emptyBundle(name = ''): ImportBundle {
@@ -248,7 +265,8 @@ export function emptyBundle(name = ''): ImportBundle {
     encounters: [],
     events: [],
     handouts: [],
-    reactions: []
+    reactions: [],
+    houseRules: []
   }
 }
 
@@ -267,6 +285,7 @@ export interface BundleApplyResult {
     events: number
     handouts: number
     reactions: number
+    houseRules: number
   }
   /** Linkable entries created, in bundle order (wiki, creatures, quests, tables, maps, characters, encounters). */
   created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map' | 'character' | 'encounter'; id: string }[]
@@ -720,8 +739,65 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
   }
   bundle.reactions.splice(2000)
 
+  // House rules: "houseRules" (or "rules"), each { kind, title, text, params, editions }.
+  for (const r of [...arr(raw.houseRules), ...arr(raw.rules)]) {
+    const rule = normalizeHouseRule(r)
+    if (typeof rule === 'string') warnings.push(rule)
+    else bundle.houseRules.push(rule)
+  }
+  bundle.houseRules.splice(500)
+
   return { bundle, warnings }
 }
+
+const HOUSE_RULE_ALIASES: Record<string, HouseRuleKind> = {
+  traitsavedc: 'traitSaveDc', traitdc: 'traitSaveDc', savedc: 'traitSaveDc',
+  naturalarmor: 'naturalArmor',
+  scaling: 'scaling', scalingschedule: 'scaling',
+  dimlight: 'dimLight', lowlight: 'dimLight',
+  terms: 'terms', terminology: 'terms', names: 'terms',
+  languages: 'languages', language: 'languages',
+  travelscale: 'travelScale', travel: 'travelScale',
+  renown: 'renown',
+  twoactions: 'twoActions', actions: 'twoActions',
+  opportunityattacks: 'opportunityAttacks', opportunityattack: 'opportunityAttacks',
+  charging: 'charging', charge: 'charging',
+  downed: 'downed', deathsaves: 'downed',
+  delay: 'delay',
+  freespeech: 'freeSpeech', speech: 'freeSpeech',
+  temphp: 'tempHp', temporaryhitpoints: 'tempHp',
+  enchantments: 'enchantments', weaponenchantments: 'enchantments',
+  materials: 'materials',
+  reference: 'reference', note: 'reference', other: 'reference'
+}
+
+/** One house rule from bundle JSON (params may be an object or a JSON string), or a warning. */
+function normalizeHouseRule(r: unknown): BundleHouseRule | string {
+  if (!isObj(r)) return 'Skipped a house rule that is not an object.'
+  const rawKind = str(r.kind ?? r.type, 40)
+  const kind: HouseRuleKind = isHouseRuleKind(rawKind) ? rawKind : (HOUSE_RULE_ALIASES[rawKind.toLowerCase().replace(/[^a-z]/g, '')] ?? 'reference')
+  const meta = HOUSE_RULE_META[kind]
+  const title = str(r.title ?? r.name, 200) || meta.title
+  let params: unknown = r.params ?? r.settings
+  if (typeof params === 'string') {
+    try {
+      params = JSON.parse(params)
+    } catch {
+      params = {}
+    }
+  }
+  if (kind === 'reference' && params === undefined && r.pending !== undefined) params = { pending: r.pending }
+  return {
+    kind,
+    title,
+    text: longText(r.text ?? r.description ?? r.content).slice(0, 20_000),
+    params: normalizeParams(kind, params ?? {}),
+    editions: r.editions === undefined ? [...meta.editions] : normalizeEditions(arr(r.editions))
+  }
+}
+
+/** House rule kinds a bundle may name (for docs and the JSON schema). */
+export const BUNDLE_HOUSE_RULE_KINDS: readonly HouseRuleKind[] = HOUSE_RULE_KINDS
 
 const TRIGGER_ALIASES: Record<string, ReactionTrigger> = {
   pc: 'character', player: 'character', 'player-character': 'character', character: 'character',
@@ -958,6 +1034,11 @@ export function mergeBundles(name: string, parts: ImportBundle[]): ImportBundle 
     out.handouts.push(...p.handouts)
     const rkey = (r: BundleReaction) => `${key(r.source)}|${r.trigger}|${key(r.target)}`
     for (const r of p.reactions ?? []) if (!out.reactions.some((x) => rkey(x) === rkey(r))) out.reactions.push(r)
+    for (const r of p.houseRules ?? []) {
+      const prev = out.houseRules.find((x) => x.kind === r.kind && key(x.title) === key(r.title))
+      if (prev) prev.text = [prev.text, r.text].filter(Boolean).join('\n\n')
+      else out.houseRules.push(r)
+    }
   }
   return out
 }
@@ -973,6 +1054,7 @@ export function bundleItemCount(b: ImportBundle): number {
     b.encounters.length +
     b.events.length +
     b.handouts.length +
-    b.reactions.length
+    b.reactions.length +
+    (b.houseRules?.length ?? 0)
   )
 }

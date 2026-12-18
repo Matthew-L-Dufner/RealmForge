@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FileUp,
   FolderOpen,
+  Gavel,
   Gem,
   Landmark,
   Loader2,
@@ -55,7 +56,8 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   encounter: Swords,
   event: CalendarDays,
   handout: FileImage,
-  reaction: Sparkles
+  reaction: Sparkles,
+  houseRule: Gavel
 }
 
 /** Import from PDF/Word documents and RealmForge bundles, with a review step before anything is saved. */
@@ -415,6 +417,7 @@ function Row({ it, active }: { it: ReviewItem; active: boolean }) {
       </div>
       {it.exists && <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">exists</span>}
       {it.duplicateOf && <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">same name</span>}
+      {it.updates && <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">updates</span>}
       {it.confidence === 'low' && <span className="size-2 shrink-0 rounded-full bg-amber-400" title={CONFIDENCE_TEXT.low} />}
     </div>
   )
@@ -446,12 +449,13 @@ function Detail({ it }: { it: ReviewItem }) {
           From <span className="font-mono">{it.file}</span>
         </p>
       )}
-      {(it.reason || it.exists || it.duplicateOf) && (
+      {(it.reason || it.exists || it.duplicateOf || it.updates) && (
         <p className="text-xs text-muted-foreground">
           {it.confidence && <span className={cn(it.confidence === 'low' && 'text-amber-300')}>{CONFIDENCE_TEXT[it.confidence]}: </span>}
           {it.reason}
           {it.exists && <span className="ml-1 text-amber-300">An entry with this name already exists; importing adds a second one.</span>}
           {it.duplicateOf && <span className="ml-1 text-amber-300">Same name as an entry from {it.duplicateOf}; tick it to import both.</span>}
+          {it.updates && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
         </p>
       )}
 
@@ -508,7 +512,7 @@ function Detail({ it }: { it: ReviewItem }) {
 
       {it.kind !== 'map' && (
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : it.kind === 'handout' && imageOnly ? 'Caption (shown to the players)' : 'Notes'}</span>
+          <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : it.kind === 'houseRule' ? 'Rule text' : it.kind === 'handout' && imageOnly ? 'Caption (shown to the players)' : 'Notes'}</span>
           <Textarea
             value={it.text}
             onChange={(e) => update(it.uid, { text: e.target.value })}
@@ -557,7 +561,8 @@ function DoneStage() {
     [c.encounters, 'encounter'],
     [c.events, 'calendar event'],
     [c.handouts, 'handout'],
-    [c.reactions, 'lore reaction']
+    [c.reactions, 'lore reaction'],
+    [c.houseRules, 'house rule']
   ] as const
   return (
     <>
