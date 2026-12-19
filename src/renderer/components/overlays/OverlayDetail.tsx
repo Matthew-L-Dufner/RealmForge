@@ -1,7 +1,7 @@
 import { Braces, Download, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { newOverlayState, type SpeciesOverlayRecord } from '@shared/speciesOverlay'
-import { CATEGORY_LABELS, DURATION_LABELS, SPIKE_LABELS, abilityName, overlayView, tagLabel } from '../../lib/speciesOverlays'
+import { CATEGORY_LABELS, DURATION_LABELS, abilityName, overlayView, tagLabel } from '../../lib/speciesOverlays'
 import { errorMessage } from '../../lib/utils'
 import { useCreatures, useParty } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
@@ -10,7 +10,7 @@ import { useUi } from '../../stores/uiStore'
 import { DeleteButton } from '../codex/common'
 import { Button } from '../ui/button'
 import { NativeSelect } from '../ui/input'
-import { Chip, ClockChip, DefenceChips, FeatureCard, ModifierList, Section, SuppressedList } from './OverlayParts'
+import { ArchetypeLine, ArchetypeLines, Chip, ClockChip, DefenceChips, FeatureCard, ModifierList, Section, StepList, SuppressedList } from './OverlayParts'
 import { OverlayJsonDialog } from './OverlayJsonDialog'
 
 const NEUTRAL = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }
@@ -23,11 +23,19 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
   const creatures = useCreatures((s) => s.items)
   const [level, setLevel] = useState(Math.min(20, Math.max(1, def.forkLevel)))
   const [variantId, setVariantId] = useState<string>(def.variants[0]?.id ?? '')
+  const [breedId, setBreedId] = useState<string>(def.breeds?.[0]?.id ?? '')
+  const [archetypeId, setArchetypeId] = useState<string>(def.archetypes?.[0]?.id ?? '')
   const [editing, setEditing] = useState(false)
   const preview = useMemo(
-    () => overlayView(def, { ...newOverlayState(def, level), selectedVariantId: variantId || null, currentResourcePoints: 0 }, { abilities: NEUTRAL, level }),
-    [def, level, variantId]
+    () =>
+      overlayView(
+        def,
+        { ...newOverlayState(def, level), selectedVariantId: variantId || null, selectedBreedId: breedId || null, classArchetype: archetypeId || null, currentResourcePoints: 0 },
+        { abilities: NEUTRAL, level }
+      ),
+    [def, level, variantId, breedId, archetypeId]
   )
+  const labels = preview.labels
   const bearers = [
     ...party.filter((c) => c.overlay?.overlayId === def.id).map((c) => ({ id: c.id, name: c.name, kind: 'character' as const })),
     ...creatures.filter((c) => c.overlay?.overlayId === def.id).map((c) => ({ id: c.id, name: c.name, kind: 'creature' as const }))
@@ -106,6 +114,29 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
             </div>
           </Section>
         )}
+        {def.abilityChoice && (
+          <Section title={def.abilityChoice.name}>
+            {def.abilityChoice.description && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{def.abilityChoice.description}</p>}
+            <div className="flex flex-wrap gap-1" data-testid="overlay-ability-choice">
+              <Chip tone="primary">{`+${def.abilityChoice.single} to one ability`}</Chip>
+              <Chip tone="primary">{`or +${def.abilityChoice.split[0]} / +${def.abilityChoice.split[1]} to two`}</Chip>
+              {def.abilityChoice.levelBonus && <Chip tone="primary">{`+${def.abilityChoice.levelBonus.value} to an ability at level ${def.abilityChoice.levelBonus.level}`}</Chip>}
+            </div>
+          </Section>
+        )}
+        {def.archetypes && def.archetypes.length > 0 && (
+          <Section title={`${labels.archetype}s`}>
+            <div className="flex flex-col gap-1 text-xs" data-testid="overlay-archetypes">
+              {def.archetypes.map((a) => (
+                <div key={a.id} className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">{a.name}</span>
+                  {a.classes && a.classes.length > 0 && <span className="text-muted-foreground">{a.classes.join(', ')}</span>}
+                  {a.description && <span className="text-muted-foreground">· {a.description}</span>}
+                </div>
+              ))}
+            </div>
+          </Section>
+        )}
       </div>
 
       {def.resourcePool && (
@@ -148,6 +179,11 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
                 {t.suppressesTags.map((tag) => (
                   <Chip key={tag} tone="danger">{`no ${tagLabel(tag)}`}</Chip>
                 ))}
+                {t.byArchetype && (
+                  <div className="w-full pl-2">
+                    <ArchetypeLines by={t.byArchetype} archetypes={def.archetypes} />
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -200,34 +236,28 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
       )}
 
       <Section title="Progression">
-        <div className="flex flex-col gap-2">
-          {def.baseProgression.map((s, i) => (
-            <div key={`${s.level}-${i}`} className="flex gap-3">
-              <div className="w-16 shrink-0 pt-1 text-right">
-                <div className="text-sm font-semibold">Level {s.level}</div>
-                <Chip tone={s.spikeType === 'major' ? 'primary' : s.spikeType === 'fork' ? 'warn' : 'muted'}>{SPIKE_LABELS[s.spikeType]}</Chip>
-              </div>
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5 border-l border-border pl-3">
-                {s.title && <div className="text-sm font-medium">{s.title}</div>}
-                <div className="flex flex-wrap gap-1">
-                  {Object.entries(s.abilityBonuses ?? {}).map(([a, v]) => (
-                    <Chip key={a} tone="primary">{`${v! > 0 ? '+' : ''}${v} ${a}`}</Chip>
-                  ))}
-                  {s.naturalArmorBase !== undefined && <Chip>{`Natural armor ${s.naturalArmorBase} + DEX`}</Chip>}
-                  {s.dr && <Chip>{`DR ${s.dr.value}/${s.dr.bypass || '—'}${s.dr.apexBonus ? ` (apex +${s.dr.apexBonus})` : ''}`}</Chip>}
-                  {s.fastHealingOrRegen && <Chip tone="ok">{`${s.fastHealingOrRegen.tag === 'regeneration' ? 'Regeneration' : 'Fast healing'} ${s.fastHealingOrRegen.value}`}</Chip>}
-                </div>
-                {s.features.map((f) => (
-                  <FeatureCard key={f.id} f={{ feature: f }} poolName={def.resourcePool?.name} />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        <StepList steps={def.baseProgression} poolName={def.resourcePool?.name} archetypes={def.archetypes} />
       </Section>
 
+      {def.breeds && def.breeds.length > 0 && (
+        <Section title={`${def.labels?.breed ?? 'Breed'}s (one is chosen with the overlay)`}>
+          <div className="flex flex-col gap-3" data-testid="overlay-breeds">
+            {def.breeds.map((b) => (
+              <div key={b.id} className="flex flex-col gap-2 rounded-md border border-border p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">{b.name}</span>
+                  <Chip>id: {b.id}</Chip>
+                </div>
+                {b.description && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{b.description}</p>}
+                <StepList steps={b.progression} poolName={def.resourcePool?.name} archetypes={def.archetypes} />
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
       {def.variants.length > 0 && (
-        <Section title={`Variants (chosen at level ${def.forkLevel})`}>
+        <Section title={`${labels.variant}s (chosen at level ${def.forkLevel})`}>
           <div className="grid gap-3 md:grid-cols-2">
             {def.variants.map((v) => (
               <div key={v.id} className="flex flex-col gap-2 rounded-md border border-border p-3">
@@ -242,7 +272,7 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
                       Level {m.level}: {m.title}
                     </div>
                     {m.features.map((f) => (
-                      <FeatureCard key={f.id} f={{ feature: f }} poolName={def.resourcePool?.name} />
+                      <FeatureCard key={f.id} f={{ feature: f }} poolName={def.resourcePool?.name} archetypes={def.archetypes} />
                     ))}
                   </div>
                 ))}
@@ -267,9 +297,29 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
               className="w-40 accent-[var(--color-primary)]"
             />
             <span className="w-5 font-semibold">{level}</span>
+            {def.breeds && def.breeds.length > 0 && (
+              <NativeSelect aria-label="Preview breed" value={breedId} onChange={(e) => setBreedId(e.target.value)} className="h-7 w-36 text-xs">
+                <option value="">{`No ${labels.breed.toLowerCase()}`}</option>
+                {def.breeds.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+            {def.archetypes && def.archetypes.length > 0 && (
+              <NativeSelect aria-label="Preview archetype" value={archetypeId} onChange={(e) => setArchetypeId(e.target.value)} className="h-7 w-36 text-xs">
+                <option value="">{`No ${labels.archetype.toLowerCase()}`}</option>
+                {def.archetypes.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
             {def.variants.length > 0 && (
               <NativeSelect aria-label="Preview variant" value={variantId} onChange={(e) => setVariantId(e.target.value)} className="h-7 w-40 text-xs">
-                <option value="">No variant</option>
+                <option value="">{`No ${labels.variant.toLowerCase()}`}</option>
                 {def.variants.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
@@ -285,7 +335,10 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
           <DefenceChips view={preview} />
           {preview.clock && clock && <ClockChip clock={preview.clock} name={clock.name} />}
           <SuppressedList view={preview} />
-          {preview.needsVariant && <Chip tone="warn">Choose a variant</Chip>}
+          {preview.needsVariant && <Chip tone="warn">{`Choose a ${labels.variant.toLowerCase()}`}</Chip>}
+          {preview.clockParts.map((x, i) => (
+            <ArchetypeLine key={i} part={x.part} />
+          ))}
           {preview.resource && <Chip>{`${preview.resource.name} cap ${preview.resource.cap ?? '—'}`}</Chip>}
           <div className="grid gap-2 md:grid-cols-2">
             {preview.features.map((f) => (

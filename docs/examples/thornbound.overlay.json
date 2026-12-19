@@ -5,7 +5,41 @@
   "name": "Thornbound",
   "category": "cursed",
   "loreSummary": "An example overlay: a briar curse that roots in a living body and grows with it. It needs fresh rain-water to stay green.",
+  "labels": { "breed": "Seedline", "archetype": "Calling" },
   "languagesAdded": ["Sylvan"],
+  "abilityChoice": {
+    "name": "Rootbond",
+    "description": "Where the briar takes hold: +2 to one ability, or +1 to two, and +1 more at level 4.",
+    "single": 2,
+    "split": [1, 1],
+    "levelBonus": { "level": 4, "value": 1 }
+  },
+  "breeds": [
+    {
+      "id": "rosebriar",
+      "name": "Rosebriar",
+      "description": "Flowering thorns that charm the fey.",
+      "progression": [
+        { "level": 1, "features": [{ "id": "petal_cloak", "name": "Petal cloak", "description": "Fey find the bearer charming.", "modifiers": [{ "type": "advantage", "on": "Persuasion checks with fey" }] }] },
+        { "level": 6, "title": "Blooming", "abilityBonuses": { "CHA": 1 }, "features": [] }
+      ]
+    },
+    {
+      "id": "blackthorn",
+      "name": "Blackthorn",
+      "description": "Hard, dark wood.",
+      "progression": [
+        { "level": 1, "naturalArmorBase": 13, "features": [{ "id": "black_bark", "name": "Black bark", "description": "The bark is harder than most." }] },
+        { "level": 6, "title": "Ironwood", "features": [{ "id": "ironwood", "name": "Ironwood", "description": "Clubs glance off.", "modifiers": [{ "type": "resistance", "damageType": "bludgeoning" }] }] }
+      ]
+    }
+  ],
+  "archetypes": [
+    { "id": "warrior", "name": "Warrior", "classes": ["Fighter", "Barbarian", "Monk"] },
+    { "id": "scholar", "name": "Scholar", "classes": ["Wizard", "Artificer"] },
+    { "id": "devout", "name": "Devout", "classes": ["Cleric", "Druid", "Paladin", "Ranger"] },
+    { "id": "talker", "name": "Talker", "description": "Lives by wits and words.", "classes": ["Bard", "Rogue", "Sorcerer", "Warlock"] }
+  ],
   "saveDcFormula": { "base": 8, "levelScaling": "proficiency", "ability": "WIS" },
   "abilityRules": {
     "locks": { "DEX": 12 },
@@ -45,7 +79,15 @@
     "maxLevelBeforeStasis": 4,
     "thresholdEffects": [
       { "minExhaustionLevel": 1, "suppressesTags": ["regeneration"], "description": "Dry leaves: no regrowth." },
-      { "minExhaustionLevel": 3, "suppressesTags": ["resource_tiers", "thorn_lash"], "description": "Brittle: tiers and the lash fail." }
+      {
+        "minExhaustionLevel": 3,
+        "suppressesTags": ["resource_tiers", "thorn_lash"],
+        "description": "Brittle: tiers and the lash fail.",
+        "byArchetype": {
+          "warrior": { "description": "Stiff limbs.", "modifiers": [{ "type": "attack", "value": -1 }] },
+          "scholar": { "description": "Wandering thoughts.", "modifiers": [{ "type": "disadvantage", "on": "Intelligence checks" }] }
+        }
+      }
     ],
     "frenzyRule": {
       "triggerSummary": "Sees open water while at level 2 or more.",
@@ -88,7 +130,13 @@
       "abilityBonuses": { "CON": 1 },
       "naturalArmorBase": 12,
       "features": [
-        { "id": "thorn_skin", "name": "Thorn skin", "description": "Grapplers take 1 piercing damage.", "tags": ["thorns"] }
+        {
+          "id": "thorn_skin",
+          "name": "Thorn skin",
+          "description": "Grapplers take 1 piercing damage.",
+          "tags": ["thorns"],
+          "byArchetype": { "warrior": { "description": "Grapplers take 1d4 piercing damage instead.", "modifiers": [{ "type": "skill", "skill": "Athletics", "value": 1 }] } }
+        }
       ]
     },
     { "level": 2, "spikeType": "minor", "features": [] },

@@ -13,7 +13,8 @@ game clock. Nothing about a particular overlay is built into the app. Everything
   app refuses too, and the message gives the path (`baseProgression[2].features[0].uses.per: must be one
   of …`). Unknown fields are allowed by the schema: the app warns about them and drops them. Keys that
   start with `$` or `x-` are ignored without a warning, so you can keep your own notes in `x-notes`.
-- **Engine:** `src/renderer/lib/speciesOverlays.ts` (pure, unit-tested in `tests/phase17.test.ts`).
+- **Engine:** `src/renderer/lib/speciesOverlays.ts` (pure, unit-tested in `tests/phase17.test.ts` and
+  `tests/overlayChoices.test.ts`).
 
 ## Getting overlays into a world
 
@@ -44,6 +45,10 @@ the overlays their characters, NPCs and monsters use.
   "category": "cursed",               // cursed | planar | spiritual | template
   "loreSummary": "…",
   "languagesAdded": ["Sylvan"],
+  "labels": { … },
+  "abilityChoice": { … },
+  "breeds": [ … ],
+  "archetypes": [ … ],
   "saveDcFormula": { "base": 8, "levelScaling": "proficiency", "ability": "WIS" },
   "abilityRules": { "locks": { … }, "substitutions": { … } },
   "resourcePool": { … },
@@ -198,6 +203,69 @@ force. The `resource_tiers` tag switches every tier off.
 From `forkLevel` the bearer chooses a variant. The sheet asks for one until then. Milestones are at
 levels 9, 12, 15, 18 and 20 (the fork level or later) and stack with the base progression.
 
+### Ability choice
+
+```jsonc
+"abilityChoice": { "name": "Rootbond", "description": "…",
+                   "single": 2,                              // the whole bonus on one ability
+                   "split": [1, 1],                          // or split over two different abilities
+                   "levelBonus": { "level": 4, "value": 1 } } // a later bonus on an ability of the bearer's choice
+```
+
+The bearer chooses where the bonus goes: `single` puts it all on one ability, `split` puts the first
+number on one ability and the second on another. `levelBonus` adds `value` to one more ability from that
+total level on. The choices are made on the sheet; until they are, the sheet and the party card say what
+is still to place. The bonuses come after the progression's `abilityBonuses` and before modifiers, so
+`locks` still win. Every field has a default (`"Ability choice"`, 2, `[1, 1]`, no level bonus), so
+`"abilityChoice": {}` is the usual +2 or +1/+1.
+
+### Breeds
+
+```jsonc
+"breeds": [ { "id": "blackthorn", "name": "Blackthorn", "description": "…",
+              "progression": [ { "level": 1, "title": "Black bark", "naturalArmorBase": 13, "features": [ … ] },
+                               { "level": 6, "title": "Ironwood", "features": [ … ] } ] } ]
+```
+
+A breed is a line of the overlay that the bearer has from the start (unlike a variant, chosen at the fork
+level). Its steps have the same fields as `baseProgression` steps, but `spikeType` may be left out. They
+are added to the base progression: at the same level, a breed's natural armor, DR and healing count over
+the base step's. The sheet asks for a breed when the overlay has them. Feature ids should not repeat a
+base or variant feature's id (the app warns).
+
+### Archetypes
+
+```jsonc
+"archetypes": [ { "id": "warrior", "name": "Warrior", "description": "…",
+                  "classes": ["Fighter", "Barbarian", "Monk"] } ]
+```
+
+Archetypes group the bearer's classes, so a feature or an exhaustion threshold can work differently for
+each group. When the overlay is added to a character, the archetype of the class with the most levels is
+suggested (class names are matched as whole words, homebrew classes too); the DM can pick another.
+Features and threshold effects say what changes with `byArchetype`, keyed by archetype id:
+
+```jsonc
+"byArchetype": {
+  "warrior": { "description": "Grapplers take 1d4 piercing damage instead.",
+               "modifiers": [ { "type": "skill", "skill": "Athletics", "value": 1 } ] },
+  "scholar": { "description": "…" } }
+```
+
+The bearer's archetype part is shown under the feature or threshold, and its modifiers count while the
+feature is in force (a suppressed feature's part is off too) or, on a threshold, from that exhaustion
+level on. Archetypes without an entry use the feature as written. A key that isn't one of the overlay's
+archetypes is warned about.
+
+### Labels
+
+```jsonc
+"labels": { "variant": "Path", "breed": "Seedline", "archetype": "Calling" }
+```
+
+The words the sheet, the party card and the pack page use for variants, breeds and archetypes. Without
+them the app says *Variant*, *Breed* and *Archetype*. Name the ability choice with `abilityChoice.name`.
+
 ## On a character
 
 Characters (campaign content), NPCs and monsters (world content) and monsters in a fight each hold a
@@ -206,6 +274,10 @@ state. A monster added to an encounter gets its own copy, so each goblin has its
 ```jsonc
 { "overlayId": "thornbound",          // the definition's id
   "selectedVariantId": null,
+  "selectedBreedId": null,            // a breed id
+  "classArchetype": null,             // an archetype id
+  "abilityChoice": { "mode": "split", "primaryAbility": "WIS", "secondaryAbility": "CON",
+                     "levelBonusAbility": "STR" },   // single: no secondaryAbility
   "currentResourcePoints": 0,
   "hoursSinceLastFed": 0,
   "overlayExhaustionLevel": 0,
@@ -218,5 +290,7 @@ state. A monster added to an encounter gets its own copy, so each goblin has its
 ```
 
 In a bundle, `"overlay"` on an NPC or character may be the id alone (`"overlay": "thornbound"`) or an
-object with `id`, `variant`, `level` (NPCs), `resourcePoints`, `hoursSinceFed` and `exhaustionLevel`,
-or the field names above.
+object with `id`, `variant`, `breed`, `archetype`, `level` (NPCs), `resourcePoints`, `hoursSinceFed`,
+`exhaustionLevel` and `abilityChoice`, or the field names above. In `abilityChoice`, abilities may be
+written `WIS`, `wis` or `Wisdom`, and `primary`, `secondary` and `levelBonus` (or `level4BonusAbility`)
+are read too.

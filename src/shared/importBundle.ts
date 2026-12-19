@@ -1052,6 +1052,8 @@ function overlayField(c: Obj, npc: boolean): { overlay?: CharacterOverlayState }
       ...raw,
       overlayId: raw.overlayId ?? raw.id ?? raw.overlay,
       selectedVariantId: raw.selectedVariantId ?? raw.variant ?? raw.variantId ?? null,
+      selectedBreedId: raw.selectedBreedId ?? raw.breed ?? raw.breedId,
+      classArchetype: raw.classArchetype ?? raw.archetype,
       currentResourcePoints: raw.currentResourcePoints ?? raw.resourcePoints ?? raw.points ?? 0,
       hoursSinceLastFed: raw.hoursSinceLastFed ?? raw.hoursSinceFed ?? 0,
       overlayExhaustionLevel: raw.overlayExhaustionLevel ?? raw.exhaustionLevel ?? raw.exhaustion ?? 0

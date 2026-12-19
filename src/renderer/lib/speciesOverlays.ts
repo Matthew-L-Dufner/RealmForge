@@ -12,12 +12,18 @@ import type { AbilityKey } from '@shared/statblock'
 import {
   BUILT_IN_TAGS,
   clockStatus,
+  type AbilityChoiceRule,
+  type BreedStep,
+  type ByArchetype,
   type CharacterOverlayState,
   type ClockStatus,
   type HealingTag,
   type OverlayAbility,
+  type OverlayArchetype,
+  type OverlayBreed,
   type OverlayFeature,
   type OverlayModifier,
+  type OverlayThresholdEffect,
   type OverlayTier,
   type OverlayVariant,
   type OverlayWeakness,
@@ -26,6 +32,7 @@ import {
   type SpeedMode,
   type SubstituteAbility
 } from '@shared/speciesOverlay'
+import { mentionsName } from '@shared/homebrew'
 import { roll, type Rng } from './diceEngine'
 import { abilityMod } from './dnd'
 import { armorClass, proficiencyBonus, savingThrows, type SaveLine } from './houseRules'
@@ -52,12 +59,37 @@ export const tagLabel = (tag: string) => tag.replace(/[_-]+/g, ' ')
 export interface OverlayFeatureView {
   feature: OverlayFeature
   level: number
-  source: 'base' | 'variant'
+  source: 'base' | 'variant' | 'breed'
   /** Title of the step or milestone it comes from. */
   from: string
   suppressed: boolean
   /** "2 / long rest" with the count worked out; null without uses. */
   usesText: string | null
+  /** How it works for the character's archetype, when the pack says. */
+  archetype: ArchetypePart | null
+}
+
+/** A feature's or threshold's part for one archetype. */
+export interface ArchetypePart {
+  archetype: string
+  description?: string
+  modifiers: OverlayModifier[]
+}
+
+/** The part of `byArchetype` for an archetype (null when it has none). */
+export function archetypePart(by: ByArchetype | undefined, archetype: OverlayArchetype | null): ArchetypePart | null {
+  const x = archetype ? by?.[archetype.id] : undefined
+  if (!x || !archetype) return null
+  const out: ArchetypePart = { archetype: archetype.name, modifiers: x.modifiers ?? [] }
+  if (x.description) out.description = x.description
+  return out
+}
+
+/** A bonus from the ability choice: what it adds and why. */
+export interface ChoiceBonus {
+  ability: OverlayAbility
+  value: number
+  why: string
 }
 
 export interface Suppression {
@@ -80,9 +112,28 @@ export interface OverlayTotals {
 export interface OverlayView {
   def: SpeciesOverlayDefinition
   level: number
+  /** What the pack calls its variant, breed and archetype. */
+  labels: { variant: string; breed: string; archetype: string }
   variant: OverlayVariant | null
   /** At or past the fork with variants to choose from but none chosen. */
   needsVariant: boolean
+  breed: OverlayBreed | null
+  /** The pack has breeds and none is chosen. */
+  needsBreed: boolean
+  /** The breed's steps up to this level. */
+  breedSteps: BreedStep[]
+  archetype: OverlayArchetype | null
+  /** The pack has archetypes and none is chosen. */
+  needsArchetype: boolean
+  /** The ability choice, what it adds now and what is still to be placed. */
+  abilityChoice: {
+    rule: AbilityChoiceRule
+    bonuses: ChoiceBonus[]
+    /** "ability" = nothing placed, "second" = a split without its second ability, "levelBonus" = the level bonus reached but not placed. */
+    missing: ('ability' | 'second' | 'levelBonus')[]
+  } | null
+  /** Exhaustion thresholds in force with their part for the archetype. */
+  clockParts: { effect: OverlayThresholdEffect; part: ArchetypePart }[]
   steps: ProgressionStep[]
   milestones: OverlayVariant['milestones']
   /** The next level that brings something (base step or milestone); null at the top. */
@@ -221,13 +272,61 @@ export interface OverlayBearer {
   level?: number
 }
 
+/** The ability choice's bonuses for a character at a level (the level bonus once it is reached). */
+export function abilityChoiceBonuses(rule: AbilityChoiceRule, state: CharacterOverlayState, level: number): { bonuses: ChoiceBonus[]; missing: ('ability' | 'second' | 'levelBonus')[] } {
+  const bonuses: ChoiceBonus[] = []
+  const missing: ('ability' | 'second' | 'levelBonus')[] = []
+  const c = state.abilityChoice
+  if (!c) missing.push('ability')
+  else if (c.mode === 'single') bonuses.push({ ability: c.primaryAbility, value: rule.single, why: rule.name })
+  else {
+    bonuses.push({ ability: c.primaryAbility, value: rule.split[0], why: rule.name })
+    if (c.secondaryAbility && c.secondaryAbility !== c.primaryAbility) bonuses.push({ ability: c.secondaryAbility, value: rule.split[1], why: rule.name })
+    else missing.push('second')
+  }
+  const lb = rule.levelBonus
+  if (lb && level >= lb.level) {
+    if (c?.levelBonusAbility) bonuses.push({ ability: c.levelBonusAbility, value: lb.value, why: `${rule.name} (level ${lb.level})` })
+    else missing.push('levelBonus')
+  }
+  return { bonuses: bonuses.filter((b) => b.value !== 0), missing }
+}
+
+/**
+ * The archetype a character's classes suggest: the first archetype that names the class with the
+ * most levels ("Fighter 5 / Wizard 2" tries Fighter first), then the next class. Null when the
+ * pack has no archetypes or none fits.
+ */
+export function suggestArchetype(def: Pick<SpeciesOverlayDefinition, 'archetypes'>, classes: string): OverlayArchetype | null {
+  const list = def.archetypes ?? []
+  if (!list.length || !classes.trim()) return null
+  const parts = classes
+    .split(/[/,;+&]|\band\b/i)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => ({ text: p, level: Number(/\b(\d{1,2})\b/.exec(p)?.[1] ?? 0) }))
+    .sort((a, b) => b.level - a.level)
+  for (const part of parts) {
+    const hit = list.find((a) => (a.classes ?? []).some((cls) => mentionsName(cls, part.text)))
+    if (hit) return hit
+  }
+  return null
+}
+
 /** Everything the overlay gives this character now. */
 export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverlayState, bearer: OverlayBearer): OverlayView {
   const level = bearerLevel(state, bearer.level)
+  const labels = { variant: def.labels?.variant ?? 'Variant', breed: def.labels?.breed ?? 'Breed', archetype: def.labels?.archetype ?? 'Archetype' }
   const variant = level >= def.forkLevel ? (def.variants.find((v) => v.id === state.selectedVariantId) ?? null) : null
   const needsVariant = level >= def.forkLevel && !variant && def.variants.length > 0
   const steps = def.baseProgression.filter((s) => s.level <= level)
   const milestones = variant ? variant.milestones.filter((m) => m.level <= level) : []
+  const breeds = def.breeds ?? []
+  const breed = breeds.find((b) => b.id === state.selectedBreedId) ?? null
+  const breedSteps = breed ? breed.progression.filter((s) => s.level <= level) : []
+  const archetype = (def.archetypes ?? []).find((a) => a.id === state.classArchetype) ?? null
+  /** Base steps, then the breed's (a breed step wins over a base step of the same level). */
+  const allSteps: BreedStep[] = [...steps, ...breedSteps].sort((a, b) => a.level - b.level)
 
   // What is switched off, and by what.
   const suppressedMap = new Map<string, Suppression>()
@@ -252,12 +351,11 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
 
   // Features, newest replacing what they improve.
   const all: OverlayFeatureView[] = []
-  for (const s of steps) {
-    for (const f of s.features) all.push({ feature: f, level: s.level, source: 'base', from: s.title || `Level ${s.level}`, suppressed: false, usesText: null })
-  }
-  for (const m of milestones) {
-    for (const f of m.features) all.push({ feature: f, level: m.level, source: 'variant', from: m.title, suppressed: false, usesText: null })
-  }
+  const add = (f: OverlayFeature, lv: number, source: OverlayFeatureView['source'], from: string) =>
+    all.push({ feature: f, level: lv, source, from, suppressed: false, usesText: null, archetype: archetypePart(f.byArchetype, archetype) })
+  for (const s of steps) for (const f of s.features) add(f, s.level, 'base', s.title || `Level ${s.level}`)
+  for (const s of breedSteps) for (const f of s.features) add(f, s.level, 'breed', s.title || `${breed?.name ?? labels.breed} ${s.level}`)
+  for (const m of milestones) for (const f of m.features) add(f, m.level, 'variant', m.title)
   const replaced = new Set(all.map((f) => f.feature.replaces).filter((x): x is string => !!x))
   const features = all
     .filter((f) => !replaced.has(f.feature.id))
@@ -284,13 +382,22 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
     }
   }
 
-  const modifiers = [...features.filter((f) => !f.suppressed).flatMap((f) => f.feature.modifiers ?? []), ...tierMods]
+  const clockParts = (clock?.effects ?? [])
+    .map((effect) => ({ effect, part: archetypePart(effect.byArchetype, archetype) }))
+    .filter((x): x is { effect: OverlayThresholdEffect; part: ArchetypePart } => !!x.part)
+  const modifiers = [
+    ...features.filter((f) => !f.suppressed).flatMap((f) => [...(f.feature.modifiers ?? []), ...(f.archetype?.modifiers ?? [])]),
+    ...tierMods,
+    ...clockParts.flatMap((x) => x.part.modifiers)
+  ]
 
-  // Abilities: base + step bonuses + modifiers (with their caps), then locks.
+  // Abilities: base + step bonuses + the ability choice + modifiers (with their caps), then locks.
   const abilities = { ...bearer.abilities }
-  for (const s of steps) {
+  for (const s of allSteps) {
     for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) abilities[ABILITY_KEY[k as OverlayAbility]] += v
   }
+  const choice = def.abilityChoice ? { rule: def.abilityChoice, ...abilityChoiceBonuses(def.abilityChoice, state, level) } : null
+  for (const b of choice?.bonuses ?? []) abilities[ABILITY_KEY[b.ability]] += b.value
   for (const m of modifiers) {
     if (m.type !== 'ability') continue
     const key = ABILITY_KEY[m.ability]
@@ -309,7 +416,7 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
   const conRemoved = unlocked && !!subs?.removesConScore
 
   // Natural armor, DR and healing: the latest step that sets each.
-  const latest = <K extends 'naturalArmorBase' | 'dr' | 'fastHealingOrRegen'>(key: K) => [...steps].reverse().find((s) => s[key] !== undefined)?.[key]
+  const latest = <K extends 'naturalArmorBase' | 'dr' | 'fastHealingOrRegen'>(key: K) => [...allSteps].reverse().find((s) => s[key] !== undefined)?.[key]
   const dexMod = abilityMod(abilities.dex)
   const naBase = latest('naturalArmorBase')
   const naturalArmor = naBase !== undefined ? { base: naBase, ac: naBase + dexMod, suppressed: suppressedMap.has(BUILT_IN_TAGS.naturalArmor) } : null
@@ -353,7 +460,12 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
   const saveAbility = def.saveDcFormula.ability
   const saveDc = def.saveDcFormula.base + levelScalingBonus(def.saveDcFormula.levelScaling, level) + abilityMod(abilities[ABILITY_KEY[saveAbility]]) + totals.saveDc
 
-  const levels = [...def.baseProgression.map((s) => ({ level: s.level, title: s.title || `Level ${s.level}` })), ...(variant?.milestones ?? []).map((m) => ({ level: m.level, title: m.title }))]
+  const levels = [
+    ...def.baseProgression.map((s) => ({ level: s.level, title: s.title || `Level ${s.level}` })),
+    ...(breed?.progression ?? []).map((s) => ({ level: s.level, title: s.title || `${breed!.name} ${s.level}` })),
+    ...(variant?.milestones ?? []).map((m) => ({ level: m.level, title: m.title })),
+    ...(def.abilityChoice?.levelBonus ? [{ level: def.abilityChoice.levelBonus.level, title: `${def.abilityChoice.name}: +${def.abilityChoice.levelBonus.value} to an ability` }] : [])
+  ]
     .filter((x) => x.level > level)
     .sort((a, b) => a.level - b.level)
   const knownTags = [...new Set(def.weaknesses.flatMap((w) => [w.triggerTag, ...(w.planeExceptions ?? []).map((p) => p.planeTag)]))]
@@ -363,8 +475,16 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
   return {
     def,
     level,
+    labels,
     variant,
     needsVariant,
+    breed,
+    needsBreed: breeds.length > 0 && !breed,
+    breedSteps,
+    archetype,
+    needsArchetype: (def.archetypes?.length ?? 0) > 0 && !archetype,
+    abilityChoice: choice,
+    clockParts,
     steps,
     milestones,
     next: levels[0] ?? null,
@@ -578,6 +698,7 @@ export function restraintResult(rollValue: number, rule: { failMax: number; pass
 /** One line for party cards and combat rows: "Thornbound 5 · Bramble warden · Sap 3/4 (Budding)". */
 export function overlaySummary(view: OverlayView): string {
   const parts = [`${view.def.name} ${view.level}`]
+  if (view.breed) parts.push(view.breed.name)
   if (view.variant) parts.push(view.variant.name)
   if (view.resource) parts.push(`${view.resource.name} ${view.resource.points}${view.resource.cap !== null ? `/${view.resource.cap}` : ''}${view.resource.tier ? ` (${view.resource.tier.name})` : ''}`)
   return parts.join(' · ')

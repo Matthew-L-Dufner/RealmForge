@@ -78,7 +78,7 @@ const ENTRY_SHAPES = `{
       }
     },
     "notes": "<markdown>", "tags": [],
-    "overlay": { "id": "<a species adjustment overlay's id>", "level": 7, "variant": "<variant id> or null", "resourcePoints": 0 }   // optional
+    "overlay": { "id": "<a species adjustment overlay's id>", "level": 7, "variant": "<variant id> or null", "breed": "<breed id> or null", "archetype": "<archetype id> or null", "resourcePoints": 0 }   // optional
   } ],
   "quests": [ {
     "title": "...", "status": "rumor" | "active" | "on-hold" | "completed" | "failed",
@@ -111,7 +111,7 @@ const ENTRY_SHAPES = `{
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
     "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
     "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ],   // SRD names are matched to the compendium
-    "overlay": "<a species adjustment overlay's id>"   // optional; or { "id", "variant", "resourcePoints" }
+    "overlay": "<a species adjustment overlay's id>"   // optional; or { "id", "variant", "breed", "archetype", "resourcePoints", "abilityChoice": { "mode": "single" | "split", "primaryAbility": "WIS", "secondaryAbility": "CON", "levelBonusAbility": "STR" } }
   } ],
   "reactions": [ {                                  // lore reactions: the DM is notified when the two meet in play
     "source": "<exact name of the NPC, wiki page (place, faction…) or quest that reacts>",

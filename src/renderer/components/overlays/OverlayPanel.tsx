@@ -1,9 +1,22 @@
 import { Dice5, Dna, Plus, Utensils, X, Zap } from 'lucide-react'
 import { useState } from 'react'
-import { SANCTUARY_PLANES, fedState, hoursText, newOverlayState, slugTag, withExhaustionLevel, type CharacterOverlayState, type SanctuaryPlane } from '@shared/speciesOverlay'
+import {
+  OVERLAY_ABILITIES,
+  SANCTUARY_PLANES,
+  fedState,
+  hoursText,
+  newOverlayState,
+  slugTag,
+  withExhaustionLevel,
+  type AbilityChoiceMode,
+  type AbilityChoiceState,
+  type CharacterOverlayState,
+  type OverlayAbility,
+  type SanctuaryPlane
+} from '@shared/speciesOverlay'
 import type { AbilityKey } from '@shared/statblock'
 import { roll } from '../../lib/diceEngine'
-import { abilityName, overlaySummary, restraintResult, rollOverlayFormula, tagLabel, triggerWeakness } from '../../lib/speciesOverlays'
+import { abilityName, overlaySummary, restraintResult, rollOverlayFormula, suggestArchetype, tagLabel, triggerWeakness } from '../../lib/speciesOverlays'
 import { cn } from '../../lib/utils'
 import { overlayDefinition, useOverlays, useOverlayView } from '../../stores/overlayStore'
 import { logToLiveSession } from '../../stores/sessionLogStore'
@@ -11,7 +24,7 @@ import { useUi } from '../../stores/uiStore'
 import { Field } from '../codex/common'
 import { Button } from '../ui/button'
 import { Input, NativeSelect, Textarea } from '../ui/input'
-import { Chip, ClockChip, DefenceChips, FeatureCard, SuppressedList } from './OverlayParts'
+import { ArchetypeLine, Chip, ClockChip, DefenceChips, FeatureCard, SuppressedList } from './OverlayParts'
 
 const PLANE_LABELS: Record<SanctuaryPlane, string> = { material: 'Material Plane', plane_of_shadow: 'Plane of Shadow' }
 
@@ -22,6 +35,8 @@ interface Props {
   abilities: Record<AbilityKey, number>
   /** A PC's level; leave out for NPCs and monsters (the overlay keeps their level). */
   level?: number
+  /** A PC's classes, to suggest the overlay's archetype. */
+  classes?: string
   /** Combatant id for "until its next turn" suppressions; '' outside combat. */
   bearerId?: string
   /** Applies weakness damage (combat); without it the damage is only shown. */
@@ -35,19 +50,37 @@ const num = (v: string, fallback = 0) => {
 }
 
 /** The species adjustment overlay on one character or NPC: what it gives now and its live state. */
-export function OverlayPanel({ state, onChange, name, abilities, level, bearerId = '', onDamage, compact = false }: Props) {
+export function OverlayPanel({ state, onChange, name, abilities, level, classes, bearerId = '', onDamage, compact = false }: Props) {
   const items = useOverlays((s) => s.items)
   const def = overlayDefinition(items, state)
   const view = useOverlayView(state, level === undefined ? { abilities } : { abilities, level })
   const [tagDraft, setTagDraft] = useState('')
   const [placeDraft, setPlaceDraft] = useState('')
+  /** The ability choice's mode before its first ability is picked. */
+  const [draftMode, setDraftMode] = useState<AbilityChoiceMode>('single')
 
   const choose = (key: string) => {
     if (!key) return onChange(null)
     const d = items.find((o) => o.key === key)?.definition
-    if (d) onChange(newOverlayState(d, level === undefined ? (state?.level ?? 1) : undefined))
+    if (!d) return
+    const next = newOverlayState(d, level === undefined ? (state?.level ?? 1) : undefined)
+    const suggested = classes ? suggestArchetype(d, classes) : null
+    onChange(suggested ? { ...next, classArchetype: suggested.id } : next)
   }
   const patch = (p: Partial<CharacterOverlayState>) => state && onChange({ ...state, ...p })
+  /** Changes the ability choice; a split never uses the same ability twice. */
+  const setChoice = (p: Partial<AbilityChoiceState>) => {
+    if (!state) return
+    const primary = p.primaryAbility ?? state.abilityChoice?.primaryAbility
+    if (!primary) {
+      if (p.mode) setDraftMode(p.mode)
+      return
+    }
+    const cur: AbilityChoiceState = state.abilityChoice ?? { mode: draftMode, primaryAbility: primary }
+    const next: AbilityChoiceState = { ...cur, ...p }
+    if (next.mode !== 'split' || next.secondaryAbility === next.primaryAbility) delete next.secondaryAbility
+    patch({ abilityChoice: next })
+  }
 
   const picker = (
     <NativeSelect value={state?.overlayId ?? ''} onChange={(e) => choose(e.target.value)} aria-label="Species adjustment" className="h-8 w-auto max-w-56 text-xs">
@@ -132,6 +165,32 @@ export function OverlayPanel({ state, onChange, name, abilities, level, bearerId
     })
   const tags = [...new Set([...view.knownTags, ...state.activeEnvironmentalTags])]
   const places = state.sanctuaryLocations ?? []
+  const suggestion = classes ? suggestArchetype(def, classes) : null
+  const choice = view.abilityChoice
+  const picked = state.abilityChoice
+  const abilitySelect = (
+    id: string,
+    label: string,
+    value: OverlayAbility | undefined,
+    onPick: (a: OverlayAbility | undefined) => void,
+    opts: { missing?: boolean; exclude?: OverlayAbility; disabled?: boolean } = {}
+  ) => (
+    <NativeSelect
+      id={id}
+      aria-label={label}
+      disabled={opts.disabled}
+      className={cn('h-8 text-xs', opts.missing && 'border-amber-500/60')}
+      value={value ?? ''}
+      onChange={(e) => onPick((e.target.value || undefined) as OverlayAbility | undefined)}
+    >
+      <option value="">Choose…</option>
+      {OVERLAY_ABILITIES.filter((a) => a !== opts.exclude).map((a) => (
+        <option key={a} value={a}>
+          {abilityName(a)}
+        </option>
+      ))}
+    </NativeSelect>
+  )
 
   return (
     <section className="flex flex-col gap-3 rounded-lg border border-border p-3" data-testid="overlay-panel">
@@ -151,8 +210,44 @@ export function OverlayPanel({ state, onChange, name, abilities, level, bearerId
             />
           </Field>
         )}
+        {def.breeds && def.breeds.length > 0 && (
+          <Field label={view.needsBreed ? `${view.labels.breed} (choose one)` : view.labels.breed} htmlFor="overlay-breed">
+            <NativeSelect
+              id="overlay-breed"
+              className={cn('h-8 text-xs', view.needsBreed && 'border-amber-500/60')}
+              value={state.selectedBreedId ?? ''}
+              onChange={(e) => patch({ selectedBreedId: e.target.value || null })}
+            >
+              <option value="">Not chosen</option>
+              {def.breeds.map((b) => (
+                <option key={b.id} value={b.id} title={b.description}>
+                  {b.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+        )}
+        {def.archetypes && def.archetypes.length > 0 && (
+          <Field label={view.needsArchetype ? `${view.labels.archetype} (choose one)` : view.labels.archetype} htmlFor="overlay-archetype">
+            <NativeSelect
+              id="overlay-archetype"
+              className={cn('h-8 text-xs', view.needsArchetype && 'border-amber-500/60')}
+              value={state.classArchetype ?? ''}
+              title={suggestion ? `${classes} suggests ${suggestion.name}` : undefined}
+              onChange={(e) => patch({ classArchetype: e.target.value || null })}
+            >
+              <option value="">Not chosen</option>
+              {def.archetypes.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                  {suggestion?.id === a.id ? ' (suggested)' : ''}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+        )}
         {def.variants.length > 0 && view.level >= def.forkLevel && (
-          <Field label={view.needsVariant ? 'Variant (choose one)' : 'Variant'} htmlFor="overlay-variant">
+          <Field label={view.needsVariant ? `${view.labels.variant} (choose one)` : view.labels.variant} htmlFor="overlay-variant">
             <NativeSelect
               id="overlay-variant"
               className={cn('h-8 text-xs', view.needsVariant && 'border-amber-500/60')}
@@ -228,13 +323,60 @@ export function OverlayPanel({ state, onChange, name, abilities, level, bearerId
         )}
       </div>
 
+      {choice && (
+        <div className="flex flex-col gap-1.5" data-testid="overlay-ability-choice">
+          <div className={cn('grid gap-3', compact ? 'grid-cols-2' : 'grid-cols-4')}>
+            <Field label={choice.rule.name} htmlFor="overlay-choice-mode">
+              <NativeSelect
+                id="overlay-choice-mode"
+                className="h-8 text-xs"
+                value={picked?.mode ?? draftMode}
+                title={choice.rule.description}
+                onChange={(e) => setChoice({ mode: e.target.value as AbilityChoiceMode })}
+              >
+                <option value="single">{`+${choice.rule.single} to one ability`}</option>
+                <option value="split">{`+${choice.rule.split[0]} / +${choice.rule.split[1]} to two`}</option>
+              </NativeSelect>
+            </Field>
+            <Field label={(picked?.mode ?? draftMode) === 'split' ? `+${choice.rule.split[0]} to` : `+${choice.rule.single} to`} htmlFor="overlay-choice-primary">
+              {abilitySelect('overlay-choice-primary', `${choice.rule.name}: first ability`, picked?.primaryAbility, (a) => (a ? setChoice({ primaryAbility: a }) : patch({ abilityChoice: undefined })), { missing: choice.missing.includes('ability') })}
+            </Field>
+            {picked?.mode === 'split' && (
+              <Field label={`+${choice.rule.split[1]} to`} htmlFor="overlay-choice-secondary">
+                {abilitySelect('overlay-choice-secondary', `${choice.rule.name}: second ability`, picked.secondaryAbility, (a) => setChoice(a ? { secondaryAbility: a } : { secondaryAbility: undefined }), {
+                  missing: choice.missing.includes('second'),
+                  exclude: picked.primaryAbility
+                })}
+              </Field>
+            )}
+            {choice.rule.levelBonus && (
+              <Field label={`+${choice.rule.levelBonus.value} at level ${choice.rule.levelBonus.level}`} htmlFor="overlay-choice-level">
+                {abilitySelect(
+                  'overlay-choice-level',
+                  `${choice.rule.name}: level ${choice.rule.levelBonus.level} ability`,
+                  picked?.levelBonusAbility,
+                  (a) => setChoice(a ? { levelBonusAbility: a } : { levelBonusAbility: undefined }),
+                  { missing: choice.missing.includes('levelBonus') && !!picked, disabled: !picked }
+                )}
+              </Field>
+            )}
+          </div>
+        </div>
+      )}
+
       {view.clock && view.clock.stage !== 'none' && (
         <div className="flex flex-col gap-1 rounded-md bg-background/40 p-2 text-xs" data-testid="overlay-clock-notes">
-          {view.clock.effects.map((t) => (
-            <p key={`${t.minExhaustionLevel}-${t.description}`}>
-              <span className="text-muted-foreground">Level {t.minExhaustionLevel}+:</span> {t.description}
-            </p>
-          ))}
+          {view.clock.effects.map((t) => {
+            const part = view.clockParts.find((x) => x.effect === t)?.part
+            return (
+              <div key={`${t.minExhaustionLevel}-${t.description}`}>
+                <p>
+                  <span className="text-muted-foreground">Level {t.minExhaustionLevel}+:</span> {t.description}
+                </p>
+                {part ? <ArchetypeLine part={part} /> : t.byArchetype && <p className="text-[11px] text-amber-300/80">Works differently for each archetype: choose one.</p>}
+              </div>
+            )
+          })}
           {view.clock.stage === 'stasis' && <p className="text-amber-300">At its last level: stasis.</p>}
           {view.clock.stage === 'dying' && (
             <p className="text-red-300">

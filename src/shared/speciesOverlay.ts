@@ -42,6 +42,9 @@ export const USE_PERIODS = ['turn', 'round', 'encounter', 'short_rest', 'long_re
 export type UsePeriod = (typeof USE_PERIODS)[number]
 export const SPEED_MODES = ['walk', 'fly', 'climb', 'swim', 'burrow'] as const
 export type SpeedMode = (typeof SPEED_MODES)[number]
+/** An ability choice: the whole bonus on one ability, or split over two. */
+export const ABILITY_CHOICE_MODES = ['single', 'split'] as const
+export type AbilityChoiceMode = (typeof ABILITY_CHOICE_MODES)[number]
 
 /** Tags the app gives built-in parts of an overlay, so thresholds and weaknesses can switch them off. */
 export const BUILT_IN_TAGS = {
@@ -115,7 +118,15 @@ export interface OverlayFeature {
   modifiers?: OverlayModifier[]
   /** Id of an earlier feature this one improves: only the newer one is listed. */
   replaces?: string
+  /** How it works for each archetype (keys are archetype ids). */
+  byArchetype?: ByArchetype
 }
+
+/**
+ * What a feature or an exhaustion threshold does for a character of one archetype: text shown
+ * with it and modifiers added while it is in force. Keys are the definition's archetype ids.
+ */
+export type ByArchetype = Record<string, { description?: string; modifiers?: OverlayModifier[] }>
 
 export interface OverlayTier {
   id: string
@@ -131,6 +142,7 @@ export interface OverlayThresholdEffect {
   minExhaustionLevel: number
   suppressesTags: string[]
   description: string
+  byArchetype?: ByArchetype
 }
 
 export interface MaxLevelOutcome {
@@ -193,13 +205,56 @@ export interface OverlayVariant {
   milestones: Array<{ level: MilestoneLevel; title: string; features: OverlayFeature[] }>
 }
 
+/** A progression step of a breed: like a base step, the spike type is optional. */
+export type BreedStep = Omit<ProgressionStep, 'spikeType'> & { spikeType?: SpikeType }
+
+/** A breed chosen when the overlay is taken; its steps add to the base progression. */
+export interface OverlayBreed {
+  id: string
+  name: string
+  description?: string
+  progression: BreedStep[]
+}
+
+/** A class archetype; features and exhaustion thresholds can work differently for each. */
+export interface OverlayArchetype {
+  id: string
+  name: string
+  description?: string
+  /** Class names that suggest it (the character's class with the most levels counts). */
+  classes?: string[]
+}
+
+/**
+ * An ability bonus the character places: the whole `single` bonus on one ability, or `split`
+ * over two different abilities, plus an optional bonus at a level to an ability they pick.
+ */
+export interface AbilityChoiceRule {
+  name: string
+  description?: string
+  single: number
+  split: [number, number]
+  levelBonus?: { level: number; value: number }
+}
+
+/** What the pack calls its choices on character sheets. */
+export interface OverlayLabels {
+  variant?: string
+  breed?: string
+  archetype?: string
+}
+
 export interface SpeciesOverlayDefinition {
   schema: typeof OVERLAY_SCHEMA
   id: string
   name: string
   category: OverlayCategory
   loreSummary: string
+  labels?: OverlayLabels
   languagesAdded?: string[]
+  abilityChoice?: AbilityChoiceRule
+  breeds?: OverlayBreed[]
+  archetypes?: OverlayArchetype[]
   saveDcFormula: { base: number; levelScaling: LevelScaling; ability: OverlayAbility }
   abilityRules?: {
     locks?: Partial<Record<OverlayAbility, number>>
@@ -226,11 +281,25 @@ export interface SpeciesOverlayDefinition {
   variants: OverlayVariant[]
 }
 
+/** Where a character placed the overlay's ability choice. */
+export interface AbilityChoiceState {
+  mode: AbilityChoiceMode
+  primaryAbility: OverlayAbility
+  /** The second ability of a split (different from the first). */
+  secondaryAbility?: OverlayAbility
+  /** The ability that takes the level bonus once it is reached. */
+  levelBonusAbility?: OverlayAbility
+}
+
 /** The overlay on one character (PC, NPC or a monster in combat). */
 export interface CharacterOverlayState {
   /** The overlay's `id` (not a database id), so re-imported packs keep their bearers. */
   overlayId: string
   selectedVariantId?: string | null
+  abilityChoice?: AbilityChoiceState
+  selectedBreedId?: string | null
+  /** One of the definition's archetype ids. */
+  classArchetype?: string | null
   currentResourcePoints: number
   hoursSinceLastFed: number
   overlayExhaustionLevel: number
@@ -398,7 +467,11 @@ const DEF_KEYS = [
   'name',
   'category',
   'loreSummary',
+  'labels',
   'languagesAdded',
+  'abilityChoice',
+  'breeds',
+  'archetypes',
   'saveDcFormula',
   'abilityRules',
   'resourcePool',
@@ -505,10 +578,37 @@ function checkModifiers(c: Checker, o: Json, key: string, path: string, required
   return list.map((m, i) => checkModifier(c, m, `${join(path, key)}[${i}]`)).filter((m): m is OverlayModifier => !!m)
 }
 
+function checkByArchetype(c: Checker, o: Json, path: string): ByArchetype | undefined {
+  if (o.byArchetype === undefined) return undefined
+  const p = join(path, 'byArchetype')
+  const m = c.obj(o.byArchetype, p)
+  if (!m) return undefined
+  const keys = Object.keys(m)
+  if (keys.length > 20) c.err(p, 'has more than 20 archetypes')
+  const out: ByArchetype = {}
+  for (const k of keys) {
+    const kp = join(p, k)
+    if (!ID_PATTERN.test(k)) {
+      c.err(kp, 'keys must be archetype ids (lower case letters, digits, _ and -)')
+      continue
+    }
+    const v = c.obj(m[k], kp)
+    if (!v) continue
+    c.known(v, kp, ['description', 'modifiers'])
+    const description = c.str(v, 'description', kp, { max: MAX.long })
+    const modifiers = checkModifiers(c, v, 'modifiers', kp, false)
+    const entry: ByArchetype[string] = {}
+    if (description) entry.description = description
+    if (modifiers?.length) entry.modifiers = modifiers
+    out[k] = entry
+  }
+  return keys.length ? out : undefined
+}
+
 function checkFeature(c: Checker, raw: unknown, path: string): OverlayFeature | null {
   const o = c.obj(raw, path)
   if (!o) return null
-  c.known(o, path, ['id', 'name', 'description', 'tags', 'activation', 'cost', 'uses', 'save', 'damage', 'range', 'modifiers', 'replaces'])
+  c.known(o, path, ['id', 'name', 'description', 'tags', 'activation', 'cost', 'uses', 'save', 'damage', 'range', 'modifiers', 'replaces', 'byArchetype'])
   const id = c.str(o, 'id', path, { required: true, min: 1, max: MAX.short })
   const name = c.str(o, 'name', path, { required: true, min: 1, max: MAX.short })
   const description = c.str(o, 'description', path, { required: true, max: MAX.long })
@@ -559,6 +659,8 @@ function checkFeature(c: Checker, raw: unknown, path: string): OverlayFeature | 
   if (modifiers?.length) f.modifiers = modifiers
   const replaces = c.str(o, 'replaces', path, { max: MAX.short })
   if (replaces) f.replaces = replaces
+  const byArchetype = checkByArchetype(c, o, path)
+  if (byArchetype) f.byArchetype = byArchetype
   return f
 }
 
@@ -567,15 +669,16 @@ function checkFeatures(c: Checker, o: Json, path: string): OverlayFeature[] {
   return list.map((f, i) => checkFeature(c, f, `${join(path, 'features')}[${i}]`)).filter((f): f is OverlayFeature => !!f)
 }
 
-function checkStep(c: Checker, raw: unknown, path: string): ProgressionStep | null {
+/** A progression step; a breed's steps may leave out the spike type. */
+function checkStep(c: Checker, raw: unknown, path: string, breed = false): BreedStep | null {
   const o = c.obj(raw, path)
   if (!o) return null
   c.known(o, path, ['level', 'spikeType', 'title', 'abilityBonuses', 'naturalArmorBase', 'dr', 'fastHealingOrRegen', 'features'])
   const level = c.num(o, 'level', path, { required: true, int: true, min: 1, max: 20 })
-  const spikeType = c.oneOf(o, 'spikeType', path, SPIKE_TYPES)
+  const spikeType = c.oneOf(o, 'spikeType', path, SPIKE_TYPES, !breed)
   const features = checkFeatures(c, o, path)
-  if (level === undefined || !spikeType) return null
-  const step: ProgressionStep = { level, spikeType, features }
+  if (level === undefined || (!breed && !spikeType)) return null
+  const step: BreedStep = spikeType ? { level, spikeType, features } : { level, features }
   const title = c.str(o, 'title', path, { max: MAX.short })
   if (title) step.title = title
   const bonuses = c.abilityMap(o, 'abilityBonuses', path, -10, 10)
@@ -604,6 +707,74 @@ function checkStep(c: Checker, raw: unknown, path: string): ProgressionStep | nu
     }
   }
   return step
+}
+
+function checkBreed(c: Checker, raw: unknown, path: string): OverlayBreed | null {
+  const o = c.obj(raw, path)
+  if (!o) return null
+  c.known(o, path, ['id', 'name', 'description', 'progression'])
+  const id = c.str(o, 'id', path, { required: true, pattern: ID_PATTERN, what: 'an id (lower case letters, digits, _ and -)' })
+  const name = c.str(o, 'name', path, { required: true, min: 1, max: MAX.short })
+  const description = c.str(o, 'description', path, { max: MAX.long })
+  const progression = (c.arr(o, 'progression', path, { required: true, max: 40 }) ?? [])
+    .map((st, i) => checkStep(c, st, `${join(path, 'progression')}[${i}]`, true))
+    .filter((st): st is BreedStep => !!st)
+    .sort((a, b) => a.level - b.level)
+  if (id === undefined || name === undefined) return null
+  const b: OverlayBreed = { id, name, progression }
+  if (description) b.description = description
+  return b
+}
+
+function checkArchetype(c: Checker, raw: unknown, path: string): OverlayArchetype | null {
+  const o = c.obj(raw, path)
+  if (!o) return null
+  c.known(o, path, ['id', 'name', 'description', 'classes'])
+  const id = c.str(o, 'id', path, { required: true, pattern: ID_PATTERN, what: 'an id (lower case letters, digits, _ and -)' })
+  const name = c.str(o, 'name', path, { required: true, min: 1, max: MAX.short })
+  const description = c.str(o, 'description', path, { max: MAX.long })
+  const list = c.arr(o, 'classes', path, { max: 40 })
+  const classes: string[] = []
+  list?.forEach((x, i) => {
+    if (typeof x !== 'string' || !/\S/.test(x) || x.length > 60) c.err(`${join(path, 'classes')}[${i}]`, 'must be a class name')
+    else classes.push(x.trim())
+  })
+  if (id === undefined || name === undefined) return null
+  const a: OverlayArchetype = { id, name }
+  if (description) a.description = description
+  if (classes.length) a.classes = classes
+  return a
+}
+
+function checkAbilityChoice(c: Checker, raw: unknown, path: string): AbilityChoiceRule | null {
+  const a = c.obj(raw, path)
+  if (!a) return null
+  c.known(a, path, ['name', 'description', 'single', 'split', 'levelBonus'])
+  const name = c.str(a, 'name', path, { min: 1, max: MAX.short })
+  const description = c.str(a, 'description', path, { max: MAX.long })
+  const single = c.num(a, 'single', path, { int: true, min: 0, max: 10 })
+  let split: [number, number] | undefined
+  if (a.split !== undefined) {
+    const sl = a.split
+    const ok = Array.isArray(sl) && sl.length === 2 && sl.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10)
+    if (ok) split = [sl[0] as number, sl[1] as number]
+    else c.err(join(path, 'split'), 'must be two whole numbers from 0 to 10')
+  }
+  let levelBonus: AbilityChoiceRule['levelBonus']
+  if (a.levelBonus !== undefined) {
+    const p = join(path, 'levelBonus')
+    const lb = c.obj(a.levelBonus, p)
+    if (lb) {
+      c.known(lb, p, ['level', 'value'])
+      const level = c.num(lb, 'level', p, { required: true, int: true, min: 1, max: 20 })
+      const value = c.num(lb, 'value', p, { required: true, int: true, min: 1, max: 10 })
+      if (level !== undefined && value !== undefined) levelBonus = { level, value }
+    }
+  }
+  const out: AbilityChoiceRule = { name: name ?? 'Ability choice', single: single ?? 2, split: split ?? [1, 1] }
+  if (description) out.description = description
+  if (levelBonus) out.levelBonus = levelBonus
+  return out
 }
 
 function checkVariant(c: Checker, raw: unknown, path: string, forkLevel: number | undefined): OverlayVariant | null {
@@ -666,11 +837,16 @@ function checkClock(c: Checker, raw: unknown, path: string): ExhaustionClock | n
     const p = `${join(path, 'thresholdEffects')}[${i}]`
     const to = c.obj(t, p)
     if (!to) return
-    c.known(to, p, ['minExhaustionLevel', 'suppressesTags', 'description'])
+    c.known(to, p, ['minExhaustionLevel', 'suppressesTags', 'description', 'byArchetype'])
     const min = c.num(to, 'minExhaustionLevel', p, { required: true, int: true, min: 1, max: 10 })
     const tags = c.tags(to, 'suppressesTags', p, true) ?? []
     const description = c.str(to, 'description', p, { required: true, max: MAX.long })
-    if (min !== undefined && description !== undefined) thresholdEffects.push({ minExhaustionLevel: min, suppressesTags: tags, description })
+    const byArchetype = checkByArchetype(c, to, p)
+    if (min !== undefined && description !== undefined) {
+      const effect: OverlayThresholdEffect = { minExhaustionLevel: min, suppressesTags: tags, description }
+      if (byArchetype) effect.byArchetype = byArchetype
+      thresholdEffects.push(effect)
+    }
   })
   let frenzyRule: ExhaustionClock['frenzyRule']
   if (o.frenzyRule !== undefined) {
@@ -793,6 +969,28 @@ export function validateOverlay(raw: unknown): OverlayValidation {
   const category = c.oneOf(o, 'category', '', OVERLAY_CATEGORIES)
   const loreSummary = c.str(o, 'loreSummary', '', { required: true, max: MAX.long })
 
+  let labels: OverlayLabels | undefined
+  if (o.labels !== undefined) {
+    const l = c.obj(o.labels, 'labels')
+    if (l) {
+      c.known(l, 'labels', ['variant', 'breed', 'archetype'])
+      labels = {}
+      for (const k of ['variant', 'breed', 'archetype'] as const) {
+        const v = c.str(l, k, 'labels', { min: 1, max: MAX.short })
+        if (v) labels[k] = v
+      }
+    }
+  }
+  const abilityChoice = o.abilityChoice === undefined ? undefined : checkAbilityChoice(c, o.abilityChoice, 'abilityChoice')
+  const breeds =
+    o.breeds === undefined
+      ? undefined
+      : (c.arr(o, 'breeds', '', { max: 20 }) ?? []).map((b, i) => checkBreed(c, b, `breeds[${i}]`)).filter((b): b is OverlayBreed => !!b)
+  const archetypes =
+    o.archetypes === undefined
+      ? undefined
+      : (c.arr(o, 'archetypes', '', { max: 20 }) ?? []).map((a, i) => checkArchetype(c, a, `archetypes[${i}]`)).filter((a): a is OverlayArchetype => !!a)
+
   let languagesAdded: string[] | undefined
   const langs = c.arr(o, 'languagesAdded', '', { max: 20 })
   if (langs) {
@@ -909,7 +1107,7 @@ export function validateOverlay(raw: unknown): OverlayValidation {
   const forkLevel = c.num(o, 'forkLevel', '', { required: true, int: true, min: 1, max: 20 })
   const baseProgression = (c.arr(o, 'baseProgression', '', { required: true, max: 40 }) ?? [])
     .map((s, i) => checkStep(c, s, `baseProgression[${i}]`))
-    .filter((s): s is ProgressionStep => !!s)
+    .filter((s): s is ProgressionStep => !!s?.spikeType)
     .sort((a, b) => a.level - b.level)
   const variants = (c.arr(o, 'variants', '', { required: true, max: 12 }) ?? [])
     .map((v, i) => checkVariant(c, v, `variants[${i}]`, forkLevel))
@@ -931,10 +1129,25 @@ export function validateOverlay(raw: unknown): OverlayValidation {
   }
   dupes(variants.map((v) => v.id), 'variant id')
   dupes(weaknesses.map((w) => w.id), 'weakness id')
-  dupes(
-    [...baseProgression.flatMap((s) => s.features), ...variants.flatMap((v) => v.milestones.flatMap((m) => m.features))].map((f) => f.id),
-    'feature id'
+  const shared = [...baseProgression.flatMap((s) => s.features), ...variants.flatMap((v) => v.milestones.flatMap((m) => m.features))]
+  dupes(shared.map((f) => f.id), 'feature id')
+  // Only one breed applies, so breeds may reuse ids among themselves, not with shared features.
+  for (const b of breeds ?? []) {
+    const own = b.progression.flatMap((st) => st.features).map((f) => f.id)
+    dupes(own, `breed “${b.id}” feature id`)
+    for (const fid of new Set(own)) if (shared.some((f) => f.id === fid)) c.warn('', `breed “${b.id}” feature id “${fid}” is also a base or variant feature id`)
+  }
+  dupes((breeds ?? []).map((b) => b.id), 'breed id')
+  dupes((archetypes ?? []).map((a) => a.id), 'archetype id')
+  const archetypeIds = new Set((archetypes ?? []).map((a) => a.id))
+  const usedArchetypes = new Set(
+    [
+      ...shared,
+      ...(breeds ?? []).flatMap((b) => b.progression.flatMap((st) => st.features)),
+      ...(exhaustionClock?.thresholdEffects ?? [])
+    ].flatMap((x) => Object.keys(x.byArchetype ?? {}))
   )
+  for (const k of usedArchetypes) if (!archetypeIds.has(k)) c.warn('archetypes', `byArchetype uses “${k}”, which isn’t one of the overlay’s archetypes`)
   if (resourcePool) dupes(resourcePool.tiers.map((t) => t.id), 'tier id')
   if (forkLevel !== undefined && variants.length === 0) c.warn('variants', 'no variants: nothing is chosen at the fork')
 
@@ -953,7 +1166,11 @@ export function validateOverlay(raw: unknown): OverlayValidation {
     forkLevel,
     variants
   }
+  if (labels && Object.keys(labels).length) overlay.labels = labels
   if (languagesAdded?.length) overlay.languagesAdded = languagesAdded
+  if (abilityChoice) overlay.abilityChoice = abilityChoice
+  if (breeds?.length) overlay.breeds = breeds
+  if (archetypes?.length) overlay.archetypes = archetypes
   if (abilityRules && (abilityRules.locks || abilityRules.substitutions)) overlay.abilityRules = abilityRules
   if (resourcePool) overlay.resourcePool = resourcePool
   if (exhaustionClock) overlay.exhaustionClock = exhaustionClock
@@ -1023,6 +1240,38 @@ export function newOverlayState(def: Pick<SpeciesOverlayDefinition, 'id'>, level
   return s
 }
 
+const ABILITY_WORDS: Record<string, OverlayAbility> = {
+  strength: 'STR',
+  dexterity: 'DEX',
+  constitution: 'CON',
+  intelligence: 'INT',
+  wisdom: 'WIS',
+  charisma: 'CHA'
+}
+
+/** "STR", "str" or "Strength" → "STR"; undefined for anything else. */
+export function overlayAbility(v: unknown): OverlayAbility | undefined {
+  if (typeof v !== 'string') return undefined
+  const t = v.trim()
+  const up = t.toUpperCase()
+  if ((OVERLAY_ABILITIES as readonly string[]).includes(up)) return up as OverlayAbility
+  return ABILITY_WORDS[t.toLowerCase()]
+}
+
+/** A character's ability choice from stored or imported data (short names `primary`, `secondary`, `levelBonus` too). */
+export function normalizeAbilityChoice(raw: unknown): AbilityChoiceState | undefined {
+  if (!isObj(raw)) return undefined
+  const primaryAbility = overlayAbility(raw.primaryAbility ?? raw.primary)
+  if (!primaryAbility) return undefined
+  const mode: AbilityChoiceMode = raw.mode === 'split' ? 'split' : 'single'
+  const out: AbilityChoiceState = { mode, primaryAbility }
+  const secondary = overlayAbility(raw.secondaryAbility ?? raw.secondary)
+  if (mode === 'split' && secondary && secondary !== primaryAbility) out.secondaryAbility = secondary
+  const bonus = overlayAbility(raw.levelBonusAbility ?? raw.levelBonus ?? raw.level4BonusAbility)
+  if (bonus) out.levelBonusAbility = bonus
+  return out
+}
+
 /** Cleans an overlay state read from the database, a snapshot, a bundle or the renderer; null = none. */
 export function normalizeOverlayState(raw: unknown): CharacterOverlayState | null {
   if (!isObj(raw)) return null
@@ -1063,6 +1312,11 @@ export function normalizeOverlayState(raw: unknown): CharacterOverlayState | nul
   const atMax = clampNum(raw.hoursAtMaxLevel, 0, 0, 1000000)
   if (atMax > 0) s.hoursAtMaxLevel = roundHours(atMax)
   if (raw.level !== undefined && raw.level !== null && raw.level !== '') s.level = Math.round(clampNum(raw.level, 1, 1, 20))
+  const choice = normalizeAbilityChoice(raw.abilityChoice)
+  if (choice) s.abilityChoice = choice
+  const id = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 64) : null)
+  if (raw.selectedBreedId !== undefined) s.selectedBreedId = id(raw.selectedBreedId)
+  if (raw.classArchetype !== undefined) s.classArchetype = id(raw.classArchetype)
   return s
 }
 

@@ -25,7 +25,10 @@ export function OverlayLine({ view, onOpen }: { view: OverlayView | null; onOpen
       ) : (
         <span className="flex min-w-0 items-center gap-1">{body}</span>
       )}
-      {view.needsVariant && <Chip tone="warn">choose a variant</Chip>}
+      {view.needsVariant && <Chip tone="warn">{`choose a ${view.labels.variant.toLowerCase()}`}</Chip>}
+      {view.needsBreed && <Chip tone="warn">{`choose a ${view.labels.breed.toLowerCase()}`}</Chip>}
+      {view.needsArchetype && <Chip tone="warn">{`choose a ${view.labels.archetype.toLowerCase()}`}</Chip>}
+      {view.abilityChoice && view.abilityChoice.missing.length > 0 && <Chip tone="warn">{`place ${view.abilityChoice.rule.name}`}</Chip>}
       {view.clock && clock && view.clock.level > 0 && <ClockChip clock={view.clock} name={clock.name} />}
       {speeds.map(([mode, ft]) => (
         <Chip key={mode}>

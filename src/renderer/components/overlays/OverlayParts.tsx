@@ -1,7 +1,7 @@
 import { Ban, Hourglass, Moon, Skull } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { hoursText, type ClockStatus, type OverlayModifier } from '@shared/speciesOverlay'
-import { describeModifier, tagLabel, type OverlayFeatureView, type OverlayView } from '../../lib/speciesOverlays'
+import { hoursText, type BreedStep, type ByArchetype, type ClockStatus, type OverlayArchetype, type OverlayModifier } from '@shared/speciesOverlay'
+import { describeModifier, SPIKE_LABELS, tagLabel, type ArchetypePart, type OverlayFeatureView, type OverlayView } from '../../lib/speciesOverlays'
 import { cn } from '../../lib/utils'
 
 const ACTIVATION_LABELS: Record<string, string> = {
@@ -57,8 +57,45 @@ export function ModifierList({ modifiers }: { modifiers: OverlayModifier[] }) {
   )
 }
 
+/** A feature's or threshold's part for one archetype. */
+export function ArchetypeLine({ part }: { part: ArchetypePart }) {
+  return (
+    <div className="mt-1.5 rounded bg-primary/5 px-2 py-1 text-xs" data-testid="overlay-archetype-part">
+      <span className="font-medium text-primary">{part.archetype}:</span> {part.description}
+      {part.modifiers.length > 0 && (
+        <div className="mt-1">
+          <ModifierList modifiers={part.modifiers} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Every archetype's part (the pack's page, with no character). */
+export function ArchetypeLines({ by, archetypes }: { by: ByArchetype | undefined; archetypes: OverlayArchetype[] | undefined }) {
+  if (!by) return null
+  return (
+    <>
+      {Object.entries(by).map(([id, x]) => (
+        <ArchetypeLine key={id} part={{ archetype: archetypes?.find((a) => a.id === id)?.name ?? id, ...(x.description ? { description: x.description } : {}), modifiers: x.modifiers ?? [] }} />
+      ))}
+    </>
+  )
+}
+
 /** One overlay feature: name, how it is used, cost, save, damage and modifiers. */
-export function FeatureCard({ f, saveDc, poolName }: { f: OverlayFeatureView | { feature: OverlayFeatureView['feature']; suppressed?: boolean; usesText?: string | null; from?: string }; saveDc?: number; poolName?: string }) {
+export function FeatureCard({
+  f,
+  saveDc,
+  poolName,
+  archetypes
+}: {
+  f: OverlayFeatureView | { feature: OverlayFeatureView['feature']; suppressed?: boolean; usesText?: string | null; from?: string }
+  saveDc?: number
+  poolName?: string
+  /** The pack's archetypes, to list every archetype's part when no character is shown. */
+  archetypes?: OverlayArchetype[]
+}) {
   const x = f.feature
   return (
     <div className={cn('rounded-md border border-border bg-background/40 p-2.5', f.suppressed && 'opacity-60')} data-testid="overlay-feature">
@@ -83,7 +120,46 @@ export function FeatureCard({ f, saveDc, poolName }: { f: OverlayFeatureView | {
           <ModifierList modifiers={x.modifiers} />
         </div>
       )}
+      {'archetype' in f ? (
+        f.archetype ? (
+          <ArchetypeLine part={f.archetype} />
+        ) : (
+          x.byArchetype && <p className="mt-1 text-[11px] text-amber-300/80">Works differently for each archetype: choose one.</p>
+        )
+      ) : (
+        <ArchetypeLines by={x.byArchetype} archetypes={archetypes} />
+      )}
       {x.tags && x.tags.length > 0 && <p className="mt-1 text-[10px] text-muted-foreground/70">Tags: {x.tags.join(', ')}</p>}
+    </div>
+  )
+}
+
+/** Progression steps level by level (the base progression or a breed's). */
+export function StepList({ steps, poolName, archetypes }: { steps: BreedStep[]; poolName?: string; archetypes?: OverlayArchetype[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {steps.map((s, i) => (
+        <div key={`${s.level}-${i}`} className="flex gap-3">
+          <div className="w-16 shrink-0 pt-1 text-right">
+            <div className="text-sm font-semibold">Level {s.level}</div>
+            {s.spikeType && <Chip tone={s.spikeType === 'major' ? 'primary' : s.spikeType === 'fork' ? 'warn' : 'muted'}>{SPIKE_LABELS[s.spikeType]}</Chip>}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5 border-l border-border pl-3">
+            {s.title && <div className="text-sm font-medium">{s.title}</div>}
+            <div className="flex flex-wrap gap-1">
+              {Object.entries(s.abilityBonuses ?? {}).map(([a, v]) => (
+                <Chip key={a} tone="primary">{`${v! > 0 ? '+' : ''}${v} ${a}`}</Chip>
+              ))}
+              {s.naturalArmorBase !== undefined && <Chip>{`Natural armor ${s.naturalArmorBase} + DEX`}</Chip>}
+              {s.dr && <Chip>{`DR ${s.dr.value}/${s.dr.bypass || '—'}${s.dr.apexBonus ? ` (apex +${s.dr.apexBonus})` : ''}`}</Chip>}
+              {s.fastHealingOrRegen && <Chip tone="ok">{`${s.fastHealingOrRegen.tag === 'regeneration' ? 'Regeneration' : 'Fast healing'} ${s.fastHealingOrRegen.value}`}</Chip>}
+            </div>
+            {s.features.map((f) => (
+              <FeatureCard key={f.id} f={{ feature: f }} poolName={poolName} archetypes={archetypes} />
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   )
 }

@@ -40,6 +40,27 @@
       "type": "string",
       "maxLength": 8000
     },
+    "labels": {
+      "type": "object",
+      "description": "What the pack calls its choices on character sheets.",
+      "properties": {
+        "variant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "breed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "archetype": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
+    },
     "languagesAdded": {
       "type": "array",
       "items": {
@@ -48,6 +69,126 @@
         "pattern": "\\S"
       },
       "maxItems": 20
+    },
+    "abilityChoice": {
+      "type": "object",
+      "description": "An ability bonus the character places: the whole single bonus on one ability, or split over two different abilities, plus an optional bonus at a level to an ability they pick.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Shown on character sheets (default \"Ability choice\")."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "single": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The bonus on one ability (default 2)."
+        },
+        "split": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The bonuses on two different abilities (default [1, 1])."
+        },
+        "levelBonus": {
+          "type": "object",
+          "required": [
+            "level",
+            "value"
+          ],
+          "properties": {
+            "level": {
+              "$ref": "#/$defs/level"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          }
+        }
+      }
+    },
+    "breeds": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Breeds chosen when the overlay is taken; a breed's steps add to the base progression.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "progression"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "progression": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/breedStep"
+            },
+            "maxItems": 40
+          }
+        }
+      }
+    },
+    "archetypes": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Class archetypes; features and exhaustion thresholds can work differently for each (byArchetype).",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "classes": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "\\S"
+            },
+            "description": "Class names that suggest it (the character's class with the most levels counts)."
+          }
+        }
+      }
     },
     "saveDcFormula": {
       "type": "object",
@@ -251,6 +392,9 @@
               "description": {
                 "type": "string",
                 "maxLength": 8000
+              },
+              "byArchetype": {
+                "$ref": "#/$defs/byArchetype"
               }
             }
           },
@@ -784,6 +928,9 @@
           "type": "string",
           "maxLength": 120,
           "description": "Id of an earlier feature this one improves."
+        },
+        "byArchetype": {
+          "$ref": "#/$defs/byArchetype"
         }
       }
     },
@@ -1136,6 +1283,105 @@
           }
         }
       ]
+    },
+    "byArchetype": {
+      "type": "object",
+      "description": "How it works for each archetype: text shown with it and modifiers added while it is in force. Keys are the overlay's archetype ids.",
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "maxProperties": 20,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "modifiers": {
+            "$ref": "#/$defs/modifiers"
+          }
+        }
+      }
+    },
+    "breedStep": {
+      "type": "object",
+      "required": [
+        "level",
+        "features"
+      ],
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/level"
+        },
+        "spikeType": {
+          "enum": [
+            "major",
+            "minor",
+            "fork"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "abilityBonuses": {
+          "$ref": "#/$defs/abilityBonuses"
+        },
+        "naturalArmorBase": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Natural armor: this base + the full DEX modifier (no cap)."
+        },
+        "dr": {
+          "type": "object",
+          "required": [
+            "value",
+            "bypass"
+          ],
+          "properties": {
+            "value": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50
+            },
+            "bypass": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "apexBonus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50
+            }
+          }
+        },
+        "fastHealingOrRegen": {
+          "type": "object",
+          "required": [
+            "value",
+            "tag"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "tag": {
+              "enum": [
+                "fast_healing",
+                "regeneration"
+              ]
+            }
+          }
+        },
+        "features": {
+          "$ref": "#/$defs/features"
+        }
+      },
+      "description": "A breed's progression step: like a base step, the spike type is optional."
     }
   }
 }

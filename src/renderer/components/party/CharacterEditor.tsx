@@ -233,6 +233,7 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
           name={pc.name}
           abilities={pc.abilities}
           level={pc.level}
+          classes={pc.classes}
           compact={compact}
           onDamage={(amount) => applyPcHp(pc, applyHpChange(pc, { kind: 'damage', amount }))}
         />
