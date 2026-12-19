@@ -1,4 +1,5 @@
 import { TrackerPage } from './pages/TrackerPage'
+import { GatheringPage } from './pages/GatheringPage'
 import { TrackerDrawer } from './components/tracker/TrackerDrawer'
 import { ShopCounterDrawer } from './components/shops/ShopCounterDrawer'
 import { useEffect } from 'react'
@@ -91,6 +92,7 @@ function Shell() {
           {page === 'calendar' && <CalendarPage />}
           {page === 'sessions' && <SessionsPage />}
           {page === 'tracker' && <TrackerPage />}
+          {page === 'gathering' && <GatheringPage />}
           {page === 'rules' && <HouseRulesPage />}
           {page === 'species' && <SpeciesPage />}
           {page === 'saves' && <SavesPage />}

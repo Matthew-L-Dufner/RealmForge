@@ -239,6 +239,12 @@ const api: RealmForgeApi = {
     sell: (input) => invoke('shops:sell', input),
     undo: (id) => invoke('shops:undo', id)
   },
+  gathering: {
+    list: () => invoke('gathering:list'),
+    record: (input) => invoke('gathering:record', input),
+    undo: (id) => invoke('gathering:undo', id),
+    gain: (gains) => invoke('gathering:gain', gains)
+  },
   xp: {
     list: () => invoke('xp:list'),
     award: (input) => invoke('xp:award', input),

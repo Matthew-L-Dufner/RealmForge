@@ -137,7 +137,9 @@ describe('rules document recognizer', () => {
   it('recognizes a rules document and every kind the app runs', () => {
     expect(result.isRulesDocument).toBe(true)
     const running = new Set(rules.filter((r) => r.kind !== 'reference').map((r) => r.kind))
-    expect([...running].sort()).toEqual(HOUSE_RULE_KINDS.filter((k) => k !== 'reference').sort())
+    // Profession and gathering tables come from the House Rules page or bundles, not from prose.
+    const fromProse = HOUSE_RULE_KINDS.filter((k) => k !== 'reference' && k !== 'professions' && k !== 'gathering')
+    expect([...running].sort()).toEqual(fromProse.sort())
     // One rule per kind: the combat schedule and the magic exception, three materials, two term items.
     for (const k of running) expect(rules.filter((r) => r.kind === k)).toHaveLength(1)
   })

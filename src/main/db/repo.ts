@@ -55,6 +55,10 @@ import type {
   ZoneCreate,
   ZonePatch,
   ZoneRecord,
+  GatherInput,
+  GatherResult,
+  GatheringFindRecord,
+  ProfessionGain,
   CalendarEventCreate,
   CalendarEventPatch,
   CalendarEventRecord,
@@ -87,6 +91,7 @@ import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
 import { homebrewCasters } from '../../shared/homebrew'
 import { normalizeSheet } from '../../shared/pcSheet'
+import { newCharacterProfession, normalizeZoneResources } from '../../shared/professions'
 import {
   clockEventText,
   normalizeOverlayState,
@@ -134,7 +139,8 @@ import {
   loreReactions,
   houseRules,
   speciesOverlays,
-  loreAlerts
+  loreAlerts,
+  gatheringFinds
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -380,6 +386,7 @@ export function createZone(db: WorldDb, input: ZoneCreate): ZoneRecord {
     playerVisible: input.playerVisible ?? false,
     randomTableId: input.randomTableId ?? null,
     notes: input.notes ?? '',
+    resources: normalizeZoneResources(input.resources),
     campaignId: input.campaignId ?? null,
     createdAt: now,
     updatedAt: now
@@ -389,8 +396,9 @@ export function createZone(db: WorldDb, input: ZoneCreate): ZoneRecord {
 }
 
 export function updateZone(db: WorldDb, id: string, patch: ZonePatch): ZoneRecord {
+  const clean = patch.resources === undefined ? patch : { ...patch, resources: normalizeZoneResources(patch.resources) }
   db.update(mapZones)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(mapZones.id, id))
     .run()
   const row = db.select().from(mapZones).where(eq(mapZones.id, id)).get()
@@ -2279,4 +2287,137 @@ export function tickOverlayClocks(db: WorldDb, campaignId: string, from: number,
     }
     return out
   })
+}
+
+/* ------------------------------- gathering ------------------------------- */
+
+const wholeIn = (v: unknown, min: number, max: number) => {
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min
+}
+
+export function listGatheringFinds(db: WorldDb, campaignId: string): GatheringFindRecord[] {
+  return db.select().from(gatheringFinds).where(eq(gatheringFinds.campaignId, campaignId)).orderBy(desc(gatheringFinds.foundAt), desc(gatheringFinds.createdAt)).all()
+}
+
+/** Gains for characters of this campaign only, with sane numbers. */
+function cleanGains(db: WorldDb, campaignId: string, raw: unknown): ProfessionGain[] {
+  if (!Array.isArray(raw)) return []
+  const out: ProfessionGain[] = []
+  for (const g of raw.slice(0, 40)) {
+    const r = (g && typeof g === 'object' ? g : {}) as Record<string, unknown>
+    const characterId = typeof r.characterId === 'string' ? r.characterId : ''
+    const profession = typeof r.profession === 'string' ? r.profession.trim().slice(0, 80) : ''
+    if (!characterId || !profession || getCharacter(db, characterId)?.campaignId !== campaignId) continue
+    const xp = wholeIn(r.xp, -100000000, 100000000)
+    const fieldMinutes = wholeIn(r.fieldMinutes, -100000000, 100000000)
+    if (xp || fieldMinutes) out.push({ characterId, profession, xp, fieldMinutes })
+  }
+  return out
+}
+
+/** Adds (sign 1) or takes back (sign -1) profession XP and field time on the characters' sheets. */
+function applyGains(db: WorldDb, gains: readonly ProfessionGain[], sign: 1 | -1): CharacterRecord[] {
+  const byChar = new Map<string, ProfessionGain[]>()
+  for (const g of gains) byChar.set(g.characterId, [...(byChar.get(g.characterId) ?? []), g])
+  const out: CharacterRecord[] = []
+  for (const [id, list] of byChar) {
+    const c = getCharacter(db, id)
+    if (!c) continue
+    const professions = [...c.sheet.professions]
+    for (const g of list) {
+      const i = professions.findIndex((p) => p.name.toLowerCase() === g.profession.toLowerCase())
+      if (i < 0 && sign < 0) continue
+      const p = i >= 0 ? professions[i]! : newCharacterProfession(g.profession, null)
+      const next = { ...p, xp: Math.max(0, p.xp + sign * g.xp), fieldMinutes: Math.max(0, p.fieldMinutes + sign * g.fieldMinutes) }
+      if (i >= 0) professions[i] = next
+      else professions.push(next)
+    }
+    out.push(updateCharacter(db, id, { sheet: { ...c.sheet, professions } }))
+  }
+  return out
+}
+
+/**
+ * Records a successful search and its gather in one transaction: the units go into loot (stacked
+ * onto the same item the holder already has), profession XP and field time onto the sheets.
+ */
+/** Records a find at the campaign clock as shown (the calendar start while the clock is unset). */
+export function recordGather(db: WorldDb, campaignId: string, input: GatherInput): GatherResult {
+  return db.transaction((tx) => {
+    const resource = String(input.resource ?? '').trim().slice(0, 120)
+    if (!resource) throw new Error('Name the resource')
+    const units = wholeIn(input.units, 0, 100000)
+    const character = input.characterId ? getCharacter(tx, input.characterId) : undefined
+    const characterId = character?.campaignId === campaignId ? character.id : null
+    const mapId = input.mapId && tx.select({ id: maps.id }).from(maps).where(eq(maps.id, input.mapId)).get() ? input.mapId : null
+    const out: GatherResult = { find: null as never, characters: [], loot: { upserted: [], removed: [] } }
+    let lootId: string | null = null
+    if (units > 0) {
+      const owner = input.carry ? characterId : null
+      const existing = tx
+        .select()
+        .from(lootItems)
+        .where(and(eq(lootItems.campaignId, campaignId), eq(lootItems.name, resource)))
+        .all()
+        .find((l) => l.ownerId === owner && !l.attuned)
+      const loot = existing
+        ? updateLootItem(tx, existing.id, { qty: existing.qty + units })
+        : createLootItem(tx, campaignId, { name: resource, qty: units, ownerId: owner, notes: 'Gathered' })
+      out.loot.upserted.push(loot)
+      lootId = loot.id
+    }
+    const gains = cleanGains(tx, campaignId, input.gains)
+    out.characters = applyGains(tx, gains, 1)
+    const now = Date.now()
+    const row: GatheringFindRecord = {
+      id: randomUUID(),
+      campaignId,
+      mapId,
+      zoneId: typeof input.zoneId === 'string' && input.zoneId ? input.zoneId : null,
+      areaKey: String(input.areaKey ?? 'map').slice(0, 80) || 'map',
+      resource,
+      tier: String(input.tier ?? '').slice(0, 60),
+      profession: String(input.profession ?? '').trim().slice(0, 80),
+      characterId,
+      units,
+      minutes: wholeIn(input.minutes, 0, 1000000),
+      gains,
+      lootId,
+      lootQty: lootId ? units : 0,
+      foundAt: wholeIn(campaignClock(tx, campaignId) ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      note: String(input.note ?? '').slice(0, 300),
+      createdAt: now,
+      updatedAt: now
+    }
+    tx.insert(gatheringFinds).values(row).run()
+    out.find = row
+    return out
+  })
+}
+
+/** Takes a find back: its units out of loot, its XP and field time off the sheets. The clock stays. */
+export function undoGather(db: WorldDb, campaignId: string, id: string): GatherResult {
+  return db.transaction((tx) => {
+    const find = tx.select().from(gatheringFinds).where(eq(gatheringFinds.id, id)).get()
+    if (!find || find.campaignId !== campaignId) throw new Error('That find is already gone')
+    const out: GatherResult = { find, characters: [], loot: { upserted: [], removed: [] } }
+    const loot = find.lootId ? getLootItem(tx, find.lootId) : undefined
+    if (loot && loot.campaignId === campaignId && find.lootQty > 0) {
+      const qty = loot.qty - find.lootQty
+      if (qty > 0) out.loot.upserted.push(updateLootItem(tx, loot.id, { qty }))
+      else {
+        deleteLootItem(tx, loot.id)
+        out.loot.removed.push(loot.id)
+      }
+    }
+    out.characters = applyGains(tx, find.gains, -1)
+    tx.delete(gatheringFinds).where(eq(gatheringFinds.id, id)).run()
+    return out
+  })
+}
+
+/** Profession XP or field time outside a find (study sessions, searches that found nothing). */
+export function addProfessionGains(db: WorldDb, campaignId: string, gains: ProfessionGain[]): CharacterRecord[] {
+  return db.transaction((tx) => applyGains(tx, cleanGains(tx, campaignId, gains), 1))
 }

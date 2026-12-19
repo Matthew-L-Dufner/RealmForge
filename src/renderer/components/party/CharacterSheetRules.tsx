@@ -28,6 +28,7 @@ import { useOverlayView } from '../../stores/overlayStore'
 import { characterSaves, overlayArmorBreakdown } from '../../lib/speciesOverlays'
 import { openEntity } from '../../stores/entityIndex'
 import { Button } from '../ui/button'
+import { ProfessionsSection } from './ProfessionsSection'
 import { Input, NativeSelect } from '../ui/input'
 import { Switch } from '../ui/switch'
 
@@ -653,6 +654,7 @@ export function CharacterSheetRules({ pc, edition, rules, set }: { pc: Character
       {rules.critHealing && <CritHealingSection pc={pc} rules={rules} setSheet={setSheet} />}
       {(rules.scaling || pc.sheet.features.length > 0) && <ScalingSection pc={pc} rules={rules} setSheet={setSheet} />}
       {(rules.renown || pc.sheet.renown.length > 0) && <RenownSection pc={pc} rules={rules} setSheet={setSheet} />}
+      {(rules.professions || pc.sheet.professions.length > 0) && <ProfessionsSection pc={pc} rules={rules} setSheet={setSheet} />}
       <LanguagesSection pc={pc} rules={rules} setSheet={setSheet} />
       {rules.ids.length > 0 && (
         <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">

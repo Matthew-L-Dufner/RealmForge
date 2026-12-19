@@ -90,10 +90,10 @@ text shown on the House Rules page and in the quick reference.
   `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
   `freeSpeech`, `tempHp`, `critShatter`, `critHealing`, `enchantments`, `materials`, the optional rules `critDamage`,
   `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
-  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, or `reference` (shown, not
-  run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
+  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, the profession rules
+  `professions` and `gathering`, or `reference` (shown, not run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
   `group-initiative`, `gritty-realism`, `milestone`, `carrying-capacity`, `critical-shatter` or
-  `critical-healing` are read too; an unknown
+  `critical-healing`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
   kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
@@ -104,6 +104,49 @@ text shown on the House Rules page and in the quick reference.
   `threshold` (or the healer's expanded threat range, with `threatRanges`) the healing is
   multiplied by `multiplier`; `advantage` lets attack or spell advantage (or Heroic Inspiration)
   roll it twice; `regeneration` and `potions` include those heals.
+- **Professions** (`professions`, used on character sheets and the Gathering page):
+  ```json
+  { "kind": "professions", "title": "Professions", "params": {
+      "professions": [ { "name": "Herbalism", "kind": "gathering" }, { "name": "Alchemy", "kind": "crafting" } ],
+      "ranks": [ { "title": "Novice", "xp": 0, "bonus": 1, "gate": false },
+                 { "title": "Apprentice", "xp": 100, "bonus": 2, "gate": false },
+                 { "title": "Master", "xp": 3000, "bonus": 5, "gate": true } ],
+      "gear": [ { "id": "basic", "name": "Basic tools", "bonus": 1, "minRank": 0 } ],
+      "gearOnSearch": false, "unfamiliarBelow": 2, "bookStart": { "penalty": 1, "fieldHours": 4 },
+      "mentorXp": 5, "mentorCap": null,
+      "study": [ { "id": "field-guide", "name": "Field guide", "xp": 10, "capRank": 1 } ], "studyHours": 4 } }
+  ```
+  `ranks` are cumulative XP thresholds from rank 0 (the first rank's `xp` is 0); a rank with
+  `gate: true` also needs a breakthrough the DM ticks on the character. `gear` tiers add their
+  `bonus` from rank `minRank` (to gather rolls, and to searches with `gearOnSearch`).
+  `unfamiliarBelow` gives disadvantage below that rank on unfamiliar land (`null` = never);
+  `bookStart` (or `null`) is the penalty for a profession learnt from books until the character has
+  spent `fieldHours` in the field; `mentorXp` is what a lower-ranked helper learns from each find
+  (up to rank `mentorCap`); `study` sources give XP per session of `studyHours` until rank `capRank`.
+- **Gathering** (`gathering`, the Gathering page):
+  ```json
+  { "kind": "gathering", "title": "Gathering", "params": {
+      "tiers": [ { "id": "common", "name": "Common", "dc": 10, "pointsPerUnit": 4, "minutesPerUnit": 10, "xpPerUnit": 1 },
+                 { "id": "rare", "name": "Rare", "dc": 16, "pointsPerUnit": 6, "minutesPerUnit": 30, "xpPerUnit": 8 } ],
+      "yield": "margin", "marginStep": 5, "findXp": 5, "outOfArea": [5, 10],
+      "escalation": 2, "escalationArea": "cell", "respawnDays": 7, "searchMinutes": 30,
+      "pace": [ { "pace": "Fast", "rolls": 0 }, { "pace": "Normal", "rolls": 1 }, { "pace": "Slow", "rolls": 2 } ],
+      "maxGatherers": null, "helperMinRank": null,
+      "crits": { "nat1Fails": false, "nat1SalvageRank": null, "nat1SalvageMaxDc": 0,
+                 "nat20Succeeds": false, "nat20Tier": null, "nat20MinUnits": 0,
+                 "nat20Gather": null, "double20": null } } }
+  ```
+  A search beats the tier's `dc` (plus an `outOfArea` penalty for a resource that doesn't grow
+  there, plus `escalation` per earlier find in the same map cell or zone, `escalationArea`, until
+  `respawnDays` pass; `null` = never). `yield: "points"` gives gather total ÷ `pointsPerUnit` units;
+  `"margin"` gives 1 unit on a success and 1 more per `marginStep` over the DC. Each unit takes
+  `minutesPerUnit` and gives `xpPerUnit` XP, plus `findXp` per find. `pace` sets how many searches
+  travelling characters get a day. `maxGatherers` limits how many search at once and
+  `helperMinRank` who may join. Critical results: `nat1Fails`, a salvage rank that still gathers 1
+  unit from easy tiers (`nat1SalvageRank`, `nat1SalvageMaxDc`), `nat20Succeeds`, a better tier on a
+  natural 20 search (`nat20Tier`, a tier id) with a minimum yield (`nat20MinUnits`), and natural 20
+  gathers (`nat20Gather: { "units", "minutes" or null, "tiers": [] }`, `double20: { "units", "minutes" }`).
+  These two rules are not read from prose documents; enter them on the House Rules page or in a bundle.
 - `editions` (`3.5e`, `5e`, `5.5e`) limits a rule to campaigns with those game rules; `[]` means
   every campaign. Left out, it takes the kind's default (the dim-light trait is 5.5e only, the downed
   option 5e and 5.5e).
@@ -206,6 +249,9 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
 - **Characters** take `level` from `classes` when it is missing; initiative defaults to the Dex
   modifier and passive scores to 10 + the Wisdom/Intelligence modifier. Spell slots come from
   `classes` (e.g. `"Paladin 4 / Warlock 2"`) and the campaign's rules.
+- **Professions** on a character are `{ "name", "xp", "gear", "bookOnly", "fieldMinutes", "unlocked", "bonus" }`
+  (`gear` = a gear tier id of the professions rule, `unlocked` = the gated ranks whose breakthrough
+  is made, `bonus` = any other bonus); only `name` is required.
 - **Spells** are names or `{ name, level, prepared, concentration }`. The import dialog matches
   names to the SRD compendium of the campaign's rules edition (case and punctuation ignored), which
   fills in the level and concentration and links the spell; other names are kept as homebrew spells
@@ -306,6 +352,9 @@ plain text.
 - Pins in the `location`, `shop` and `npc` categories are shared by the whole world. Other pins
   belong to the active campaign. Zones are shared by the world.
 - Set `"campaignOnly": true` or `false` on a pin or zone to choose its scope yourself.
+- A zone's `resources` list what can be gathered in it: `{ "name", "profession", "tier", "respawnDays" }`
+  (`tier` is a tier id or name of the gathering rule; `respawnDays` overrides the rule's, `null` =
+  the rule's). `gathering` is read as the same list.
 
 ## Scope
 

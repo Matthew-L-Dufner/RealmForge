@@ -39,6 +39,7 @@ import {
   shopStates,
   shopTransactions,
   speciesOverlays,
+  gatheringFinds,
   trackers,
   wikiPages,
   xpAwards
@@ -72,7 +73,8 @@ const TABLES = [
   ['pins', mapPins],
   ['zones', mapZones],
   ['links', entityLinks],
-  ['knowledge', partyKnowledge]
+  ['knowledge', partyKnowledge],
+  ['finds', gatheringFinds]
 ] as const
 
 type SnapshotKey = (typeof TABLES)[number][0]
@@ -281,6 +283,7 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
   const creatureIds = new Set(db.select({ id: creatures.id }).from(creatures).all().map((r) => r.id))
   const charIds = new Set(snap.characters.map((c) => c.id))
   const encIds = new Set(snap.encounters.map((e) => e.id))
+  const lootIds = new Set(snap.loot.map((l) => l.id))
   const keep = <T>(id: T | null, ok: Set<T>) => (id !== null && ok.has(id) ? id : null)
 
   const rows: Record<SnapshotKey, unknown[]> = {
@@ -307,11 +310,15 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
       .map((t) => ({ ...t, campaignId, creatureId: keep(t.creatureId, creatureIds) })),
     operations: snap.operations.map((o) => ({ ...o, campaignId })),
     pins: snap.pins.filter((p) => mapIds.has(p.mapId)).map((p) => ({ ...p, campaignId, linkedMapId: keep(p.linkedMapId, mapIds) })),
-    zones: snap.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId })),
+    zones: snap.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId, resources: z.resources ?? [] })),
     links: snap.links.map((l) => ({ ...l, campaignId })),
     knowledge: snap.knowledge
       .filter((k) => (k.entityKind === 'wiki' ? wikiIds : creatureIds).has(k.entityId))
-      .map((k) => ({ ...k, campaignId }))
+      .map((k) => ({ ...k, campaignId })),
+    // Finds on maps deleted since are dropped; their loot rows may be gone too.
+    finds: snap.finds
+      .filter((f) => f.mapId === null || mapIds.has(f.mapId))
+      .map((f) => ({ ...f, campaignId, characterId: keep(f.characterId, charIds), lootId: keep(f.lootId, lootIds) }))
   }
 
   // Inserts reference each other (loot → characters, XP → encounters); check keys at commit.

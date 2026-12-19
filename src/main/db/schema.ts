@@ -14,6 +14,7 @@ import type {
   TrackerRoutine,
   Coins,
   LootItemRecord,
+  ProfessionGain,
   ShopItem,
   TradeKind,
   FogShape,
@@ -42,6 +43,7 @@ import type { CharacterOverlayState, SpeciesOverlayDefinition } from '../../shar
 import type { Spellcasting } from '../../shared/spellcasting'
 import type { HouseRuleKind, HouseRuleParams } from '../../shared/houseRules'
 import type { PcSheet } from '../../shared/pcSheet'
+import type { ZoneResource } from '../../shared/professions'
 import type { AbilityKey, StatBlock } from '../../shared/statblock'
 
 const timestamps = {
@@ -153,6 +155,8 @@ export const mapZones = sqliteTable(
     playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
     randomTableId: text('random_table_id'),
     notes: text('notes').notNull().default(''),
+    /** Resources gathered in the zone (Phase 18). */
+    resources: text('resources', { mode: 'json' }).$type<ZoneResource[]>().notNull().default(sql`'[]'`),
     /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
     campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
     ...timestamps
@@ -739,4 +743,32 @@ export const speciesOverlays = sqliteTable(
     ...timestamps
   },
   (t) => [uniqueIndex('species_overlays_key_idx').on(t.worldId, t.key)]
+)
+
+/** Campaign content: successful searches and what they gathered (Phase 18). Earlier finds raise the DC. */
+export const gatheringFinds = sqliteTable(
+  'gathering_finds',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    mapId: text('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    /** A world or campaign zone; no foreign key, so finds outlive a redrawn zone. */
+    zoneId: text('zone_id'),
+    areaKey: text('area_key').notNull(),
+    resource: text('resource').notNull(),
+    tier: text('tier').notNull(),
+    profession: text('profession').notNull().default(''),
+    characterId: text('character_id').references(() => characters.id, { onDelete: 'set null' }),
+    units: integer('units').notNull().default(0),
+    minutes: integer('minutes').notNull().default(0),
+    gains: text('gains', { mode: 'json' }).$type<ProfessionGain[]>().notNull(),
+    lootId: text('loot_id'),
+    lootQty: integer('loot_qty').notNull().default(0),
+    foundAt: integer('found_at').notNull(),
+    note: text('note').notNull().default(''),
+    ...timestamps
+  },
+  (t) => [index('gathering_finds_campaign_idx').on(t.campaignId, t.mapId)]
 )

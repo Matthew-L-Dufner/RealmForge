@@ -29,6 +29,7 @@ import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourc
 import { parseCompendiumId } from './compendium'
 import type { GameRules } from './domain'
 import { HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
+import { normalizeCharacterProfessions, normalizeZoneResources, type CharacterProfession, type ZoneResource } from './professions'
 import { OVERLAY_SCHEMA, isOverlayPack, newOverlayState, normalizeOverlayState, readOverlayPack, type CharacterOverlayState, type SpeciesOverlayDefinition } from './speciesOverlay'
 
 export const BUNDLE_FORMAT = 'realmforge'
@@ -110,6 +111,8 @@ export interface BundleZone {
   /** Name of the random table rolled in this zone. */
   table: string | null
   campaignOnly: boolean
+  /** Gathering resources found in the zone (profession, tier of the gathering house rule). */
+  resources: ZoneResource[]
 }
 
 export interface BundleMap {
@@ -151,6 +154,8 @@ export interface BundleCharacter {
   spells: BundleSpell[]
   /** Species adjustment overlay (by the pack's id). */
   overlay?: CharacterOverlayState | null
+  /** Professions with their XP, gear and breakthroughs (the professions house rule). */
+  professions?: CharacterProfession[]
 }
 
 /** A spell on a bundle character: `"Fireball"` or `{ "name": "Shield", "prepared": true }`. */
@@ -671,7 +676,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
           notes: str(z.notes, 4000),
           playerVisible: bool(z.playerVisible, false),
           table: nameOrNull(z.table),
-          campaignOnly: bool(z.campaignOnly, true)
+          campaignOnly: bool(z.campaignOnly, true),
+          resources: normalizeZoneResources(z.resources ?? z.gathering)
         }))
         .filter((z) => z.points.length >= 6)
         .slice(0, 500)
@@ -817,6 +823,8 @@ const HOUSE_RULE_ALIASES: Record<string, HouseRuleKind> = {
   exhaustion: 'exhaustion',
   leveluphp: 'levelUpHp', levelup: 'levelUpHp', hitpointsonlevelup: 'levelUpHp', hponlevelup: 'levelUpHp',
   shoprates: 'shopRates', selling: 'shopRates', sellingrate: 'shopRates', shopselling: 'shopRates',
+  professions: 'professions', profession: 'professions', mastery: 'professions', professionmastery: 'professions', masteryranks: 'professions',
+  gathering: 'gathering', resourcegathering: 'gathering', foraging: 'gathering', harvesting: 'gathering', resourcetiers: 'gathering',
   reference: 'reference', note: 'reference', other: 'reference'
 }
 
@@ -1034,7 +1042,8 @@ function normalizeCharacter(c: Obj): BundleCharacter | null {
     coins,
     notes: longText(c.notes ?? c.description),
     spells: normalizeSpells(c.spells ?? c.spellList),
-    ...overlayField(c, false)
+    ...overlayField(c, false),
+    ...(c.professions !== undefined ? { professions: normalizeCharacterProfessions(c.professions) } : {})
   }
 }
 

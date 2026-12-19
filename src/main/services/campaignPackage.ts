@@ -186,6 +186,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     for (const o of s.operations) add(o.ownerKind, o.ownerId)
     for (const l of s.links) add(l.toKind, l.toId)
     for (const k of s.knowledge ?? []) add(k.entityKind, k.entityId)
+    for (const f of s.finds ?? []) add('map', f.mapId)
     // Factions the PCs have renown with.
     for (const c of s.characters) for (const r of normalizeSheet((c as { sheet?: unknown }).sheet).renown) add('wiki', r.factionId)
   }
@@ -447,7 +448,7 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
   }
   const snapshots = [content.snapshot, ...pkg.saves.map((s) => s.snapshot), ...pkg.checkpoints.map((c) => c.snapshot)]
   for (const s of snapshots) {
-    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones', 'knowledge'] as const) {
+    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones', 'knowledge', 'finds'] as const) {
       for (const row of (s[key] ?? []) as { id: string }[]) fresh(row.id)
     }
   }
@@ -500,7 +501,8 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
         mapPins,
         w.pins.filter((p) => mapIds.has(p.mapId)).map((p) => ({ ...p, campaignId: null, linkedMapId: p.linkedMapId && mapIds.has(p.linkedMapId) ? p.linkedMapId : null }))
       )
-      insert(mapZones, w.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId: null })))
+      // World files from before Phase 18 have no zone resources.
+      insert(mapZones, w.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId: null, resources: z.resources ?? [] })))
       insert(handouts, w.handouts.map((h) => ({ ...worldRow(h), campaignId: null })))
       insert(entityLinks, w.links.map((l) => ({ ...l, campaignId: null })))
       // World reactions only for entries the world has (it may have deleted some since).

@@ -31,6 +31,10 @@ import type {
   TrackerTickResult,
   ShopBuyInput,
   ShopSellInput,
+  GatherInput,
+  GatherResult,
+  GatheringFindRecord,
+  ProfessionGain,
   ShopStatePatch,
   ShopStateRecord,
   ShopTradeResult,
@@ -339,6 +343,10 @@ export interface IpcContract {
   'shops:buy': (input: ShopBuyInput) => ShopTradeResult
   'shops:sell': (input: ShopSellInput) => ShopTradeResult
   'shops:undo': (transactionId: string) => ShopTradeResult
+  'gathering:list': () => GatheringFindRecord[]
+  'gathering:record': (input: GatherInput) => GatherResult
+  'gathering:undo': (id: string) => GatherResult
+  'gathering:gain': (gains: ProfessionGain[]) => CharacterRecord[]
 
   /** NPC & monster tracker tokens of the active campaign (all maps). */
   'trackers:list': () => TrackerRecord[]
@@ -588,6 +596,14 @@ export interface RealmForgeApi {
     buy(input: ShopBuyInput): Promise<ShopTradeResult>
     sell(input: ShopSellInput): Promise<ShopTradeResult>
     undo(transactionId: string): Promise<ShopTradeResult>
+  }
+  gathering: {
+    list(): Promise<GatheringFindRecord[]>
+    /** Records a find and what was gathered (loot, profession XP) in one go. */
+    record(input: GatherInput): Promise<GatherResult>
+    undo(id: string): Promise<GatherResult>
+    /** Profession XP or field time outside a find (study, searches that found nothing). */
+    gain(gains: ProfessionGain[]): Promise<CharacterRecord[]>
   }
   xp: {
     list(): Promise<XpAwardRecord[]>

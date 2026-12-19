@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useFinds } from './findsStore'
 import { useOverlays } from './overlayStore'
 import type {
   OperationCreate,
@@ -264,13 +265,14 @@ const ALL = [
 ] as const
 
 export async function loadCodex(): Promise<void> {
-  await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load(), useOverlays.getState().load()])
+  await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load(), useOverlays.getState().load(), useFinds.getState().load()])
 }
 
 export function resetCodex(): void {
   for (const s of ALL) s.getState().reset()
   useXpLog.getState().reset()
   useOverlays.getState().reset()
+  useFinds.getState().reset()
 }
 
 export async function flushCodex(): Promise<void> {

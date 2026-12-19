@@ -30,6 +30,7 @@ function paramsExample(kind: (typeof HOUSE_RULE_KINDS)[number]): string {
 export const HOUSE_RULE_SHAPES = [
   ...HOUSE_RULE_KINDS.map((k) => `- ${k} (${HOUSE_RULE_META[k].label}): ${paramsExample(k)}`),
   `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`,
+  `professions: "ranks" are cumulative XP thresholds from rank 0 (XP 0) with a "bonus" each and "gate": true where a rank also needs a breakthrough; "gear" tiers have a "bonus" and the lowest "minRank"; "bookStart" null or { "penalty", "fieldHours" }; "unfamiliarBelow", "mentorCap" and study "capRank" null mean never. gathering: "tiers" have a search "dc", "pointsPerUnit" (used when "yield" is "points": units = gather total ÷ points), "minutesPerUnit" and "xpPerUnit"; "yield" "margin" gives 1 unit on a success and 1 more per "marginStep" over the DC; "outOfArea" lists DC penalties; "escalation" is +DC per earlier find in the same "escalationArea" ("cell" or "zone") until "respawnDays" (null = never); "pace" lists searches per day by travel pace; crits.nat20Tier is a tier id, nat20Gather { "units", "minutes" or null, "tiers": [] = every tier }, double20 { "units", "minutes" } or null.`,
   `critDamage "mode" is one of ${CRIT_MODES.join(', ')}; initiative "grouping" is one of ${INITIATIVE_GROUPINGS.join(', ')}; monsterHp and levelUpHp "mode" is average, rolled or max; flanking "mode" is advantage or bonus; resting "preset" is one of ${REST_PRESETS.join(', ')} (minutes used only for custom); levelling "mode" is xp or milestone and "split" even or full; encumbrance "mode" is standard or variant; exhaustion "mode" is "2014" or "2024"; concentration "max" null means no cap; tempHp "cap" null means temp HP stack without a cap; critHealing "threshold" is the natural d20 roll (2–20) that doubles healing (times "multiplier").`
 ].join('\n')
 
@@ -98,7 +99,8 @@ const ENTRY_SHAPES = `{
     "pins": [ { "x": 640, "y": 410, "title": "Stonehill Inn", "category": "location|quest|encounter|npc|shop|trap",
                 "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>" } ],
     "zones": [ { "name": "Wolf Woods", "points": [100,100, 400,80, 420,300, 90,320], "color": "#f59e0b",
-                 "notes": "", "playerVisible": false, "table": "<name of a random table>" } ]
+                 "notes": "", "playerVisible": false, "table": "<name of a random table>",
+                 "resources": [ { "name": "Silverleaf", "profession": "Herbalism", "tier": "<tier id or name of the gathering rule>", "respawnDays": null } ] } ]
   } ],
   "encounters": [ {                                // prepared fights for the open campaign
     "name": "Goblin Ambush", "notes": "<markdown: tactics, terrain, treasure>",
@@ -111,6 +113,7 @@ const ENTRY_SHAPES = `{
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
     "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
     "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ],   // SRD names are matched to the compendium
+    "professions": [ { "name": "Herbalism", "xp": 120, "gear": "<gear tier id>", "unlocked": [] } ],   // optional (professions house rule)
     "overlay": "<a species adjustment overlay's id>"   // optional; or { "id", "variant", "breed", "archetype", "resourcePoints", "abilityChoice": { "mode": "single" | "split", "primaryAbility": "WIS", "secondaryAbility": "CON", "levelBonusAbility": "STR" } }
   } ],
   "reactions": [ {                                  // lore reactions: the DM is notified when the two meet in play

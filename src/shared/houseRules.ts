@@ -4,6 +4,7 @@
  * apply to a campaign. Pure: used by Main (repo, bundle import) and the renderer.
  */
 import type { GameRules } from './domain'
+import { defaultGathering, defaultProfessions, describeGathering, describeProfessions, normalizeGathering, normalizeProfessions, type GatheringParams, type ProfessionsParams } from './professions'
 
 export const HOUSE_RULE_KINDS = [
   'traitSaveDc',
@@ -38,11 +39,13 @@ export const HOUSE_RULE_KINDS = [
   'exhaustion',
   'levelUpHp',
   'shopRates',
+  'professions',
+  'gathering',
   'reference'
 ] as const
 export type HouseRuleKind = (typeof HOUSE_RULE_KINDS)[number]
 
-export const HOUSE_RULE_AREAS = ['Characters', 'Combat', 'Items', 'World', 'Reference'] as const
+export const HOUSE_RULE_AREAS = ['Characters', 'Combat', 'Items', 'World', 'Professions', 'Reference'] as const
 export type HouseRuleArea = (typeof HOUSE_RULE_AREAS)[number]
 
 /* --------------------------------- params -------------------------------- */
@@ -362,6 +365,8 @@ export interface HouseRuleParamsMap {
   exhaustion: ExhaustionParams
   levelUpHp: LevelUpHpParams
   shopRates: ShopRatesParams
+  professions: ProfessionsParams
+  gathering: GatheringParams
   reference: ReferenceParams
 }
 
@@ -491,6 +496,8 @@ export function defaultParams<K extends HouseRuleKind>(kind: K): HouseRuleParams
     exhaustion: () => ({ mode: '2024' }),
     levelUpHp: () => ({ mode: 'average', rerollOnes: false }),
     shopRates: () => ({ sellPct: 50 }),
+    professions: defaultProfessions,
+    gathering: defaultGathering,
     reference: () => ({ pending: false })
   }
   return d[kind]()
@@ -767,6 +774,22 @@ export const HOUSE_RULE_META: Record<HouseRuleKind, HouseRuleKindMeta> = {
     text: 'Shops buy the party’s items for half their value.',
     editions: []
   },
+  professions: {
+    label: 'Professions & mastery',
+    area: 'Professions',
+    where: 'Character editor (professions, ranks, gear) and the Gathering page (rolls, study sessions).',
+    title: 'Professions',
+    text: 'Characters learn professions and rise through mastery ranks with profession XP. Each rank adds its bonus to the profession’s rolls; tools add theirs to gathering and crafting.',
+    editions: []
+  },
+  gathering: {
+    label: 'Gathering',
+    area: 'Professions',
+    where: 'Gathering page: search and gather rolls from where the party token is, time on the clock, materials into loot, profession XP.',
+    title: 'Gathering',
+    text: 'A search roll finds a resource against its tier’s DC (higher outside the areas that hold it, and after each find in the same area); a gather roll decides how many units the character collects.',
+    editions: []
+  },
   reference: {
     label: 'Reference',
     area: 'Reference',
@@ -899,6 +922,10 @@ export function describeParams(kind: HouseRuleKind, raw: unknown): string {
     }
     case 'shopRates':
       return `Shops pay ${(p as ShopRatesParams).sellPct}% of value`
+    case 'professions':
+      return describeProfessions(p)
+    case 'gathering':
+      return describeGathering(p)
     case 'reference':
       return (p as ReferenceParams).pending ? 'Pending: not finalized' : 'Reference only'
   }
@@ -1129,6 +1156,10 @@ export function normalizeParams<K extends HouseRuleKind>(kind: K, raw: unknown):
       }
       case 'shopRates':
         return { sellPct: int(r.sellPct, (d as ShopRatesParams).sellPct, 0, 200) }
+      case 'professions':
+        return normalizeProfessions(raw)
+      case 'gathering':
+        return normalizeGathering(raw)
       case 'reference':
         return { pending: bool(r.pending, false) }
     }
@@ -1185,6 +1216,8 @@ export interface ActiveRules {
   exhaustion: ExhaustionParams | null
   levelUpHp: LevelUpHpParams | null
   shopRates: ShopRatesParams | null
+  professions: ProfessionsParams | null
+  gathering: GatheringParams | null
   /** Ids of the rules in effect. */
   ids: string[]
 }
@@ -1225,6 +1258,8 @@ export function noRules(edition: GameRules = '5.5e'): ActiveRules {
     exhaustion: null,
     levelUpHp: null,
     shopRates: null,
+    professions: null,
+    gathering: null,
     ids: []
   }
 }

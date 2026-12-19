@@ -7,6 +7,7 @@ import type { CharacterOverlayState } from './speciesOverlay'
 import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { Spellcasting } from './spellcasting'
 import type { PcSheet } from './pcSheet'
+import type { ZoneResource } from './professions'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
@@ -268,6 +269,8 @@ export interface ZoneRecord {
   playerVisible: boolean
   randomTableId: string | null
   notes: string
+  /** Resources gathered here (a resource zone); empty for plain encounter zones. */
+  resources: ZoneResource[]
   /** null = shared by every campaign in the world. */
   campaignId: string | null
   createdAt: number
@@ -275,10 +278,10 @@ export interface ZoneRecord {
 }
 
 export type ZoneCreate = Pick<ZoneRecord, 'mapId' | 'points'> &
-  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'campaignId'>>
+  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId'>>
 
 export type ZonePatch = Partial<
-  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'campaignId'>
+  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId'>
 >
 
 /* ------------------------------ World Wiki ------------------------------ */
@@ -989,6 +992,68 @@ export interface ShopTradeResult {
   loot: { upserted: LootItemRecord[]; removed: string[] }
 }
 
+/* ------------------------- Gathering (Phase 18) ------------------------- */
+
+/** Profession XP and field time a gather or study gave a character (undo takes it back). */
+export interface ProfessionGain {
+  characterId: string
+  profession: string
+  xp: number
+  fieldMinutes: number
+}
+
+/** Campaign content: one successful search and what it gathered. Earlier finds raise the DC. */
+export interface GatheringFindRecord {
+  id: string
+  campaignId: string
+  /** The map the party token was on (null = no map). */
+  mapId: string | null
+  /** The resource zone it came from, if any. */
+  zoneId: string | null
+  /** The area finds count in: a grid cell (`hex:r,c`, `sq:c,r`), `zone:<id>` or `map`. */
+  areaKey: string
+  resource: string
+  /** Tier id of the gathering rule. */
+  tier: string
+  profession: string
+  characterId: string | null
+  units: number
+  minutes: number
+  gains: ProfessionGain[]
+  /** The loot row the units went to, and how many (undo removes them). */
+  lootId: string | null
+  lootQty: number
+  /** In-game time of the find (minutes since year 0). */
+  foundAt: number
+  note: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface GatherInput {
+  mapId: string | null
+  zoneId: string | null
+  areaKey: string
+  resource: string
+  tier: string
+  profession: string
+  characterId: string | null
+  units: number
+  minutes: number
+  gains: ProfessionGain[]
+  /** Who carries the units: the gatherer (true) or the party stash. */
+  carry: boolean
+  note: string
+}
+
+export interface GatherResult {
+  /** The find written, or removed by an undo. */
+  find: GatheringFindRecord
+  /** Characters whose professions changed. */
+  characters: CharacterRecord[]
+  loot: { upserted: LootItemRecord[]; removed: string[] }
+}
+
 /* ------------------------- NPC & monster tracker (Phase 6) ------------------------- */
 
 /**
@@ -1160,6 +1225,7 @@ export interface CampaignSnapshot {
   zones: ZoneRecord[]
   links: SnapshotLink[]
   knowledge: KnowledgeRecord[]
+  finds: GatheringFindRecord[]
 }
 
 /** The campaign shown as it was at `time` (read-only) while the real clock stays at `presentTime`. */

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
+import { emptySheet } from '../../shared/pcSheet'
 import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory, type ReactionSourceKind } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
@@ -110,7 +111,8 @@ export function characterInput(c: BundleCharacter) {
       ...emptySpellcasting(),
       spells: c.spells.map((s) => ({ ref: s.ref, name: s.name, level: s.level ?? 1, prepared: s.prepared || s.level === 0, concentration: s.concentration ?? false }))
     },
-    overlay: c.overlay ?? null
+    overlay: c.overlay ?? null,
+    ...(c.professions?.length ? { sheet: { ...emptySheet(), professions: c.professions } } : {})
   }
 }
 
@@ -383,7 +385,8 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
             notes: z.notes,
             playerVisible: z.playerVisible,
             randomTableId: table?.id ?? null,
-            campaignId: z.campaignOnly ? campaignId : null
+            campaignId: z.campaignOnly ? campaignId : null,
+            resources: z.resources ?? []
           })
           result.counts.zones++
         })

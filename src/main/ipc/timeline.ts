@@ -31,7 +31,8 @@ const CAMPAIGN_DOMAINS = new Set([
   'pins',
   'zones',
   'portrait',
-  'knowledge'
+  'knowledge',
+  'gathering'
 ])
 
 /** Other channels that change campaign content. */
@@ -64,10 +65,12 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
     ...repo.listPins(connection.db, String(mapId), null),
     ...s.pins.filter((p) => p.mapId === mapId)
   ].sort((a, b) => a.createdAt - b.createdAt),
+  // Snapshots from before Phase 18 have no zone resources or finds.
   'zones:list': (s, [mapId]) => [
     ...repo.listZones(connection.db, String(mapId), null),
-    ...s.zones.filter((z) => z.mapId === mapId)
+    ...s.zones.filter((z) => z.mapId === mapId).map((z) => ({ ...z, resources: z.resources ?? [] }))
   ],
+  'gathering:list': (s) => [...s.finds].sort((a, b) => b.foundAt - a.foundAt || b.createdAt - a.createdAt),
   'mapState:get': (s, [mapId]): MapStateRecord =>
     s.mapStates.find((m) => m.mapId === mapId) ?? {
       campaignId: '',
