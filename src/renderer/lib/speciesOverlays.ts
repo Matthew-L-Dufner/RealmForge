@@ -7,7 +7,7 @@
  * Everything comes from the pack; nothing here knows a particular overlay.
  */
 import type { CharacterRecord, GameRules } from '@shared/domain'
-import type { ActiveRules } from '@shared/houseRules'
+import { abilityScoreMax, type ActiveRules } from '@shared/houseRules'
 import type { AbilityKey } from '@shared/statblock'
 import {
   BUILT_IN_TAGS,
@@ -143,7 +143,7 @@ export interface OverlayView {
   /** Scores with the overlay's bonuses and locks. */
   abilities: Record<AbilityKey, number>
   /** Scores the overlay changed: before → after. */
-  abilityChanges: { ability: OverlayAbility; base: number; value: number; locked: boolean }[]
+  abilityChanges: { ability: OverlayAbility; base: number; value: number; locked: boolean; capped: boolean }[]
   conRemoved: boolean
   substitutions: { hp?: SubstituteAbility; concentration?: SubstituteAbility; conSave?: SubstituteAbility } | null
   /** Unlocks at this level (shown before it does). */
@@ -270,6 +270,11 @@ export interface OverlayBearer {
   abilities: Record<AbilityKey, number>
   /** Total character level (PCs); NPCs use the level on their overlay state. */
   level?: number
+  /**
+   * The ability score maximum (house rule): the overlay's bonuses don't raise a score past it,
+   * unless a modifier has its own `max`. Null or missing = no maximum.
+   */
+  maxScore?: number | null
 }
 
 /** The ability choice's bonuses for a character at a level (the level bonus once it is reached). */
@@ -391,24 +396,42 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
     ...clockParts.flatMap((x) => x.part.modifiers)
   ]
 
-  // Abilities: base + step bonuses + the ability choice + modifiers (with their caps), then locks.
+  // Abilities: base + step bonuses + the ability choice (up to the maximum), + modifiers (up to
+  // their own max, else the maximum), then locks. A raise never lowers a score already above its limit.
+  const maxScore = bearer.maxScore ?? null
   const abilities = { ...bearer.abilities }
+  const capped = new Set<AbilityKey>()
+  const raise = (key: AbilityKey, by: number, limit: number | null) => {
+    const cur = abilities[key]
+    const next = cur + by
+    if (by > 0 && limit !== null && next > limit) {
+      abilities[key] = Math.max(cur, limit)
+      capped.add(key)
+    } else abilities[key] = next
+  }
+  const stepBonus: Partial<Record<AbilityKey, number>> = {}
   for (const s of allSteps) {
-    for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) abilities[ABILITY_KEY[k as OverlayAbility]] += v
+    for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) stepBonus[ABILITY_KEY[k as OverlayAbility]] = (stepBonus[ABILITY_KEY[k as OverlayAbility]] ?? 0) + v
   }
   const choice = def.abilityChoice ? { rule: def.abilityChoice, ...abilityChoiceBonuses(def.abilityChoice, state, level) } : null
-  for (const b of choice?.bonuses ?? []) abilities[ABILITY_KEY[b.ability]] += b.value
+  for (const b of choice?.bonuses ?? []) stepBonus[ABILITY_KEY[b.ability]] = (stepBonus[ABILITY_KEY[b.ability]] ?? 0) + b.value
+  for (const [key, by] of Object.entries(stepBonus) as [AbilityKey, number][]) raise(key, by, maxScore)
   for (const m of modifiers) {
     if (m.type !== 'ability') continue
-    const key = ABILITY_KEY[m.ability]
-    const next = abilities[key] + m.value
-    abilities[key] = m.max !== undefined && m.value > 0 ? Math.max(abilities[key], Math.min(m.max, next)) : next
+    raise(ABILITY_KEY[m.ability], m.value, m.max !== undefined ? m.max : maxScore)
   }
   const locks = def.abilityRules?.locks ?? {}
   for (const [k, v] of Object.entries(locks)) abilities[ABILITY_KEY[k as OverlayAbility]] = v
   const abilityChanges = (Object.keys(ABILITY_KEY) as OverlayAbility[])
-    .map((a) => ({ ability: a, base: bearer.abilities[ABILITY_KEY[a]], value: abilities[ABILITY_KEY[a]], locked: locks[a] !== undefined }))
-    .filter((x) => x.value !== x.base || x.locked)
+    .map((a) => ({
+      ability: a,
+      base: bearer.abilities[ABILITY_KEY[a]],
+      value: abilities[ABILITY_KEY[a]],
+      locked: locks[a] !== undefined,
+      /** A bonus stopped at the maximum. */
+      capped: locks[a] === undefined && capped.has(ABILITY_KEY[a])
+    }))
+    .filter((x) => x.value !== x.base || x.locked || x.capped)
 
   const subs = def.abilityRules?.substitutions
   const unlocked = !!subs && level >= subs.unlockAtLevel
@@ -543,7 +566,7 @@ export function characterArmorClass(
   def: SpeciesOverlayDefinition | null
 ): number {
   if (!def || !pc.overlay || pc.overlay.overlayId !== def.id) return armorClass(pc, edition, rules).ac
-  const view = overlayView(def, pc.overlay, { abilities: pc.abilities, level: pc.level })
+  const view = overlayView(def, pc.overlay, { abilities: pc.abilities, level: pc.level, maxScore: abilityScoreMax(rules, 'pc') })
   return overlayArmorClass(view, armorClass({ ...pc, abilities: view.abilities }, edition, rules).ac, pc.sheet.armor.shield)
 }
 

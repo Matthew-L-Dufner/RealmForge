@@ -90,13 +90,17 @@ text shown on the House Rules page and in the quick reference.
   `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
   `freeSpeech`, `tempHp`, `critShatter`, `critHealing`, `enchantments`, `materials`, the optional rules `critDamage`,
   `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
-  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, the profession rules
+  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp`, `abilityMax` and `shopRates`, the profession rules
   `professions` and `gathering`, or `reference` (shown, not run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
   `group-initiative`, `gritty-realism`, `milestone`, `carrying-capacity`, `critical-shatter` or
-  `critical-healing`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
+  `critical-healing`, `ability-score-maximum`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
   kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
+- Ability score maximum: `abilityMax` has `pcMax` (player characters) and `absoluteMax` (any creature), each a
+  number or `null` for no maximum (`{ "pcMax": null, "absoluteMax": null }` = scores rise without limit;
+  `"noMaximum": true` is read too). Scores above it are flagged in the editors, never cut down, and species
+  adjustments stop their bonuses at it. Imported scores may go up to 999.
 - Temporary hit points: `tempHp` makes them stack up to `cap` (`null` = no cap); a grant marked as
   not stacking keeps the larger amount, and with `lockNonStacking` such temp HP also keep later
   grants from stacking on top. `critShatter` (no settings): a critical hit's damage drains temp HP
@@ -281,6 +285,18 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
 
 The import dialog also reads these and turns them into a bundle for review:
 
+- **Documents** (PDF, Word, text, markdown), offline (`src/renderer/lib/docAnalyzer.ts`): headings
+  come from Word heading styles, larger or bold short paragraphs, or markdown typed into Word or a
+  text file (`#` headings, emphasis and `|` tables are cleaned, `src/shared/docText.ts`). Group
+  headings (*Locations*, *Magic Items*, *Bestiary*, *People*, *Quests*, *Factions*…) tell what the
+  entries under them are, and the document's own title is not an entry. Detail headings (*History*,
+  *Population*, *Notable places*…) stay inside their entry. Magic items are found by their type and
+  rarity line (`Wondrous item, rare (requires attunement)`, `Rare wondrous item`, `Ring, uncommon`,
+  `Type: … | Rarity: …`), a rarity in the title (`Name (Rare)`, `Name — Ring, rare`) or a
+  `Name. Wondrous item, rare. Text…` paragraph. Stat blocks may use `Armor Class: 15`, `AC 15`,
+  `Armour Class`, bold labels and a table of ability scores. `Label: value` lines fill a page's
+  fields: locations' kind, population, region and ruler; factions' leader, headquarters, alignment
+  and goals; lore's category and era; items' value; shops' owner and location.
 - **Monster files:** 5etools JSON (`{ "monster": [...] }`, including homebrew), Foundry VTT dnd5e
   actor exports (one actor or a list) and Improved Initiative exports or stat block lists
   (`src/shared/monsterFormats.ts`).
@@ -290,7 +306,10 @@ The import dialog also reads these and turns them into a bundle for review:
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
   embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
   names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`, `Spells/`,
-  `Classes/`, `Species/`, `Feats/`; anything else is lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
+  `Classes/`, `Species/`, `Feats/`. A note with none of these is read like a document: an item's type
+  line, a stat block or a place's `Population:` line decide its kind and fill its fields, and a note
+  that holds a whole document (group headings such as `## Locations`) gives all of its entries; anything
+  else is lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
   there. NPC/monster notes with a stat block get it parsed; quest notes take their `- [ ]` tasks as
   stages and `giver:`/`status:` from front matter; a `## Reactions` list becomes lore reactions
   (`src/renderer/lib/notesImport.ts`).

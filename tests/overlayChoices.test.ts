@@ -106,7 +106,7 @@ describe('the ability choice', () => {
     expect(single.abilityChoice!.missing).toEqual([])
     const at4 = view({ abilityChoice: { mode: 'single', primaryAbility: 'WIS', levelBonusAbility: 'STR' } }, 4)
     expect(at4.abilities).toMatchObject({ wis: 18, str: 11 })
-    expect(at4.abilityChanges).toEqual(expect.arrayContaining([{ ability: 'STR', base: 10, value: 11, locked: false }]))
+    expect(at4.abilityChanges).toEqual(expect.arrayContaining([{ ability: 'STR', base: 10, value: 11, locked: false, capped: false }]))
     const split = view({ abilityChoice: { mode: 'split', primaryAbility: 'WIS', secondaryAbility: 'INT' } }, 4)
     expect(split.abilities).toMatchObject({ wis: 17, int: 11 })
     expect(split.abilityChoice!.missing).toEqual(['levelBonus'])

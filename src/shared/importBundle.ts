@@ -28,7 +28,7 @@ import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_T
 import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
 import type { GameRules } from './domain'
-import { HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
+import { ABILITY_SCORE_LIMIT, HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
 import { normalizeCharacterProfessions, normalizeZoneResources, type CharacterProfession, type ZoneResource } from './professions'
 import { OVERLAY_SCHEMA, isOverlayPack, newOverlayState, normalizeOverlayState, readOverlayPack, type CharacterOverlayState, type SpeciesOverlayDefinition } from './speciesOverlay'
 
@@ -415,7 +415,7 @@ export function normalizeStatBlock(v: unknown): StatBlock | null {
   for (const [k, val] of Object.entries(rawAbilities)) {
     const key = ABILITY_ALIASES[k.toLowerCase()]
     // 3.5e scores go past 30 (and 0 marks an ability the creature lacks).
-    if (key) abilities[key] = is35 ? Math.max(0, Math.min(99, Math.round(num(val, 10)))) : Math.max(1, Math.min(30, Math.round(num(val, 10))))
+    if (key) abilities[key] = is35 ? Math.max(0, Math.min(99, Math.round(num(val, 10)))) : Math.max(1, Math.min(ABILITY_SCORE_LIMIT, Math.round(num(val, 10))))
   }
   const saves: StatBlock['saves'] = {}
   if (isObj(v.saves)) {
@@ -822,6 +822,7 @@ const HOUSE_RULE_ALIASES: Record<string, HouseRuleKind> = {
   encumbrance: 'encumbrance', carryingcapacity: 'encumbrance',
   exhaustion: 'exhaustion',
   leveluphp: 'levelUpHp', levelup: 'levelUpHp', hitpointsonlevelup: 'levelUpHp', hponlevelup: 'levelUpHp',
+  abilitymax: 'abilityMax', abilityscoremax: 'abilityMax', abilityscoremaximum: 'abilityMax', maxabilityscore: 'abilityMax', maximumabilityscore: 'abilityMax', abilitycap: 'abilityMax', abilityscorecap: 'abilityMax', nomaximumabilityscore: 'abilityMax', abilitylimit: 'abilityMax',
   shoprates: 'shopRates', selling: 'shopRates', sellingrate: 'shopRates', shopselling: 'shopRates',
   professions: 'professions', profession: 'professions', mastery: 'professions', professionmastery: 'professions', masteryranks: 'professions',
   gathering: 'gathering', resourcegathering: 'gathering', foraging: 'gathering', harvesting: 'gathering', resourcetiers: 'gathering',
@@ -1011,7 +1012,7 @@ function normalizeCharacter(c: Obj): BundleCharacter | null {
   const rawAbilities = isObj(c.abilities) ? c.abilities : c
   for (const [k, val] of Object.entries(rawAbilities)) {
     const key = ABILITY_ALIASES[k.toLowerCase()]
-    if (key) abilities[key] = Math.max(1, Math.min(30, Math.round(num(val, 10))))
+    if (key) abilities[key] = Math.max(1, Math.min(ABILITY_SCORE_LIMIT, Math.round(num(val, 10))))
   }
   const optNum = (v: unknown, min: number, max: number) => {
     if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) return null

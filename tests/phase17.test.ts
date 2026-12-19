@@ -266,8 +266,8 @@ describe('overlay view', () => {
     const v1 = view(1)
     expect(v1.abilities).toMatchObject({ con: 13, dex: 12 })
     expect(v1.abilityChanges).toEqual([
-      { ability: 'DEX', base: 14, value: 12, locked: true },
-      { ability: 'CON', base: 12, value: 13, locked: false }
+      { ability: 'DEX', base: 14, value: 12, locked: true, capped: false },
+      { ability: 'CON', base: 12, value: 13, locked: false, capped: false }
     ])
     expect(v1.substitutions).toBeNull()
     expect(v1.substitutionsAt).toBe(4)

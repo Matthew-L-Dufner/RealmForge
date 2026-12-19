@@ -380,7 +380,23 @@ function isCritHealing(t: string): boolean {
   return /\bheal/.test(t) && /\bd20\b/.test(t) && /(\bcrit|double|twice|tripl)/.test(t)
 }
 
+/** "No maximum", "uncapped", "unlimited potential"… */
+const NO_MAXIMUM = /(no (?:upper )?(?:maximum|max\b|cap\b|limit|ceiling)|uncapped|unlimited|limitless|infinite|without (?:a |any )?(?:cap|limit|maximum)|(?:isn'?t|is not|aren'?t|are not) (?:capped|limited))/
+
 function matchVariant(all: string, t: string): Match | null {
+  if (/abilit(?:y|ies) scores?|\bability (?:maximum|max|cap|limit)/.test(t) && !/(point.?buy|standard array|before (?:racial|species|any) )/.test(t) && (NO_MAXIMUM.test(t) || /(maximum|\bmax\b|\bcap\b|capped|limit|exceed|above \d|beyond \d|past \d|higher than \d|more than \d)/.test(t)))
+    return m('abilityMax', (p) => {
+      const lower = all.toLowerCase()
+      if (NO_MAXIMUM.test(lower) || /\bcan (?:go|rise|climb|be raised) (?:above|beyond|past|over) \d+/.test(lower)) {
+        p.pcMax = null
+        p.absoluteMax = null
+        return
+      }
+      const n = num(/(?:maximum|\bmax\b|\bcap\b|capped at|limit)\s*(?:of|at|is|=|:)?\s*(\d{2,3})\b/.exec(lower)?.[1] ?? /(?:exceed|above|beyond|past|higher than|more than|over)\s*(\d{2,3})\b/.exec(lower)?.[1])
+      if (n === null) return
+      p.pcMax = n
+      if (p.absoluteMax !== null && n > p.absoluteMax) p.absoluteMax = n
+    })
   if (TEMP_HP.test(t) && /(critical hits?|\bcrits?\b|critically hit|critical shatter)/.test(t) && !isCritHealing(t) && /(shatter|\blost\b|\blose|cleared|clears?\b|removed?|wiped|vanish|(?:drops?|reduced|set|falls?) to (?:0|zero))/.test(t))
     return m('critShatter')
   if (isCritHealing(t))
