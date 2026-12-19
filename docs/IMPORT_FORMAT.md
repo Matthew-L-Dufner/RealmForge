@@ -83,9 +83,12 @@ text shown on the House Rules page and in the quick reference.
 
 - `kind` is one of `traitSaveDc`, `naturalArmor`, `scaling`, `dimLight`, `terms`, `languages`,
   `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
-  `freeSpeech`, `tempHp`, `enchantments`, `materials` or `reference` (shown, not run). Spellings
-  such as `trait-dc`, `death-saves` or `temporary-hit-points` are read too; an unknown kind becomes
-  `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
+  `freeSpeech`, `tempHp`, `enchantments`, `materials`, the optional rules `critDamage`,
+  `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
+  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, or `reference` (shown, not
+  run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
+  `group-initiative`, `gritty-realism`, `milestone` or `carrying-capacity` are read too; an unknown
+  kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
 - `editions` (`3.5e`, `5e`, `5.5e`) limits a rule to campaigns with those game rules; `[]` means
@@ -99,7 +102,9 @@ text shown on the House Rules page and in the quick reference.
   (or that holds several rules the app runs) is read as house rules, offline, instead of lore pages
   (`src/renderer/lib/rulesImport.ts`). Each list item or paragraph under the headings is matched to a
   kind and its settings read from the wording ("DC = 10 + Character Level + …", "not beyond 10
-  temporary hit points", "Renown 5 or higher", "3 miles per hex"); a table with a *Language*
+  temporary hit points", "Renown 5 or higher", "3 miles per hex", "critical hits deal the maximum
+  of the dice plus a roll", "identical monsters share one initiative roll", "short rests take 1
+  hour", "encumbered above 5 times your Strength", "merchants pay 40% of the price"); a table with a *Language*
   column becomes the languages rule (legacy names from a *Replaces* column, dialects from
   `Brine = Aquan`, group rows such as `Unchanged (Celestial, Infernal)` expanded), a table with an
   *Enchantment* column the weapon enchantments; several items of one kind become one rule. Items

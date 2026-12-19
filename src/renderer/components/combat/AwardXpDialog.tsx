@@ -1,6 +1,8 @@
 import { Award } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { xpShares35 } from '../../lib/rules35'
+import { xpEach } from '../../lib/variantRules'
+import { useActiveRules } from '../../stores/houseRulesStore'
 import { useParty, useXpLog } from '../../stores/codexStores'
 import { logToLiveSession } from '../../stores/sessionLogStore'
 import { useUi } from '../../stores/uiStore'
@@ -38,6 +40,9 @@ export function AwardXpDialog({
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [overrides, setOverrides] = useState<Record<string, number>>({})
   const perLevel = crs !== undefined
+  const rules = useActiveRules()
+  /** Levelling rule: each character gets the full amount instead of a share. */
+  const full = rules.levelling?.split === 'full'
 
   useEffect(() => {
     if (!open) return
@@ -48,24 +53,26 @@ export function AwardXpDialog({
     setChosen(new Set(pre && pre.length ? pre : party.map((p) => p.id)))
   }, [open])
 
-  const each = chosen.size ? Math.floor(Math.max(0, amount) / chosen.size) : 0
+  const each = xpEach(amount, chosen.size, rules)
   const computed = useMemo(() => {
     const pcs = party.filter((p) => chosen.has(p.id))
     const xp = perLevel ? xpShares35(pcs.map((p) => p.level), crs) : []
-    return new Map(pcs.map((p, i) => [p.id, xp[i] ?? 0]))
-  }, [party, chosen, perLevel, crs])
+    // 3.5e shares divide each character's XP by the number of characters; in full, they don't.
+    return new Map(pcs.map((p, i) => [p.id, (xp[i] ?? 0) * (full ? pcs.length : 1)]))
+  }, [party, chosen, perLevel, crs, full])
   const shareOf = (id: string) => overrides[id] ?? computed.get(id) ?? 0
   const shares = [...computed.keys()].map((characterId) => ({ characterId, xp: shareOf(characterId) }))
-  const total = perLevel ? shares.reduce((sum, sh) => sum + sh.xp, 0) : amount
+  const total = perLevel ? shares.reduce((sum, sh) => sum + sh.xp, 0) : full ? each * chosen.size : amount
 
   const submit = async () => {
-    const res = await award({ amount: total, reason, recipientIds: [...chosen], shares: perLevel ? shares : null, encounterId: encounterId ?? null })
+    const fullShares = !perLevel && full ? [...chosen].map((characterId) => ({ characterId, xp: each })) : null
+    const res = await award({ amount: total, reason, recipientIds: [...chosen], shares: perLevel ? shares : fullShares, encounterId: encounterId ?? null })
     if (res) {
       const n = res.recipientIds.length
-      logToLiveSession('xp', `${res.amount.toLocaleString()} XP${res.reason ? ` for ${res.reason}` : ''} (${res.shares ? 'by level' : `${res.each.toLocaleString()} each`})`)
+      logToLiveSession('xp', `${res.amount.toLocaleString()} XP${res.reason ? ` for ${res.reason}` : ''} (${perLevel ? 'by level' : `${each.toLocaleString()} each`})`)
       useUi
         .getState()
-        .toast(res.shares ? `Awarded ${res.amount.toLocaleString()} XP to ${n} character${n === 1 ? '' : 's'}` : `Awarded ${res.each.toLocaleString()} XP to ${n} character${n === 1 ? '' : 's'}`, 'success')
+        .toast(perLevel ? `Awarded ${res.amount.toLocaleString()} XP to ${n} character${n === 1 ? '' : 's'}` : `Awarded ${each.toLocaleString()} XP to ${n} character${n === 1 ? '' : 's'}`, 'success')
       onOpenChange(false)
     }
   }
@@ -80,12 +87,14 @@ export function AwardXpDialog({
           <DialogDescription>
             {perLevel
               ? 'Each character gets the XP for their own level, divided by the number of characters who share it (3.5e). You can change any amount.'
-              : 'The total is split evenly between the characters you pick.'}
+              : full
+                ? 'Each character you pick gets the full amount (levelling house rule).'
+                : 'The total is split evenly between the characters you pick.'}
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[8rem_1fr] gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="xp-amount">Total XP</Label>
+            <Label htmlFor="xp-amount">{full && !perLevel ? 'XP each' : 'Total XP'}</Label>
             {perLevel ? (
               <span className="flex h-9 items-center text-sm font-semibold tabular-nums" id="xp-amount">
                 {total.toLocaleString()}

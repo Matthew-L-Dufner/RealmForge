@@ -305,7 +305,7 @@ describe('migration 0011', () => {
       INSERT INTO characters (id, campaign_id, name, abilities, conditions, xp) VALUES ('p', 'c', 'Mira', '{}', '[]', 150);
       INSERT INTO xp_awards (id, campaign_id, amount, each, reason, recipient_ids) VALUES ('x', 'c', 150, 150, 'Rats', '["p"]');
     `)
-    expect(runMigrations(old, all)).toEqual(['0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules'])
+    expect(runMigrations(old, all)).toEqual(['0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules'])
     const odb = drizzle(old, { schema })
     expect(repo.listXpAwards(odb, 'c')[0]).toMatchObject({ amount: 150, each: 150, shares: null, recipientIds: ['p'] })
     expect(repo.undoXpAward(odb, 'x').map((c) => c.xp)).toEqual([0])

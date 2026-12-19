@@ -90,6 +90,8 @@ export interface PcSheet {
   features: ScalingFeature[]
   renown: RenownEntry[]
   deathSaves: DeathSaves
+  /** Pounds of gear not tracked as loot (encumbrance rule). */
+  otherGearLb: number
 }
 
 export function emptyDeathSaves(): DeathSaves {
@@ -106,7 +108,8 @@ export function emptySheet(): PcSheet {
     traitAbility: null,
     features: [],
     renown: [],
-    deathSaves: emptyDeathSaves()
+    deathSaves: emptyDeathSaves(),
+    otherGearLb: 0
   }
 }
 
@@ -208,7 +211,8 @@ export function normalizeSheet(raw: unknown): PcSheet {
       fail: int(ds.fail, 0, 0, 3),
       stable: ds.stable === true,
       optionUsed: ds.optionUsed === true
-    }
+    },
+    otherGearLb: Math.max(0, Math.min(100000, Number.isFinite(Number(r.otherGearLb)) ? Math.round(Number(r.otherGearLb) * 100) / 100 : 0))
   }
 }
 

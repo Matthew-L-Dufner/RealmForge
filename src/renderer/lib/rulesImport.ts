@@ -11,6 +11,7 @@ import {
   entryId,
   HOUSE_RULE_META,
   normalizeParams,
+  REST_PRESET_MINUTES,
   type Enchantment,
   type HouseRuleKind,
   type HouseRuleParamsMap,
@@ -348,6 +349,124 @@ function nameBefore(text: string, word: string): string | undefined {
 }
 const m = <K extends HouseRuleKind>(kind: K, apply?: (p: HouseRuleParamsMap[K]) => void): Match => ({ kind, apply: apply as Match['apply'] })
 
+const UNIT_MINUTES: Record<string, number> = { minute: 1, hour: 60, day: 1440, night: 1440, week: 10080 }
+/** "8 hours", "a week", "5 minutes" → minutes. */
+function durationMinutes(text: string): number | null {
+  const d = /(\d+|an?|one)\s*(minute|hour|day|night|week)s?\b/i.exec(text)
+  if (!d) return null
+  const n = /^\d+$/.test(d[1]!) ? Number(d[1]) : 1
+  return n * (UNIT_MINUTES[d[2]!.toLowerCase()] ?? 0) || null
+}
+/** The duration written right after the words for a rest ("a short rest takes 8 hours"). */
+function restDuration(text: string, kind: 'short' | 'long'): number | null {
+  const at = new RegExp(`\\b${kind} rests?\\b`, 'i').exec(text)
+  return at ? durationMinutes(text.slice(at.index, at.index + 60)) : null
+}
+const FRACTIONS: Record<string, number> = { half: 0.5, third: 1 / 3, quarter: 0.25, full: 1 }
+const NO_STABILIZE = /(stabili[sz]|inspiration)/
+
+/**
+ * The popular optional rules: critical damage, initiative, monster hit points, death saves,
+ * flanking, concentration, potions, rest length, levelling, encumbrance, exhaustion, hit points on
+ * level-up and the selling rate. Each needs its topic and a wording that changes it.
+ */
+function matchVariant(all: string, t: string): Match | null {
+  if (/death sav/.test(t) && !NO_STABILIZE.test(t) && /(secret|hidden|behind the screen|private|\bdc \d+)/.test(t))
+    return m('deathSaves', (p) => {
+      p.dc = num(/\bdc\s*(?:of\s*)?(\d+)/i.exec(all)?.[1]) ?? p.dc
+      p.hidden = /(secret|hidden|behind the screen|private)/i.test(all)
+    })
+  if (/\bconcentration\b/.test(t) && /(\bdc\b|sav)/.test(t) && /\bdamage\b/.test(t) && /(half|third|quarter|\+\s*(?:the\s+)?damage|equal to the damage|full damage)/.test(t))
+    return m('concentration', (p) => {
+      const frac = /\b(half|third|quarter)\b/i.exec(all)?.[1]
+      p.fraction = frac ? FRACTIONS[frac.toLowerCase()]! : 1
+      const flat = /(\d+)\s*\+\s*(?:the\s+)?(?:damage|half|a third|a quarter)/i.exec(all)
+      p.flat = flat ? Number(flat[1]) : 0
+      const min = /\bdc\s*(?:is|equals|=|of)?\s*(\d+)\s*or\b|\bminimum(?:\s+dc)?\s*(?:of\s*)?(\d+)/i.exec(all)
+      p.minimum = min ? Number(min[1] ?? min[2]) : flat ? 0 : p.minimum
+      if (/no (?:upper )?(?:cap|limit|maximum)/i.test(all)) p.max = null
+      else p.max = num(/(?:maximum|capped at|cap of|up to|never (?:above|more than))\s*(?:a\s+)?(?:dc\s*)?(?:of\s*)?(\d+)/i.exec(all)?.[1]) ?? p.max
+    })
+  if (/(critical hits?|\bcrits?\b|critically)/.test(t) && /(maximi[sz]|max(?:imum)?\b|double[sd]? (?:the )?(?:total|damage|dice)|dice twice|twice the dice)/.test(t))
+    return m('critDamage', (p) => {
+      p.mode = /(maximi[sz]|max(?:imum)?)/i.test(all) ? 'maxPlusRoll' : /double[sd]? (?:the )?(?:total|damage)/i.test(all) ? 'doubleTotal' : 'doubleDice'
+    })
+  if (/\binitiative\b/.test(t) && !/\bdelay/.test(t) && /(group|side|same (?:kind|type|name)|identical|by type|each type|per type|re-?roll|roll(?:ed)? again|each round|every round)/.test(t))
+    return m('initiative', (p) => {
+      p.grouping = /(each side|per side|by side|one roll for each side|side initiative|one roll for the party)/i.test(all)
+        ? 'side'
+        : /(group|same (?:kind|type|name)|identical|by type|each type|per type)/i.test(all)
+          ? 'byType'
+          : 'individual'
+      p.reroll = /(re-?roll|roll(?:ed)? again|roll(?:ed)? anew)/i.test(all) && /(each|every|new|start of (?:the|a|each)) round/i.test(all)
+    })
+  if (/\bflank/.test(t))
+    return m('flanking', (p) => {
+      const bonus = /\+\s*(\d+)\s*(?:bonus\s*)?(?:to|on)\s*(?:the\s+)?(?:attack|hit)/i.exec(all)
+      p.mode = bonus && !/\badvantage\b/i.test(all) ? 'bonus' : 'advantage'
+      if (bonus) p.bonus = Number(bonus[1])
+    })
+  if (/\bpotions?\b/.test(t) && /(bonus action|\baction\b)/.test(t) && /(heal|drink|quaff)/.test(t))
+    return m('potions', (p) => {
+      p.bonusAction = /bonus action/i.test(all) && !/(not|never|no longer) (?:as )?a bonus action/i.test(all)
+      p.maxAsAction = /(maximum|max(?:imum)? (?:healing|hit points)|full (?:healing|amount)|without rolling)/i.test(all)
+    })
+  const pcHp = /(level(?:ing|ling)? up|gain(?:s|ing)? a (?:new )?level|each (?:new )?level|per level|on level-?up)/.test(t)
+  if (/(hit points|\bhp\b)/.test(t) && pcHp && /(roll|average|fixed|maximum|\bmax\b|full hit die)/.test(t))
+    return m('levelUpHp', (p) => {
+      p.mode = /(maximum|\bmax\b|full hit die)/i.test(all) ? 'max' : /\broll/i.test(all) && !/instead of rolling|no(?:t| longer)? roll/i.test(all) ? 'rolled' : 'average'
+      p.rerollOnes = /(re-?roll(?:s|ed)? (?:any |a )?(?:1s?|ones)|(?:1s?|ones) (?:are|is) re-?rolled)/i.test(all)
+    })
+  if (/(hit points|\bhp\b)/.test(t) && /\b(monsters?|creatures?|npcs?|enemies|foes)\b/.test(t) && !pcHp && /(roll|average|maximum|\bmax\b|full hit dice|fixed)/.test(t))
+    return m('monsterHp', (p) => {
+      p.mode = /(maximum|\bmax\b|full hit dice)/i.test(all) ? 'max' : /\broll/i.test(all) && !/instead of rolling|never roll|no(?:t| longer)? roll/i.test(all) ? 'rolled' : 'average'
+    })
+  if (/(gritty realism|epic heroism|\b(?:short|long) rests?\b)/.test(t) && /(minute|hour|day|night|week|gritty|epic)/.test(t))
+    return m('resting', (p) => {
+      const short = restDuration(all, 'short')
+      const long = restDuration(all, 'long')
+      const preset = /gritty realism/i.test(all) ? 'gritty' : /epic heroism/i.test(all) ? 'epic' : null
+      const base = preset ? REST_PRESET_MINUTES[preset] : REST_PRESET_MINUTES.standard
+      const s = short ?? base.short
+      const l = long ?? base.long
+      const same = (Object.entries(REST_PRESET_MINUTES) as [keyof typeof REST_PRESET_MINUTES, { short: number; long: number }][]).find(([, v]) => v.short === s && v.long === l)
+      if (same) p.preset = same[0]
+      else {
+        p.preset = 'custom'
+        p.shortMinutes = s
+        p.longMinutes = l
+      }
+    })
+  if (/\bmilestones?\b/.test(t) && /(level|advance)/.test(t)) return m('levelling', (p) => void (p.mode = 'milestone'))
+  if (/(\bxp\b|experience points?)/.test(t) && /(split|divid|share|each (?:character|player|pc)|full (?:amount|xp|award))/.test(t))
+    return m('levelling', (p) => {
+      p.mode = 'xp'
+      p.split = /(full (?:amount|xp|award)|whole (?:amount|award)|not (?:split|divided)|isn'?t (?:split|divided)|each (?:character|player|pc) (?:gets|receives|earns) (?:the )?(?:full|whole|same))/i.test(all) ? 'full' : 'even'
+    })
+  if (/(encumb|carrying capacity|carry(?:ing)? (?:limit|weight))/.test(t))
+    return m('encumbrance', (p) => {
+      const mults = [
+        ...[...all.matchAll(/(\d+)\s*(?:[x×*]|times)\s*(?:(?:your|their|the|its|a character'?s)\s+)?(?:str\b|strength)/gi)].map((x) => Number(x[1])),
+        ...[...all.matchAll(/\b(?:str|strength)(?:\s+score)?\s*(?:[x×*]|times)\s*(\d+)/gi)].map((x) => Number(x[1]))
+      ].sort((a, b) => a - b)
+      p.mode = /(heavily encumbered|encumbered at|speed (?:drops|is reduced|falls)|−\s*10|-\s*10 (?:feet|ft))/i.test(all) || mults.length >= 2 ? 'variant' : 'standard'
+      if (mults.length >= 3) [p.encumbered, p.heavy, p.capacity] = [mults[0]!, mults[1]!, mults[2]!]
+      else if (mults.length === 2) [p.encumbered, p.heavy] = [mults[0]!, mults[1]!]
+      else if (mults.length === 1) p.capacity = mults[0]!
+    })
+  if (/\bexhaustion\b/.test(t) && /(2014|2024|d20 tests?|[−-]\s*2\b|minus 2|cumulative|disadvantage on ability checks|speed (?:is )?halved|six levels|older rules|newer rules|legacy)/.test(t))
+    return m('exhaustion', (p) => {
+      p.mode = /(2014|disadvantage on ability checks|speed (?:is )?halved|older rules|legacy)/i.test(all) && !/(2024|d20 tests?)/i.test(all) ? '2014' : '2024'
+    })
+  if (/\bsell/.test(t) && /(half|third|quarter|full|\d+\s*%|\d+ percent)/.test(t) && /(price|value|merchant|shop|cost|trader|vendor)/.test(t))
+    return m('shopRates', (p) => {
+      const pct = /(\d+)\s*(?:%|percent)/i.exec(all)
+      const frac = /\b(half|third|quarter|full)\b/i.exec(all)?.[1]
+      p.sellPct = pct ? Number(pct[1]) : frac ? Math.round(FRACTIONS[frac.toLowerCase()]! * 100) : p.sellPct
+    })
+  return null
+}
+
 /** What an item is, and the settings it gives. Order matters: the more specific rules come first. */
 function matchItem(it: Item): Match {
   if (it.pending) return m('reference')
@@ -420,6 +539,8 @@ function matchItem(it: Item): Match {
     })
   if (/(attacks? of opportunity|opportunity attacks?)/.test(t) && /(end(?:ing|s)? (?:a|its|their|your|the) move|move of more than)/.test(t))
     return m('opportunityAttacks', (p) => void (p.minMove = num(/more than (\d+)\s*(?:feet|ft|')/i.exec(all)?.[1]) ?? p.minMove))
+  const variant = matchVariant(all, t)
+  if (variant) return variant
   if (/(downed|death sav|at 0 (?:hit points|hp)|drops? to 0)/.test(t) && /(stabili[sz]|inspiration)/.test(t))
     return m('downed', (p) => {
       const fewer = /(one|two|\d) or fewer failed/i.exec(all)

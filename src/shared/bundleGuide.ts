@@ -3,7 +3,7 @@
  * NPCs, quests made in a conversation), the system prompt for the optional API analysis of
  * PDF/DOCX files, and the JSON schema that constrains the API's output.
  */
-import { defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META } from './houseRules'
+import { CRIT_MODES, defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META, INITIATIVE_GROUPINGS, REST_PRESETS } from './houseRules'
 import { BUNDLE_EXTENSION } from './importBundle'
 
 const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
@@ -28,7 +28,8 @@ function paramsExample(kind: (typeof HOUSE_RULE_KINDS)[number]): string {
 /** The house rule kinds the app runs, each with its settings ("params"). */
 export const HOUSE_RULE_SHAPES = [
   ...HOUSE_RULE_KINDS.map((k) => `- ${k} (${HOUSE_RULE_META[k].label}): ${paramsExample(k)}`),
-  `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`
+  `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`,
+  `critDamage "mode" is one of ${CRIT_MODES.join(', ')}; initiative "grouping" is one of ${INITIATIVE_GROUPINGS.join(', ')}; monsterHp and levelUpHp "mode" is average, rolled or max; flanking "mode" is advantage or bonus; resting "preset" is one of ${REST_PRESETS.join(', ')} (minutes used only for custom); levelling "mode" is xp or milestone and "split" even or full; encumbrance "mode" is standard or variant; exhaustion "mode" is "2014" or "2024"; concentration "max" null means no cap.`
 ].join('\n')
 
 const ENTRY_SHAPES = `{

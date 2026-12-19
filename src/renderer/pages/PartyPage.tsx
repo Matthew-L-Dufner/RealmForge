@@ -10,10 +10,16 @@ import { useParty } from '../stores/codexStores'
 import { openEntity } from '../stores/entityIndex'
 import { useUi } from '../stores/uiStore'
 import { useActiveCampaign } from '../stores/worldStore'
+import { minutesText } from '@shared/houseRules'
+import { restMinutes } from '../lib/variantRules'
+import { advanceTime } from '../stores/gameClock'
+import { useActiveRules } from '../stores/houseRulesStore'
+import { blockedInPast } from '../stores/pastLock'
 
 export function PartyPage() {
   const { items, create, update } = useParty()
   const campaign = useActiveCampaign()
+  const houseRules = useActiveRules()
   const [light, setLight] = useState<LightLevel>('bright')
 
   const add = async () => {
@@ -21,16 +27,26 @@ export function PartyPage() {
     if (pc) openEntity({ kind: 'character', id: pc.id })
   }
 
+  // Resting rule: the rest buttons move the in-game clock by the rest's length.
+  const shortMinutes = restMinutes(houseRules, 'short')
+  const longMinutes = restMinutes(houseRules, 'long')
+
   const longRest = () => {
+    if (longMinutes !== null && blockedInPast()) return
     for (const pc of items) {
       update(pc.id, { ...pcHpPatch(pc, { hpCurrent: pc.hpMax, hpTemp: 0 }), exhaustion: Math.max(0, pc.exhaustion - 1), spellcasting: restSpellcasting(pc.spellcasting, 'long') }, true)
     }
-    useUi.getState().toast('Long rest: HP and spell slots restored, temp HP cleared, concentration ended, exhaustion −1', 'success')
+    if (longMinutes !== null) advanceTime(longMinutes, 'Long rest')
+    useUi
+      .getState()
+      .toast(`Long rest${longMinutes !== null ? ` (${minutesText(longMinutes)})` : ''}: HP and spell slots restored, temp HP cleared, concentration ended, exhaustion −1`, 'success')
   }
 
   const shortRest = () => {
+    if (shortMinutes !== null && blockedInPast()) return
     for (const pc of items) if (pc.spellcasting.pact) update(pc.id, { spellcasting: restSpellcasting(pc.spellcasting, 'short') }, true)
-    useUi.getState().toast('Short rest: pact slots restored (spend Hit Dice on the cards)', 'success')
+    if (shortMinutes !== null) advanceTime(shortMinutes, 'Short rest')
+    useUi.getState().toast(`Short rest${shortMinutes !== null ? ` (${minutesText(shortMinutes)})` : ''}: pact slots restored (spend Hit Dice on the cards)`, 'success')
   }
 
   if (items.length === 0) {
@@ -99,11 +115,11 @@ export function PartyPage() {
             </button>
           ))}
         </div>
-        <Button variant="outline" size="sm" onClick={shortRest} title="Short rest: warlock pact slots come back">
-          <Coffee /> Short rest
+        <Button variant="outline" size="sm" onClick={shortRest} title={`Short rest: warlock pact slots come back${shortMinutes !== null ? `; the clock moves ${minutesText(shortMinutes)} (resting rule)` : ''}`}>
+          <Coffee /> Short rest{shortMinutes !== null ? ` (${minutesText(shortMinutes)})` : ''}
         </Button>
-        <Button variant="outline" size="sm" onClick={longRest}>
-          <BedDouble /> Long rest
+        <Button variant="outline" size="sm" onClick={longRest} title={longMinutes !== null ? `The clock moves ${minutesText(longMinutes)} (resting rule)` : undefined}>
+          <BedDouble /> Long rest{longMinutes !== null ? ` (${minutesText(longMinutes)})` : ''}
         </Button>
         <Button size="sm" onClick={() => void add()}>
           <Plus /> Add character

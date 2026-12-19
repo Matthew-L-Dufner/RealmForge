@@ -24,6 +24,8 @@ import {
   xpForNextLevel
 } from '../lib/loot'
 import { cn } from '../lib/utils'
+import { xpModeFor } from '../lib/variantRules'
+import { useActiveRules } from '../stores/houseRulesStore'
 import { useLoot, useParty, useWiki, useXpLog } from '../stores/codexStores'
 import { openEntity } from '../stores/entityIndex'
 import { useUi } from '../stores/uiStore'
@@ -45,6 +47,7 @@ function Section({ title, icon, actions, children }: { title: string; icon: Reac
 const toast = (m: string, tone: 'info' | 'success' | 'error' = 'success') => useUi.getState().toast(m, tone)
 
 export function LootPage() {
+  const rules = useActiveRules()
   const campaign = useActiveCampaign()
   const patchCampaign = useWorld((s) => s.patchCampaign)
   const party = useParty((s) => s.items)
@@ -58,7 +61,11 @@ export function LootPage() {
 
   if (!campaign) return null
   const stash = campaign.stashCoins
-  const milestone = campaign.xpMode === 'milestone'
+  const xpMode = xpModeFor(campaign.xpMode, rules)
+  const milestone = xpMode === 'milestone'
+  /** What selling here pays: the shop selling rate rule, else half. */
+  const sellPct = rules.shopRates?.sellPct ?? 50
+  const weights = rules.encumbrance !== null || items.some((i) => i.weightLb > 0)
   const setStash = (stashCoins: Coins) => patchCampaign(campaign.id, { stashCoins })
   const split = party.length ? splitCoins(stash, party.length) : null
   const nameOf = (id: string | null) => (id ? (party.find((p) => p.id === id)?.name ?? 'Unknown') : 'Party stash')
@@ -114,14 +121,16 @@ export function LootPage() {
           <span className="text-xs text-muted-foreground">Party wealth {formatGp(totalWealth)}</span>
         </div>
         <span className="flex-1" />
+        {rules.levelling && <span className="text-[11px] text-muted-foreground">Set by the levelling house rule</span>}
         <div className="flex rounded-md border border-border p-0.5 text-xs" role="radiogroup" aria-label="Advancement">
           {(['xp', 'milestone'] as const).map((m) => (
             <button
               key={m}
               role="radio"
-              aria-checked={campaign.xpMode === m}
+              aria-checked={xpMode === m}
+              disabled={!!rules.levelling}
               onClick={() => patchCampaign(campaign.id, { xpMode: m })}
-              className={cn('cursor-pointer rounded px-2.5 py-1', campaign.xpMode === m ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground')}
+              className={cn('cursor-pointer rounded px-2.5 py-1 disabled:cursor-default', xpMode === m ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground')}
             >
               {m === 'xp' ? 'Experience points' : 'Milestones'}
             </button>
@@ -292,6 +301,7 @@ export function LootPage() {
                     <th className="px-1 pb-1 font-medium">Item</th>
                     <th className="px-1 pb-1 font-medium">Qty</th>
                     <th className="px-1 pb-1 font-medium">Value (gp)</th>
+                    {weights && <th className="px-1 pb-1 font-medium" title="Weight of one item">Weight (lb)</th>}
                     <th className="px-1 pb-1 font-medium">Held by</th>
                     <th className="px-1 pb-1 font-medium" title="Requires attunement / attuned">Attunement</th>
                     <th />
@@ -330,6 +340,11 @@ export function LootPage() {
                       <td className="px-1 py-1.5">
                         <Input type="number" min={0} step="any" value={item.valueGp} onChange={(e) => update(item.id, { valueGp: Math.max(0, Number(e.target.value) || 0) })} className="h-8 w-24 text-right" aria-label="Value in gp" />
                       </td>
+                      {weights && (
+                        <td className="px-1 py-1.5">
+                          <Input type="number" min={0} step="any" value={item.weightLb} onChange={(e) => update(item.id, { weightLb: Math.max(0, Number(e.target.value) || 0) })} className="h-8 w-20 text-right" aria-label="Weight in lb" />
+                        </td>
+                      )}
                       <td className="px-1 py-1.5">
                         <NativeSelect
                           value={item.ownerId ?? ''}
@@ -362,8 +377,8 @@ export function LootPage() {
                       </td>
                       <td className="px-1 py-1.5">
                         <div className="flex justify-end gap-0.5">
-                          <Button size="sm" variant="ghost" title="Sell for half its value; the gold goes to the stash" disabled={!item.valueGp} onClick={() => sell(item, 0.5)}>
-                            Sell ½
+                          <Button size="sm" variant="ghost" title={`Sell for ${sellPct === 50 ? 'half' : `${sellPct}% of`} its value; the gold goes to the stash`} disabled={!item.valueGp} onClick={() => sell(item, sellPct / 100)}>
+                            {sellPct === 50 ? 'Sell ½' : `Sell ${sellPct}%`}
                           </Button>
                           <Button size="icon-sm" variant="ghost" aria-label={`Delete ${item.name}`} onClick={() => void remove(item.id)}>
                             <Trash2 />

@@ -302,6 +302,8 @@ export const lootItems = sqliteTable(
     name: text('name').notNull(),
     qty: integer('qty').notNull().default(1),
     valueGp: real('value_gp').notNull().default(0),
+    /** Weight of one item in pounds (encumbrance). */
+    weightLb: real('weight_lb').notNull().default(0),
     /** null = party stash. */
     ownerId: text('owner_id').references(() => characters.id, { onDelete: 'set null' }),
     requiresAttunement: integer('requires_attunement', { mode: 'boolean' }).notNull().default(false),
@@ -488,6 +490,8 @@ export const shopStates = sqliteTable(
       .references(() => wikiPages.id, { onDelete: 'cascade' }),
     attitudePct: integer('attitude_pct').notNull().default(100),
     buyPct: integer('buy_pct').notNull().default(50),
+    /** The DM set this shop's buy rate; otherwise it follows the shop selling rate rule (50 %). */
+    buyPctSet: integer('buy_pct_set', { mode: 'boolean' }).notNull().default(false),
     restockDays: integer('restock_days').notNull().default(0),
     lastRestock: integer('last_restock'),
     sold: text('sold', { mode: 'json' }).$type<Record<string, number>>().notNull().default(sql`'{}'`),

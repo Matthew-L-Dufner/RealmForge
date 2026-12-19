@@ -5,7 +5,7 @@
  * Perception in dim light and turn reminders.
  */
 import type { CharacterRecord, CombatCondition, Combatant, GameRules, WikiPageRecord } from '@shared/domain'
-import type { ActiveRules, Enchantment, TermPair } from '@shared/houseRules'
+import { CRIT_MODE_LABELS, type ActiveRules, type CritMode, type Enchantment, type TermPair } from '@shared/houseRules'
 import { emptyDeathSaves, type ArmorKind, type DeathSaves, type PcArmor, type PcAttack, type PcSheet, type ScalingFeature } from '@shared/pcSheet'
 import type { AbilityKey, StatBlock } from '@shared/statblock'
 import { roll, type Rng, type RollMode } from './diceEngine'
@@ -232,7 +232,7 @@ export function damageBonus(pc: Pick<Pc, 'abilities'>, attack: PcAttack): number
   return abilityMod(pc.abilities[attack.ability]) + attack.bonus
 }
 
-interface DiceParts {
+export interface DiceParts {
   count: number
   sides: number
   flat: number
@@ -291,6 +291,34 @@ const d20 = (rng: Rng | undefined, mode: RollMode = 'normal') => {
 const rollExpr = (expr: string, rng?: Rng) => (expr === '0' ? 0 : Math.max(0, roll(expr, { rng }).total))
 
 /**
+ * Damage dice of a critical hit (5e) by the critical hit rule: the dice rolled twice (the
+ * standard), the maximum of the dice plus a roll, or the whole total doubled.
+ */
+export function critDamageRoll(parts: DiceParts, mode: CritMode, rng?: Rng): { expr: string; total: number } {
+  const plain = diceExpr(parts.count, parts.sides, parts.flat)
+  if (parts.count <= 0) return { expr: plain, total: rollExpr(plain, rng) }
+  switch (mode) {
+    case 'maxPlusRoll': {
+      const max = parts.count * parts.sides
+      return { expr: `${plain}+${max}`, total: rollExpr(plain, rng) + max }
+    }
+    case 'doubleTotal':
+      return { expr: `2×(${plain})`, total: 2 * rollExpr(plain, rng) }
+    default: {
+      const expr = diceExpr(parts.count * 2, parts.sides, parts.flat)
+      return { expr, total: rollExpr(expr, rng) }
+    }
+  }
+}
+
+/** Advantage and disadvantage cancel out. */
+export function combineModes(a: RollMode, b: RollMode): RollMode {
+  if (a === 'normal') return b
+  if (b === 'normal' || a === b) return a
+  return 'normal'
+}
+
+/**
  * Rolls an attack with the house rules: Keen threat ranges, masterwork, adamantine against
  * constructs, sharpness and bleeding on critical hits, concussive damage on hits and near
  * misses. 5e: a threat is a critical hit (dice doubled); 3.5e: a threat is confirmed with a
@@ -303,14 +331,26 @@ export function resolveAttack(input: {
   rules: ActiveRules
   target: AttackTarget
   mode?: RollMode
+  /** An ally flanks the target (the flanking rule gives advantage or a bonus). */
+  flanking?: boolean
   rng?: Rng
 }): AttackOutcome {
   const { pc, attack, edition, rules, target, rng } = input
   const notes: string[] = []
-  const toHit = attackBonus(pc, attack, edition, rules).total
+  let toHit = attackBonus(pc, attack, edition, rules).total
+  let mode: RollMode = input.mode ?? 'normal'
+  if (input.flanking && rules.flanking) {
+    if (rules.flanking.mode === 'advantage') {
+      mode = combineModes(mode, 'advantage')
+      notes.push('Flanking: advantage')
+    } else if (rules.flanking.bonus) {
+      toHit += rules.flanking.bonus
+      notes.push(`Flanking: +${rules.flanking.bonus} to hit`)
+    }
+  }
   const range = threatRange(attack.critRange, keenSteps(attack, rules), rules.keenFloor)
   if (range < attack.critRange) notes.push(`Keen: threat range ${range}–20`)
-  const natural = d20(rng, input.mode)
+  const natural = d20(rng, mode)
   const total = natural + toHit
   const hit = natural !== 1 && (natural === 20 || total >= target.ac || (edition !== '3.5e' && natural >= range))
   let threat = hit && natural >= range
@@ -341,20 +381,30 @@ export function resolveAttack(input: {
   if (hit) {
     const base = parseDamage(attack.damage)
     const mod = damageBonus(pc, attack) + base.flat
-    let expr: string
     if (crit && edition === '3.5e') {
       const mult = Math.max(2, attack.critMult)
-      expr = diceExpr(base.count * mult, base.sides, mod * mult)
-    } else expr = diceExpr(crit ? base.count * 2 : base.count, base.sides, mod)
-    damage.push({ label: attack.name, expr, total: rollExpr(expr, rng), type })
+      const expr = diceExpr(base.count * mult, base.sides, mod * mult)
+      damage.push({ label: attack.name, expr, total: rollExpr(expr, rng), type })
+    } else if (crit) {
+      const mode = rules.critDamage?.mode ?? 'doubleDice'
+      if (mode !== 'doubleDice') notes.push(`Critical hit: ${CRIT_MODE_LABELS[mode].toLowerCase()}`)
+      damage.push({ label: attack.name, ...critDamageRoll({ count: base.count, sides: base.sides, flat: mod }, mode, rng), type })
+    } else {
+      const expr = diceExpr(base.count, base.sides, mod)
+      damage.push({ label: attack.name, expr, total: rollExpr(expr, rng), type })
+    }
   }
   const conditions: CombatCondition[] = []
   for (const e of fitting) {
     if (e.effect === 'sharpness' && crit && e.bonus) damage.push({ label: e.name, expr: String(e.bonus), total: e.bonus, type })
     if (e.effect === 'concussive' && (hit || nearMiss) && e.dice) {
       const p = parseDamage(e.dice)
-      const expr = diceExpr(crit && edition !== '3.5e' ? p.count * 2 : p.count, p.sides, p.flat)
-      damage.push({ label: nearMiss ? `${e.name} (near miss)` : e.name, expr, total: rollExpr(expr, rng), type: 'bludgeoning' })
+      const label = nearMiss ? `${e.name} (near miss)` : e.name
+      if (crit && edition !== '3.5e') damage.push({ label, ...critDamageRoll(p, rules.critDamage?.mode ?? 'doubleDice', rng), type: 'bludgeoning' })
+      else {
+        const expr = diceExpr(p.count, p.sides, p.flat)
+        damage.push({ label, expr, total: rollExpr(expr, rng), type: 'bludgeoning' })
+      }
     }
     if (e.effect === 'bleed' && crit && e.dice) {
       conditions.push({ name: 'Bleeding', rounds: e.rounds || null, damage: e.dice, damageType: 'bleed' })
@@ -418,13 +468,14 @@ export interface DeathSaveRoll {
   result: 'stable' | 'dead' | 'conscious' | null
 }
 
-export function rollDeathSave(ds: DeathSaves, natural: number): DeathSaveRoll {
+/** A death save: success on `dc` or higher (10, or the death saves rule's DC). */
+export function rollDeathSave(ds: DeathSaves, natural: number, dc = 10): DeathSaveRoll {
   if (natural >= 20) return { saves: emptyDeathSaves(), regain: 1, outcome: 'nat20', result: 'conscious' }
   if (natural <= 1) {
     const fail = Math.min(3, ds.fail + 2)
     return { saves: { ...ds, fail }, regain: 0, outcome: 'nat1', result: fail >= 3 ? 'dead' : null }
   }
-  if (natural >= 10) {
+  if (natural >= dc) {
     const success = Math.min(3, ds.success + 1)
     return { saves: { ...ds, success, stable: success >= 3 }, regain: 0, outcome: 'success', result: success >= 3 ? 'stable' : null }
   }
@@ -713,6 +764,13 @@ export function turnReminders(rules: ActiveRules, combatants: readonly Combatant
     out.push(who.length ? `A charge provokes only from ${feat}: ${who.join(', ')}.` : `A charge provokes no opportunity attacks here (nobody has ${feat || 'the feat'}).`)
   }
   if (rules.freeSpeech) out.push('Speaking is a free action, on anyone’s turn.')
+  if (rules.flanking)
+    out.push(
+      rules.flanking.mode === 'advantage'
+        ? 'Flanking: melee attacks have advantage against an enemy with an ally directly across from the attacker.'
+        : `Flanking: melee attacks get +${rules.flanking.bonus} against an enemy with an ally directly across from the attacker.`
+    )
+  if (rules.initiative?.reroll) out.push('Initiative is rolled again at the start of every round.')
   if (rules.delay) out.push('Delay to act later this round; the order stays the same next round.')
   return out
 }

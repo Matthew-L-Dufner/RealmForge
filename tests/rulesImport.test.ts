@@ -103,6 +103,20 @@ const RULES_DOC: DocBlock[] = [
   P('- Masterwork: Weapons add +2 to attack rolls; armor adds +1 to saves (+300 gp).'),
   P('- Adamantine: Its critical hits treat constructs as objects.'),
   P('- Glimmersteel Armor: Counts as one armor type lower and raises the max DEX bonus by 1.'),
+  H('Optional Rules'),
+  P('- Brutal Criticals: Critical hits deal the maximum of the damage dice plus a normal roll.'),
+  P('- Group Initiative: Identical monsters share one initiative roll, and initiative is rolled again at the start of each round.'),
+  P('- Monster Hit Points: Monsters always have maximum hit points.'),
+  P('- Secret Death Saves: The DM rolls death saving throws in secret against DC 12.'),
+  P('- Flanking: Flanking a foe gives a +1 bonus to attack rolls.'),
+  P('- Concentration Checks: The DC is 12 or half the damage taken, whichever is higher, up to a maximum of 25.'),
+  P('- Potions: Drinking a healing potion is a bonus action; as an action you heal the maximum amount.'),
+  P('- Long Nights: Short rests take 1 hour and long rests take 3 days.'),
+  P('- Milestones: Characters advance a level at story milestones.'),
+  P('- Carrying Capacity: You are encumbered above 4 times your Strength, heavily encumbered above 8 times your Strength, and can carry up to 12 times your Strength.'),
+  P('- Exhaustion: We use the older rules: disadvantage on ability checks at level 1, speed halved at level 2.'),
+  P('- Hit Points on Level Up: Roll the hit die when you gain a level and re-roll 1s.'),
+  P('- Selling: Merchants pay 40% of the list price for goods.'),
   H('9. Pending Rules'),
   P('These are not final yet:'),
   P('- Wounds: Lasting injuries from critical hits.')
@@ -188,6 +202,46 @@ describe('rules document recognizer', () => {
     expect(byKind(rules, 'tempHp').params).toEqual({ cap: 15 })
     expect(byKind(rules, 'delay').title).toBe('Waiting')
     expect(byKind(rules, 'freeSpeech').title).toBe('Talking')
+  })
+
+  it('reads the optional rules', () => {
+    expect(byKind(rules, 'critDamage').params).toEqual({ mode: 'maxPlusRoll' })
+    expect(byKind(rules, 'initiative').params).toEqual({ grouping: 'byType', reroll: true })
+    expect(byKind(rules, 'monsterHp').params).toEqual({ mode: 'max' })
+    expect(byKind(rules, 'deathSaves').params).toEqual({ dc: 12, hidden: true })
+    expect(byKind(rules, 'flanking').params).toEqual({ mode: 'bonus', bonus: 1 })
+    expect(byKind(rules, 'concentration').params).toEqual({ minimum: 12, fraction: 0.5, flat: 0, max: 25 })
+    expect(byKind(rules, 'potions').params).toEqual({ bonusAction: true, maxAsAction: true })
+    expect(byKind(rules, 'resting').params).toEqual({ preset: 'custom', shortMinutes: 60, longMinutes: 3 * 1440 })
+    expect(byKind(rules, 'levelling').params).toMatchObject({ mode: 'milestone' })
+    expect(byKind(rules, 'encumbrance').params).toEqual({ mode: 'variant', encumbered: 4, heavy: 8, capacity: 12 })
+    expect(byKind(rules, 'exhaustion').params).toEqual({ mode: '2014' })
+    expect(byKind(rules, 'levelUpHp').params).toEqual({ mode: 'rolled', rerollOnes: true })
+    expect(byKind(rules, 'shopRates').params).toEqual({ sellPct: 40 })
+  })
+
+  it('reads other wordings of the optional rules', () => {
+    const read = (text: string) => houseRulesFromBlocks([H('Table Rules'), P(`- ${text}`)]).rules.filter((r) => r.kind !== 'reference')
+    const one = (text: string) => {
+      const r = read(text)
+      expect(r, text).toHaveLength(1)
+      return r[0]!
+    }
+    expect(one('Crits: On a critical hit, double the total damage.').params).toEqual({ mode: 'doubleTotal' })
+    expect(one('Side Initiative: Each side makes one initiative roll.').params).toEqual({ grouping: 'side', reroll: false })
+    expect(one('Monsters: Roll hit points for every monster.').params).toEqual({ mode: 'rolled' })
+    expect(one('Flanking: Allies on opposite sides of a foe have advantage on attacks.').params).toMatchObject({ mode: 'advantage' })
+    expect(one('Concentration: The save DC is 10 + half the damage.').params).toMatchObject({ fraction: 0.5, flat: 10, minimum: 0 })
+    expect(one('Gritty Realism: Short rests last 8 hours and long rests a week.').params).toMatchObject({ preset: 'gritty' })
+    expect(one('Epic Heroism: Rests are short.').params).toMatchObject({ preset: 'epic' })
+    expect(one('Experience: Each character gets the full XP award; it is not split.').params).toEqual({ mode: 'xp', split: 'full' })
+    expect(one('Encumbrance: Carrying capacity is 15 times your Strength.').params).toMatchObject({ mode: 'standard', capacity: 15 })
+    expect(one('Exhaustion: Each level gives −2 to d20 tests.').params).toEqual({ mode: '2024' })
+    expect(one('Hit Points: Take the average of the hit die each level.').params).toEqual({ mode: 'average', rerollOnes: false })
+    expect(one('Shops: Traders buy items for half their price when you sell.').params).toEqual({ sellPct: 50 })
+    // Phase 15 wordings stay what they were.
+    expect(one('Unconscious: At 0 hit points with no failed death saves you may stabilize.').kind).toBe('downed')
+    expect(one('Waiting: You may delay your turn; your initiative changes.').kind).toBe('delay')
   })
 
   it('reads the enchantment table', () => {
@@ -320,14 +374,18 @@ describe('house rules in bundles', () => {
         { kind: 'tempHp', params: 'not json', editions: ['5e', 'x'] },
         'nope'
       ],
-      rules: [{ type: 'death-saves', name: 'Again' }]
+      rules: [
+        { type: 'downed-option', name: 'Again' },
+        { type: 'death-saves', name: 'Secret saves' }
+      ]
     })
     expect(bundle.houseRules.map((r) => [r.kind, r.title, r.editions])).toEqual([
       ['tempHp', 'Stacking', []],
       ['downed', 'Downed option', ['5e', '5.5e']],
       ['reference', 'Secret rolls', []],
       ['tempHp', 'Temporary hit points stack', ['5e']],
-      ['downed', 'Again', ['5e', '5.5e']]
+      ['downed', 'Again', ['5e', '5.5e']],
+      ['deathSaves', 'Secret saves', ['5e', '5.5e']]
     ])
     expect(bundle.houseRules[0]?.params).toEqual({ cap: 12 })
     expect(bundle.houseRules[3]?.params).toEqual({ cap: 10 })

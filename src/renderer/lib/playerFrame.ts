@@ -104,6 +104,8 @@ export interface FrameInputs {
   knowledge?: KnowledgeRecord[]
   wiki?: WikiPageRecord[]
   creatures?: CreatureRecord[]
+  /** The death saves house rule keeps death saving throws secret: they stay off the party bar. */
+  hideDeathSaves?: boolean
 }
 
 function mapScene(inp: FrameInputs): PlayerScene {
@@ -176,16 +178,20 @@ export function playerClock(campaign: CampaignInfo | null): string | null {
 }
 
 /** The party bar: every PC's exact HP, conditions (with exhaustion) and concentration. */
-export function playerParty(party: CharacterRecord[]): PlayerPartyMember[] {
-  return party.map((c) => ({
-    id: c.id,
-    name: c.name,
-    portraitPath: c.portraitPath ?? null,
-    hp: { current: c.hpCurrent, max: c.hpMax, temp: c.hpTemp },
-    health: healthOf(c.hpCurrent, c.hpMax),
-    conditions: [...(c.conditions ?? []), ...((c.exhaustion ?? 0) > 0 ? [`Exhaustion ${c.exhaustion}`] : [])],
-    concentration: c.spellcasting?.concentration?.name ?? null
-  }))
+export function playerParty(party: CharacterRecord[], opts: { deathSaves?: boolean } = {}): PlayerPartyMember[] {
+  return party.map((c) => {
+    const ds = c.sheet?.deathSaves
+    return {
+      id: c.id,
+      name: c.name,
+      portraitPath: c.portraitPath ?? null,
+      hp: { current: c.hpCurrent, max: c.hpMax, temp: c.hpTemp },
+      health: healthOf(c.hpCurrent, c.hpMax),
+      conditions: [...(c.conditions ?? []), ...((c.exhaustion ?? 0) > 0 ? [`Exhaustion ${c.exhaustion}`] : [])],
+      concentration: c.spellcasting?.concentration?.name ?? null,
+      deathSaves: opts.deathSaves !== false && ds && c.hpMax > 0 && c.hpCurrent <= 0 ? { success: ds.success, fail: ds.fail, stable: ds.stable } : null
+    }
+  })
 }
 
 const QUEST_ORDER: Record<QuestStatus, number> = { active: 0, rumor: 1, 'on-hold': 2, completed: 3, failed: 4 }
@@ -255,6 +261,9 @@ export function buildPlayerFrame(inp: FrameInputs): PlayerFrame {
     scene,
     initiative: s.showInitiative ? playerInitiative(inp.encounters.find((e) => e.status === 'running'), inp.party) : null,
     clock: s.showClock ? playerClock(inp.campaign) : null,
-    party: s.showParty && inp.party.length > 0 ? playerParty(inp.party) : null
+    party:
+      s.showParty && inp.party.length > 0
+        ? playerParty(inp.party, { deathSaves: !inp.hideDeathSaves && inp.campaign?.rules !== '3.5e' })
+        : null
   }
 }

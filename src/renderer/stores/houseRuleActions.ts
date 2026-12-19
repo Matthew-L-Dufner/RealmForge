@@ -1,8 +1,11 @@
-import type { CharacterRecord } from '@shared/domain'
+import type { CharacterRecord, LootItemRecord } from '@shared/domain'
 import type { DeathSaves } from '@shared/pcSheet'
 import { roll } from '../lib/diceEngine'
+import { applyHpChange } from '../lib/dnd'
 import { pcHpPatch, rollDeathSave } from '../lib/houseRules'
-import { useParty } from './codexStores'
+import { potionHealing, type HealingPotion, type PotionUse } from '../lib/variantRules'
+import { useLoot, useParty } from './codexStores'
+import { currentRules } from './houseRulesStore'
 import { applyDamageToConcentration } from './compendiumActions'
 import { logToLiveSession } from './sessionLogStore'
 import { useUi } from './uiStore'
@@ -25,7 +28,7 @@ export function setDeathSaves(pc: CharacterRecord, deathSaves: DeathSaves): void
 export function rollPcDeathSave(pc: CharacterRecord): void {
   const cur = latest(pc)
   const natural = roll('1d20').total
-  const r = rollDeathSave(cur.sheet.deathSaves, natural)
+  const r = rollDeathSave(cur.sheet.deathSaves, natural, currentRules().deathSaves?.dc ?? 10)
   const update = useParty.getState().update
   if (r.result === 'conscious') {
     update(cur.id, { ...pcHpPatch(cur, { hpCurrent: r.regain, hpTemp: cur.hpTemp }), sheet: { ...cur.sheet, deathSaves: r.saves } }, true)
@@ -61,4 +64,24 @@ export function takeDownedOption(pc: CharacterRecord, option: 'stabilize' | 'ins
   const text = `${cur.name}, downed, gives ${ally.name} Heroic Inspiration`
   useUi.getState().toast(text, 'success')
   logToLiveSession('combat', text)
+}
+
+/**
+ * A PC drinks a potion of healing: heals the roll (or the maximum, by the potions rule) and,
+ * when it came from loot, uses one up. Death saves and Unconscious follow the HP change.
+ */
+export function drinkPotion(pc: CharacterRecord, potion: HealingPotion, use: PotionUse, item?: LootItemRecord): number {
+  const cur = latest(pc)
+  const amount = potionHealing(potion, use.max)
+  applyPcHp(cur, applyHpChange(cur, { kind: 'heal', amount }, { tempCap: currentRules().tempHp?.cap ?? null }))
+  if (item) {
+    const loot = useLoot.getState()
+    const now = loot.items.find((l) => l.id === item.id)
+    if (now && now.qty > 1) loot.update(now.id, { qty: now.qty - 1 }, true)
+    else if (now) void loot.remove(now.id)
+  }
+  const text = `${cur.name} drinks a ${potion.name} (${use.label.toLowerCase()}): +${amount} HP`
+  useUi.getState().toast(text, 'success')
+  logToLiveSession('combat', text)
+  return amount
 }

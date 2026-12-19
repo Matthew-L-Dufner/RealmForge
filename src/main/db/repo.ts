@@ -87,6 +87,7 @@ import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
 import { normalizeSheet } from '../../shared/pcSheet'
 import {
+  activeRules,
   HOUSE_RULE_META,
   isHouseRuleKind,
   normalizeEditions,
@@ -917,6 +918,7 @@ export function createLootItem(db: WorldDb, campaignId: string, input: LootItemC
   const row = {
     qty: 1,
     valueGp: 0,
+    weightLb: 0,
     ownerId: null,
     requiresAttunement: false,
     attuned: false,
@@ -1399,6 +1401,7 @@ function writeShopState(db: WorldDb, state: ShopStateRecord): ShopStateRecord {
       set: {
         attitudePct: row.attitudePct,
         buyPct: row.buyPct,
+        buyPctSet: row.buyPctSet,
         restockDays: row.restockDays,
         lastRestock: row.lastRestock,
         sold: row.sold,
@@ -1410,21 +1413,31 @@ function writeShopState(db: WorldDb, state: ShopStateRecord): ShopStateRecord {
   return row
 }
 
+/** What shops pay for the party's items by default in a campaign: the shop selling rate rule, else 50 %. */
+export function defaultBuyPct(db: WorldDb, campaignId: string): number {
+  const campaign = getCampaign(db, campaignId)
+  if (!campaign) return 50
+  return activeRules(listHouseRules(db), campaign.rules, campaign.houseRulesOff).shopRates?.sellPct ?? 50
+}
+
 /**
  * A shop's state in a campaign. `now` (in-game minutes) applies a due restock: sold counts
- * reset, items bought from the party stay.
+ * reset, items bought from the party stay. A shop whose buy rate the DM didn't set pays the
+ * campaign's default rate.
  */
 export function getShopState(db: WorldDb, campaignId: string, shopId: string, now: number | null = null): ShopStateRecord {
-  const row = db
+  const found = db
     .select()
     .from(shopStates)
     .where(and(eq(shopStates.campaignId, campaignId), eq(shopStates.shopId, shopId)))
     .get()
+  const row = found && !found.buyPctSet ? { ...found, buyPct: defaultBuyPct(db, campaignId) } : found
   const state: ShopStateRecord = row ?? {
     campaignId,
     shopId,
     attitudePct: 100,
-    buyPct: 50,
+    buyPct: defaultBuyPct(db, campaignId),
+    buyPctSet: false,
     restockDays: 0,
     lastRestock: null,
     sold: {},
@@ -1447,7 +1460,8 @@ export function updateShopState(db: WorldDb, campaignId: string, shopId: string,
   return writeShopState(db, {
     ...cur,
     ...(patch.attitudePct !== undefined ? { attitudePct: pctClamp(patch.attitudePct, 10, 500, 100) } : {}),
-    ...(patch.buyPct !== undefined ? { buyPct: pctClamp(patch.buyPct, 0, 200, 50) } : {}),
+    ...(patch.buyPct !== undefined ? { buyPct: pctClamp(patch.buyPct, 0, 200, 50), buyPctSet: true } : {}),
+    ...(patch.buyPctSet === false ? { buyPct: defaultBuyPct(db, campaignId), buyPctSet: false } : {}),
     ...(patch.restockDays !== undefined ? { restockDays: pctClamp(patch.restockDays, 0, 3650, 0) } : {}),
     lastRestock: cur.lastRestock ?? now
   })

@@ -23,6 +23,19 @@ export const HOUSE_RULE_KINDS = [
   'tempHp',
   'enchantments',
   'materials',
+  'critDamage',
+  'initiative',
+  'monsterHp',
+  'deathSaves',
+  'flanking',
+  'concentration',
+  'potions',
+  'resting',
+  'levelling',
+  'encumbrance',
+  'exhaustion',
+  'levelUpHp',
+  'shopRates',
   'reference'
 ] as const
 export type HouseRuleKind = (typeof HOUSE_RULE_KINDS)[number]
@@ -173,6 +186,120 @@ export interface MaterialsParams {
   lightMetalMaxDex: number
 }
 
+/* Popular variant rules (Phase 16). */
+
+export const CRIT_MODES = ['doubleDice', 'maxPlusRoll', 'doubleTotal'] as const
+export type CritMode = (typeof CRIT_MODES)[number]
+export const CRIT_MODE_LABELS: Record<CritMode, string> = {
+  doubleDice: 'Roll the damage dice twice',
+  maxPlusRoll: 'Maximum dice plus a roll',
+  doubleTotal: 'Double the total'
+}
+export interface CritDamageParams {
+  mode: CritMode
+}
+
+export const INITIATIVE_GROUPINGS = ['individual', 'byType', 'side'] as const
+export type InitiativeGrouping = (typeof INITIATIVE_GROUPINGS)[number]
+export const INITIATIVE_GROUPING_LABELS: Record<InitiativeGrouping, string> = {
+  individual: 'Each creature rolls',
+  byType: 'One roll per creature type',
+  side: 'One roll per side'
+}
+export interface InitiativeParams {
+  grouping: InitiativeGrouping
+  /** Everyone rolls again at the start of each round after the first. */
+  reroll: boolean
+}
+
+export const MONSTER_HP_MODES = ['average', 'rolled', 'max'] as const
+export type MonsterHpMode = (typeof MONSTER_HP_MODES)[number]
+export const MONSTER_HP_LABELS: Record<MonsterHpMode, string> = { average: 'Average', rolled: 'Rolled', max: 'Maximum' }
+export interface MonsterHpParams {
+  mode: MonsterHpMode
+}
+
+export interface DeathSavesParams {
+  /** A death save succeeds on this roll or higher. */
+  dc: number
+  /** Players don't see the successes and failures on the Player View. */
+  hidden: boolean
+}
+
+export interface FlankingParams {
+  /** Flanking gives advantage, or a bonus to the attack roll. */
+  mode: 'advantage' | 'bonus'
+  bonus: number
+}
+
+export interface ConcentrationParams {
+  /** DC = max(minimum, damage × fraction + flat), capped at `max` (null = no cap). */
+  minimum: number
+  fraction: number
+  flat: number
+  max: number | null
+}
+
+export interface PotionsParams {
+  /** Drinking a potion of healing is a bonus action (heal the roll). */
+  bonusAction: boolean
+  /** Drunk as an action, it heals the maximum. */
+  maxAsAction: boolean
+}
+
+export const REST_PRESETS = ['standard', 'gritty', 'epic', 'custom'] as const
+export type RestPreset = (typeof REST_PRESETS)[number]
+export const REST_PRESET_MINUTES: Record<Exclude<RestPreset, 'custom'>, { short: number; long: number }> = {
+  standard: { short: 60, long: 480 },
+  gritty: { short: 480, long: 10080 },
+  epic: { short: 5, long: 60 }
+}
+export const REST_PRESET_LABELS: Record<RestPreset, string> = {
+  standard: 'Standard (1 hour / 8 hours)',
+  gritty: 'Gritty realism (8 hours / 7 days)',
+  epic: 'Epic heroism (5 minutes / 1 hour)',
+  custom: 'Custom lengths'
+}
+export interface RestingParams {
+  preset: RestPreset
+  /** Length of a short and a long rest in minutes. */
+  shortMinutes: number
+  longMinutes: number
+}
+
+export interface LevellingParams {
+  mode: 'xp' | 'milestone'
+  /** An XP award is split between the characters, or each gets the full amount. */
+  split: 'even' | 'full'
+}
+
+export interface EncumbranceParams {
+  /** Standard: carrying capacity only; variant: encumbered and heavily encumbered steps. */
+  mode: 'standard' | 'variant'
+  /** Carrying capacity = Strength × this (lb). */
+  capacity: number
+  /** Variant: encumbered above Strength × this, heavily encumbered above Strength × `heavy`. */
+  encumbered: number
+  heavy: number
+}
+
+export interface ExhaustionParams {
+  mode: '2014' | '2024'
+}
+
+export const LEVEL_UP_HP_MODES = ['average', 'rolled', 'max'] as const
+export type LevelUpHpMode = (typeof LEVEL_UP_HP_MODES)[number]
+export interface LevelUpHpParams {
+  mode: LevelUpHpMode
+  /** Rolled hit points: roll again on a 1. */
+  rerollOnes: boolean
+}
+
+export interface ShopRatesParams {
+  /** What shops pay for the party's items, in % of their value. */
+  sellPct: number
+}
+
 export interface ReferenceParams {
   /** Not finalized yet: listed as pending in the quick reference. */
   pending: boolean
@@ -198,6 +325,19 @@ export interface HouseRuleParamsMap {
   tempHp: TempHpParams
   enchantments: EnchantmentsParams
   materials: MaterialsParams
+  critDamage: CritDamageParams
+  initiative: InitiativeParams
+  monsterHp: MonsterHpParams
+  deathSaves: DeathSavesParams
+  flanking: FlankingParams
+  concentration: ConcentrationParams
+  potions: PotionsParams
+  resting: RestingParams
+  levelling: LevellingParams
+  encumbrance: EncumbranceParams
+  exhaustion: ExhaustionParams
+  levelUpHp: LevelUpHpParams
+  shopRates: ShopRatesParams
   reference: ReferenceParams
 }
 
@@ -312,6 +452,19 @@ export function defaultParams<K extends HouseRuleKind>(kind: K): HouseRuleParams
       lightMetalSteps: 1,
       lightMetalMaxDex: 2
     }),
+    critDamage: () => ({ mode: 'maxPlusRoll' }),
+    initiative: () => ({ grouping: 'byType', reroll: false }),
+    monsterHp: () => ({ mode: 'rolled' }),
+    deathSaves: () => ({ dc: 10, hidden: true }),
+    flanking: () => ({ mode: 'advantage', bonus: 2 }),
+    concentration: () => ({ minimum: 10, fraction: 0.5, flat: 0, max: 30 }),
+    potions: () => ({ bonusAction: true, maxAsAction: true }),
+    resting: () => ({ preset: 'gritty', shortMinutes: REST_PRESET_MINUTES.gritty.short, longMinutes: REST_PRESET_MINUTES.gritty.long }),
+    levelling: () => ({ mode: 'milestone', split: 'even' }),
+    encumbrance: () => ({ mode: 'variant', capacity: 15, encumbered: 5, heavy: 10 }),
+    exhaustion: () => ({ mode: '2024' }),
+    levelUpHp: () => ({ mode: 'average', rerollOnes: false }),
+    shopRates: () => ({ sellPct: 50 }),
     reference: () => ({ pending: false })
   }
   return d[kind]()
@@ -468,6 +621,110 @@ export const HOUSE_RULE_META: Record<HouseRuleKind, HouseRuleKindMeta> = {
     text: 'Masterwork weapons add 1 to attack rolls. Mithral armor counts as one category lighter and adds 2 to its max DEX bonus.',
     editions: []
   },
+  critDamage: {
+    label: 'Critical hit damage',
+    area: 'Combat',
+    where: 'Attack roller in combat: damage of a critical hit.',
+    title: 'Critical hits: maximum dice plus a roll',
+    text: 'On a critical hit, the attack’s damage dice count as their maximum, and you roll them once more and add the result.',
+    editions: ['5e', '5.5e']
+  },
+  initiative: {
+    label: 'Initiative',
+    area: 'Combat',
+    where: 'Combat tracker: rolling initiative, and at the start of each round when initiative is re-rolled.',
+    title: 'Group initiative',
+    text: 'Creatures of the same type share one initiative roll.',
+    editions: []
+  },
+  monsterHp: {
+    label: 'Monster hit points',
+    area: 'Combat',
+    where: 'Adding NPCs and monsters to an encounter: their starting hit points.',
+    title: 'Rolled monster hit points',
+    text: 'Monsters roll their hit dice for hit points instead of using the average.',
+    editions: []
+  },
+  deathSaves: {
+    label: 'Death saves',
+    area: 'Combat',
+    where: 'Death saves on party cards (the DC) and the Player View’s party bar (hidden results).',
+    title: 'Secret death saves',
+    text: 'The DM rolls death saving throws in secret: the players don’t know how close a downed character is to death.',
+    editions: ['5e', '5.5e']
+  },
+  flanking: {
+    label: 'Flanking',
+    area: 'Combat',
+    where: 'Attack roller (a Flanking switch) and turn reminders in combat.',
+    title: 'Flanking',
+    text: 'A creature attacking an enemy that an ally stands directly across from has advantage on melee attack rolls against it.',
+    editions: ['5e', '5.5e']
+  },
+  concentration: {
+    label: 'Concentration DC',
+    area: 'Combat',
+    where: 'Concentration checks when a concentrating character or creature takes damage.',
+    title: 'Concentration DC',
+    text: 'The Constitution save to keep concentrating has DC 10 or half the damage taken, whichever is higher (up to DC 30).',
+    editions: ['5e', '5.5e']
+  },
+  potions: {
+    label: 'Potions of healing',
+    area: 'Combat',
+    where: 'Drink a potion from party cards and the combat tracker (uses the potion from the character’s loot).',
+    title: 'Potions: bonus action, or maximum as an action',
+    text: 'Drinking a potion of healing is a bonus action. Drinking it as an action instead heals the maximum amount.',
+    editions: ['5e', '5.5e']
+  },
+  resting: {
+    label: 'Resting',
+    area: 'Characters',
+    where: 'Short and long rest buttons on the Party page: they move the in-game clock by the rest’s length.',
+    title: 'Gritty realism',
+    text: 'A short rest takes 8 hours and a long rest 7 days.',
+    editions: ['5e', '5.5e']
+  },
+  levelling: {
+    label: 'Levelling',
+    area: 'Characters',
+    where: 'Loot & XP page and encounters: XP or milestones, and how XP awards are shared.',
+    title: 'Milestone levelling',
+    text: 'Characters level up at story milestones instead of from experience points.',
+    editions: []
+  },
+  encumbrance: {
+    label: 'Encumbrance',
+    area: 'Characters',
+    where: 'Party cards: carried weight (loot each character carries plus other gear) against Strength.',
+    title: 'Variant encumbrance',
+    text: 'Carrying more than 5 × Strength in pounds: encumbered (−10 ft. speed). More than 10 × Strength: heavily encumbered (−20 ft. speed, disadvantage on Strength, Dexterity and Constitution checks, attacks and saves). At most 15 × Strength.',
+    editions: ['5e', '5.5e']
+  },
+  exhaustion: {
+    label: 'Exhaustion',
+    area: 'Characters',
+    where: 'Party cards and the Player View: what each exhaustion level does.',
+    title: 'Exhaustion (2024)',
+    text: 'Each level of exhaustion gives −2 to d20 tests and −5 ft. speed; a character dies at level 6.',
+    editions: ['5e', '5.5e']
+  },
+  levelUpHp: {
+    label: 'Hit points on level-up',
+    area: 'Characters',
+    where: 'Character editor: the level-up hit points button.',
+    title: 'Hit points on level-up',
+    text: 'On gaining a level, a character gains the average of their class’s hit die (rounded up) plus their Constitution modifier.',
+    editions: []
+  },
+  shopRates: {
+    label: 'Shop selling rate',
+    area: 'World',
+    where: 'Shop counters: what a shop pays for the party’s items, unless the shop has its own rate.',
+    title: 'Selling to shops',
+    text: 'Shops buy the party’s items for half their value.',
+    editions: []
+  },
   reference: {
     label: 'Reference',
     area: 'Reference',
@@ -537,9 +794,65 @@ export function describeParams(kind: HouseRuleKind, raw: unknown): string {
       const x = p as MaterialsParams
       return `Masterwork +${x.masterworkAttack} attack / +${x.masterworkSaves} saves; ${x.lightMetal} armor ${x.lightMetalSteps} lighter, +${x.lightMetalMaxDex} max DEX${x.adamantineConstructs ? '; adamantine crits constructs' : ''}`
     }
+    case 'critDamage':
+      return `Critical hits: ${CRIT_MODE_LABELS[(p as CritDamageParams).mode].toLowerCase()}`
+    case 'initiative': {
+      const x = p as InitiativeParams
+      return `${INITIATIVE_GROUPING_LABELS[x.grouping]}${x.reroll ? ', re-rolled every round' : ''}`
+    }
+    case 'monsterHp':
+      return `${MONSTER_HP_LABELS[(p as MonsterHpParams).mode]} hit points for monsters`
+    case 'deathSaves': {
+      const x = p as DeathSavesParams
+      return `Death saves succeed on ${x.dc}+${x.hidden ? '; results hidden from players' : ''}`
+    }
+    case 'flanking': {
+      const x = p as FlankingParams
+      return x.mode === 'advantage' ? 'Flanking gives advantage' : `Flanking gives +${x.bonus} to hit`
+    }
+    case 'concentration': {
+      const x = p as ConcentrationParams
+      const part = x.fraction === 0 ? '' : x.fraction === 1 ? 'the damage' : x.fraction === 0.5 ? 'half the damage' : `${x.fraction} × the damage`
+      const formula = [part, x.flat ? String(x.flat) : ''].filter(Boolean).join(' + ') || '0'
+      return `DC ${x.minimum} or ${formula}, whichever is higher${x.max === null ? '' : ` (max ${x.max})`}`
+    }
+    case 'potions': {
+      const x = p as PotionsParams
+      return [x.bonusAction ? 'Potions are a bonus action' : 'Potions take an action', x.maxAsAction ? 'maximum healing as an action' : ''].filter(Boolean).join('; ')
+    }
+    case 'resting': {
+      const x = p as RestingParams
+      return `Short rest ${minutesText(x.shortMinutes)}, long rest ${minutesText(x.longMinutes)}`
+    }
+    case 'levelling': {
+      const x = p as LevellingParams
+      return x.mode === 'milestone' ? 'Milestone levelling' : x.split === 'full' ? 'XP: each character gets the full award' : 'XP split between the characters'
+    }
+    case 'encumbrance': {
+      const x = p as EncumbranceParams
+      return x.mode === 'variant'
+        ? `Encumbered over STR × ${x.encumbered}, heavily over STR × ${x.heavy}, max STR × ${x.capacity} lb`
+        : `Carrying capacity STR × ${x.capacity} lb`
+    }
+    case 'exhaustion':
+      return `${(p as ExhaustionParams).mode} exhaustion effects`
+    case 'levelUpHp': {
+      const x = p as LevelUpHpParams
+      return x.mode === 'rolled' ? `Rolled hit points${x.rerollOnes ? ', re-roll 1s' : ''}` : x.mode === 'max' ? 'Maximum hit points' : 'Average hit points'
+    }
+    case 'shopRates':
+      return `Shops pay ${(p as ShopRatesParams).sellPct}% of value`
     case 'reference':
       return (p as ReferenceParams).pending ? 'Pending: not finalized' : 'Reference only'
   }
+}
+
+/** "8 hours", "7 days", "5 minutes". */
+export function minutesText(min: number): string {
+  const unit = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+  if (min >= 1440 && min % 1440 === 0) return unit(min / 1440, 'day')
+  if (min >= 60 && min % 60 === 0) return unit(min / 60, 'hour')
+  return unit(min, 'minute')
 }
 
 /* -------------------------------- normalize ------------------------------ */
@@ -558,6 +871,10 @@ const levels = (v: unknown, d: number[]) => {
 }
 const strings = (v: unknown, max = 40): string[] =>
   Array.isArray(v) ? [...new Set(v.map((x) => str(x, '', 80)).filter(Boolean))].slice(0, max) : typeof v === 'string' ? strings(v.split(/[,/;]/), max) : []
+
+function oneOf<T extends string>(v: unknown, options: readonly T[], d: T): T {
+  return typeof v === 'string' && (options as readonly string[]).includes(v) ? (v as T) : d
+}
 
 const DICE_RE = /^\d{1,3}d\d{1,4}(\s*[+-]\s*\d{1,4})?$/i
 const dice = (v: unknown, d: string) => {
@@ -686,6 +1003,59 @@ export function normalizeParams<K extends HouseRuleKind>(kind: K, raw: unknown):
           lightMetalMaxDex: int(r.lightMetalMaxDex, x.lightMetalMaxDex, 0, 10)
         }
       }
+      case 'critDamage':
+        return { mode: oneOf(r.mode, CRIT_MODES, (d as CritDamageParams).mode) }
+      case 'initiative': {
+        const x = d as InitiativeParams
+        return { grouping: oneOf(r.grouping, INITIATIVE_GROUPINGS, x.grouping), reroll: bool(r.reroll, x.reroll) }
+      }
+      case 'monsterHp':
+        return { mode: oneOf(r.mode, MONSTER_HP_MODES, (d as MonsterHpParams).mode) }
+      case 'deathSaves': {
+        const x = d as DeathSavesParams
+        return { dc: int(r.dc, x.dc, 2, 20), hidden: bool(r.hidden, x.hidden) }
+      }
+      case 'flanking': {
+        const x = d as FlankingParams
+        return { mode: oneOf(r.mode, ['advantage', 'bonus'] as const, x.mode), bonus: int(r.bonus, x.bonus, 0, 10) }
+      }
+      case 'concentration': {
+        const x = d as ConcentrationParams
+        return {
+          minimum: int(r.minimum, x.minimum, 0, 50),
+          fraction: num(r.fraction, x.fraction, 0, 2),
+          flat: int(r.flat, x.flat, 0, 50),
+          max: r.max === null || r.max === '' ? null : int(r.max, x.max ?? 30, 1, 100)
+        }
+      }
+      case 'potions': {
+        const x = d as PotionsParams
+        return { bonusAction: bool(r.bonusAction, x.bonusAction), maxAsAction: bool(r.maxAsAction, x.maxAsAction) }
+      }
+      case 'resting': {
+        const x = d as RestingParams
+        const preset = oneOf(r.preset, REST_PRESETS, r.shortMinutes !== undefined || r.longMinutes !== undefined ? 'custom' : x.preset)
+        if (preset !== 'custom') return { preset, shortMinutes: REST_PRESET_MINUTES[preset].short, longMinutes: REST_PRESET_MINUTES[preset].long }
+        return { preset, shortMinutes: int(r.shortMinutes, x.shortMinutes, 1, 525600), longMinutes: int(r.longMinutes, x.longMinutes, 1, 525600) }
+      }
+      case 'levelling': {
+        const x = d as LevellingParams
+        return { mode: oneOf(r.mode, ['xp', 'milestone'] as const, x.mode), split: oneOf(r.split, ['even', 'full'] as const, x.split) }
+      }
+      case 'encumbrance': {
+        const x = d as EncumbranceParams
+        const capacity = num(r.capacity, x.capacity, 1, 100)
+        const encumbered = Math.min(capacity, num(r.encumbered, x.encumbered, 0.5, 100))
+        return { mode: oneOf(r.mode, ['standard', 'variant'] as const, x.mode), capacity, encumbered, heavy: Math.min(capacity, Math.max(encumbered, num(r.heavy, x.heavy, 0.5, 100))) }
+      }
+      case 'exhaustion':
+        return { mode: oneOf(String(r.mode ?? ''), ['2014', '2024'] as const, (d as ExhaustionParams).mode) }
+      case 'levelUpHp': {
+        const x = d as LevelUpHpParams
+        return { mode: oneOf(r.mode, LEVEL_UP_HP_MODES, x.mode), rerollOnes: bool(r.rerollOnes, x.rerollOnes) }
+      }
+      case 'shopRates':
+        return { sellPct: int(r.sellPct, (d as ShopRatesParams).sellPct, 0, 200) }
       case 'reference':
         return { pending: bool(r.pending, false) }
     }
@@ -726,6 +1096,19 @@ export interface ActiveRules {
   enchantments: Enchantment[]
   keenFloor: number
   materials: MaterialsParams | null
+  critDamage: CritDamageParams | null
+  initiative: InitiativeParams | null
+  monsterHp: MonsterHpParams | null
+  deathSaves: DeathSavesParams | null
+  flanking: FlankingParams | null
+  concentration: ConcentrationParams | null
+  potions: PotionsParams | null
+  resting: RestingParams | null
+  levelling: LevellingParams | null
+  encumbrance: EncumbranceParams | null
+  exhaustion: ExhaustionParams | null
+  levelUpHp: LevelUpHpParams | null
+  shopRates: ShopRatesParams | null
   /** Ids of the rules in effect. */
   ids: string[]
 }
@@ -751,6 +1134,19 @@ export function noRules(edition: GameRules = '5.5e'): ActiveRules {
     enchantments: [],
     keenFloor: 13,
     materials: null,
+    critDamage: null,
+    initiative: null,
+    monsterHp: null,
+    deathSaves: null,
+    flanking: null,
+    concentration: null,
+    potions: null,
+    resting: null,
+    levelling: null,
+    encumbrance: null,
+    exhaustion: null,
+    levelUpHp: null,
+    shopRates: null,
     ids: []
   }
 }

@@ -227,11 +227,11 @@ describe('party bar', () => {
     )
     expect(frame.party).toEqual([
       { id: 'a', name: 'Mira', portraitPath: 'tokens/mira.png', hp: { current: 10, max: 27, temp: 5 }, health: 'bloodied',
-        conditions: ['Poisoned', 'Exhaustion 2'], concentration: 'Bless' },
-      { id: 'b', name: 'Bruno', portraitPath: null, hp: { current: 0, max: 30, temp: 0 }, health: 'down', conditions: [], concentration: null }
+        conditions: ['Poisoned', 'Exhaustion 2'], concentration: 'Bless', deathSaves: null },
+      { id: 'b', name: 'Bruno', portraitPath: null, hp: { current: 0, max: 30, temp: 0 }, health: 'down', conditions: [], concentration: null, deathSaves: null }
     ])
     // Nothing else about the character (player name, notes, coins…) goes to the players.
-    expect(Object.keys(frame.party![0]!).sort()).toEqual(['concentration', 'conditions', 'health', 'hp', 'id', 'name', 'portraitPath'])
+    expect(Object.keys(frame.party![0]!).sort()).toEqual(['concentration', 'conditions', 'deathSaves', 'health', 'hp', 'id', 'name', 'portraitPath'])
     expect(buildPlayerFrame(inputs({ showParty: false }, { party: [pc({})] })).party).toBeNull()
     expect(buildPlayerFrame(inputs({}, { party: [] })).party).toBeNull()
   })
@@ -351,7 +351,7 @@ describe('migration 0010', () => {
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO quests (id, campaign_id, title, stages) VALUES ('q', 'c', 'Old quest', '[]')`).run()
     old.prepare(`INSERT INTO handouts (id, world_id, title) VALUES ('h', 'w', 'Old handout')`).run()
-    expect(runMigrations(old, all)).toEqual(['0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules'])
+    expect(runMigrations(old, all)).toEqual(['0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules'])
     expect(old.prepare(`SELECT player_visible FROM quests`).get()).toEqual({ player_visible: 0 })
     expect(old.prepare(`SELECT entity_kind, entity_id FROM handouts`).get()).toEqual({ entity_kind: null, entity_id: null })
     const db = drizzle(old, { schema })

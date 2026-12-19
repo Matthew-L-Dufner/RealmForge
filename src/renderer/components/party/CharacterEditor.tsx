@@ -1,4 +1,5 @@
-import { ExternalLink, ImagePlus, X } from 'lucide-react'
+import { useState } from 'react'
+import { ExternalLink, HeartPlus, ImagePlus, X } from 'lucide-react'
 import { assetUrl } from '@preload/types'
 import type { CharacterPatch, CharacterRecord } from '@shared/domain'
 import { ABILITIES } from '@shared/statblock'
@@ -12,6 +13,7 @@ import { spellRulesFor, withAutoSlots } from '@shared/spellcasting'
 import { SpellcastingEditor } from './Spellcasting'
 import { CharacterSheetRules } from './CharacterSheetRules'
 import { factionsOf, improvedFeatures, renownIssues, withArmorAc } from '../../lib/houseRules'
+import { hitDieFor, levelUpHp } from '../../lib/variantRules'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { Backlinks } from '../codex/Backlinks'
 import { CharacterReactions } from '../lore/ReactionsPanel'
@@ -35,7 +37,10 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
   const set = (patch: CharacterPatch) => update(pc.id, withArmorAc(pc, patch, edition, houseRules))
   const rules = spellRulesFor(edition)
   /** Class or level changes recompute automatic spell slots and tell the DM what improved. */
+  // The classes before the last level-up, so the level-up HP button rolls the class that grew.
+  const [levelFrom, setLevelFrom] = useState<{ id: string; classes: string } | null>(null)
   const setClassLevel = (classes: string, level: number) => {
+    if (level > pc.level && levelFrom?.id !== pc.id) setLevelFrom({ id: pc.id, classes: pc.classes })
     const spellcasting = withAutoSlots(pc.spellcasting, classes, level, rules)
     set({ classes, level, ...(spellcasting !== pc.spellcasting ? { spellcasting } : {}) })
     if (level > pc.level) {
@@ -137,6 +142,40 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
         <Field label="Senses" htmlFor="pc-senses" className={compact ? 'col-span-2' : 'col-span-2'}>
           <Input id="pc-senses" value={pc.senses} placeholder="Darkvision 60 ft." onChange={(e) => set({ senses: e.target.value })} />
         </Field>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            const die = hitDieFor(pc.classes, edition, levelFrom?.id === pc.id ? { before: levelFrom.classes } : {})
+            if (!die) {
+              useUi.getState().toast('No hit die known for this class: add the hit points by hand', 'error')
+              return
+            }
+            const hp = levelUpHp(die, pc.abilities.con, houseRules.levelUpHp)
+            set({ hpMax: pc.hpMax + hp.gain, hpCurrent: pc.hpCurrent + hp.gain })
+            useUi.getState().toast(`${pc.name}: +${hp.gain} max HP (${hp.text})`, 'success')
+          }}
+          title={`Add one level’s hit points: ${houseRules.levelUpHp ? `${houseRules.levelUpHp.mode} (house rule)` : 'the hit die’s average'} + CON modifier`}
+        >
+          <HeartPlus /> Level-up HP
+        </Button>
+        {houseRules.encumbrance && (
+          <Field label="Other gear (lb)" htmlFor="pc-gear">
+            <Input
+              id="pc-gear"
+              type="number"
+              min={0}
+              step="any"
+              className="h-8 w-28"
+              value={pc.sheet.otherGearLb}
+              title="Gear that isn’t on the Loot page (encumbrance)"
+              onChange={(e) => set({ sheet: { ...pc.sheet, otherGearLb: Math.max(0, Number(e.target.value) || 0) } })}
+            />
+          </Field>
+        )}
       </div>
 
       <Field label="Ability scores">

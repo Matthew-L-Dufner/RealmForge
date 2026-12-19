@@ -2,9 +2,10 @@ import { compendiumId, type SrdEdition, type SrdMagicItem, type SrdSpell } from 
 import type { CharacterRecord, WikiPageRecord } from '@shared/domain'
 import { markdownToDoc } from '@shared/markdown'
 import { castSpell, normalizeSpellcasting, type CharacterSpell, type Spellcasting } from '@shared/spellcasting'
-import { COMPENDIUM_LINK_TOKEN, itemPageFields, itemPageMarkdown, itemValueGp } from '../lib/compendium'
+import { COMPENDIUM_LINK_TOKEN, itemPageFields, itemPageMarkdown, itemValueGp, itemWeightLb } from '../lib/compendium'
 import { concentrationDc } from '../lib/encounter'
 import { useLoot, useParty, useWiki } from './codexStores'
+import { currentRules } from './houseRulesStore'
 import { loreCast } from './loreStore'
 import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
@@ -76,7 +77,7 @@ export function concentrationCheck(name: string, concentratingOn: string | null,
   const check =
     activeRules() === '3.5e'
       ? `Concentration check DC ${10 + damage} + spell level`
-      : `CON save DC ${concentrationDc(damage)}`
+      : `CON save DC ${concentrationDc(damage, currentRules().concentration)}`
   useUi.getState().toast(`${name} took ${damage} damage while concentrating${concentratingOn ? ` on ${concentratingOn}` : ''}: ${check}`, 'info')
 }
 
@@ -104,6 +105,7 @@ export async function addItemToLoot(edition: SrdEdition, item: SrdMagicItem, own
     name: item.name,
     qty: 1,
     valueGp: itemValueGp(item),
+    weightLb: itemWeightLb(item.weight),
     ownerId,
     requiresAttunement: !!item.attunement,
     wikiId: page?.id ?? null

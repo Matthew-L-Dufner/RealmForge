@@ -4,7 +4,9 @@ import type { CharacterRecord } from '@shared/domain'
 import { CONDITIONS, exhaustionEffect, fmtMod, MAX_EXHAUSTION } from '../../lib/dnd'
 import { levelForXp } from '../../lib/loot'
 import { cn } from '../../lib/utils'
-import { useParty } from '../../stores/codexStores'
+import { useLoot, useParty } from '../../stores/codexStores'
+import { carriedWeight, encumbrance, exhaustionMode, xpModeFor } from '../../lib/variantRules'
+import { DrinkPotion } from './DrinkPotion'
 import { openEntity } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
@@ -37,11 +39,15 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
   const down = pc.hpCurrent <= 0
   const open = () => openEntity({ kind: 'character', id: pc.id })
   const campaign = useActiveCampaign()
-  const xpMode = campaign?.xpMode === 'xp'
-  const earned = levelForXp(pc.xp, campaign?.rules)
   const rules = useActiveRules()
+  const xpMode = xpModeFor(campaign?.xpMode ?? 'xp', rules) === 'xp'
+  const earned = levelForXp(pc.xp, campaign?.rules)
   const seen = passivePerceptionIn(pc, light, rules)
   const traitDc = pc.sheet.traitAbility ? traitSaveDc(pc, pc.sheet.traitAbility, rules) : null
+  const edition = campaign?.rules ?? '5.5e'
+  const exMode = exhaustionMode(rules, edition)
+  const loot = useLoot((s) => s.items)
+  const load = rules.encumbrance ? encumbrance(pc.abilities.str, carriedWeight(loot, pc.id, pc.sheet.otherGearLb), rules.encumbrance) : null
 
   return (
     <article
@@ -99,6 +105,7 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
           {pc.hpTemp > 0 && <span className="pb-0.5 text-xs font-medium text-[#60a5fa]">+{pc.hpTemp} temp</span>}
           {down && <span className="pb-0.5 text-xs font-semibold uppercase text-destructive">Down</span>}
           <span className="flex-1" />
+          <DrinkPotion pc={pc} edition={edition} />
           <HpInput
             name={pc.name}
             state={pc}
@@ -123,12 +130,19 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1" title="Speed">
-          <Footprints className="size-3.5" /> {pc.speed} ft.
+        <span className="flex items-center gap-1" title={load?.speedPenalty ? `Speed ${pc.speed} ft. − ${load.speedPenalty} ft. (${load.label.toLowerCase()})` : 'Speed'}>
+          <Footprints className="size-3.5" /> {load?.level === 'over' ? 5 : Math.max(0, pc.speed - (load?.speedPenalty ?? 0))} ft.
         </span>
         <span title="Initiative bonus">Init {fmtMod(pc.initiativeBonus)}</span>
         {pc.senses && <span className="truncate" title={pc.senses}>{pc.senses}</span>}
       </div>
+
+      {load && (
+        <p className={cn('text-[11px]', load.level === 'none' ? 'text-muted-foreground' : 'text-[#f59e0b]')} data-testid="encumbrance" title={load.detail || undefined}>
+          Carrying {load.carried} / {load.capacity} lb{load.label ? ` · ${load.label}` : ''}
+          {load.detail ? `: ${load.detail}` : ''}
+        </p>
+      )}
 
       <SpellSlotsSummary pc={pc} />
 
@@ -141,7 +155,7 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
               role="radio"
               aria-checked={pc.exhaustion === lvl}
               aria-label={`Exhaustion ${lvl}`}
-              title={exhaustionEffect(lvl)}
+              title={exhaustionEffect(lvl, exMode)}
               onClick={() => set({ exhaustion: pc.exhaustion === lvl ? lvl - 1 : lvl })}
               className={cn(
                 'size-4 cursor-pointer rounded-full border',
@@ -150,7 +164,7 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
             />
           ))}
         </div>
-        {pc.exhaustion > 0 && <span className="truncate text-[11px] text-[#f59e0b]">{exhaustionEffect(pc.exhaustion)}</span>}
+        {pc.exhaustion > 0 && <span className="truncate text-[11px] text-[#f59e0b]">{exhaustionEffect(pc.exhaustion, exMode)}</span>}
       </div>
 
       <div className="flex flex-wrap items-center gap-1">

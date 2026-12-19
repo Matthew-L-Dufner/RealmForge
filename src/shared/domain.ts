@@ -498,6 +498,8 @@ export interface LootItemRecord {
   qty: number
   /** Value of one item in gp. */
   valueGp: number
+  /** Weight of one item in pounds (0 = not tracked). */
+  weightLb: number
   /** Character carrying it; null = party stash. */
   ownerId: string | null
   requiresAttunement: boolean
@@ -510,7 +512,7 @@ export interface LootItemRecord {
   updatedAt: number
 }
 
-type LootEditable = 'name' | 'qty' | 'valueGp' | 'ownerId' | 'requiresAttunement' | 'attuned' | 'wikiId' | 'notes' | 'sortOrder'
+type LootEditable = 'name' | 'qty' | 'valueGp' | 'weightLb' | 'ownerId' | 'requiresAttunement' | 'attuned' | 'wikiId' | 'notes' | 'sortOrder'
 export type LootItemCreate = Pick<LootItemRecord, 'name'> & Partial<Pick<LootItemRecord, LootEditable>>
 export type LootItemPatch = Partial<Pick<LootItemRecord, LootEditable>>
 
@@ -905,6 +907,8 @@ export interface ShopStateRecord {
   attitudePct: number
   /** Percent of an item's value the shop pays when buying from the party. */
   buyPct: number
+  /** The DM set `buyPct` for this shop; otherwise it is the campaign's default (shop selling rate rule). */
+  buyPctSet: boolean
   /** Restock every N in-game days; 0 = never. */
   restockDays: number
   /** In-game minutes of the last restock; null = not tracked yet. */
@@ -916,7 +920,7 @@ export interface ShopStateRecord {
   updatedAt: number
 }
 
-export type ShopStatePatch = Partial<Pick<ShopStateRecord, 'attitudePct' | 'buyPct' | 'restockDays'>>
+export type ShopStatePatch = Partial<Pick<ShopStateRecord, 'attitudePct' | 'buyPct' | 'buyPctSet' | 'restockDays'>>
 
 export const TRADE_KINDS = ['buy', 'sell'] as const
 export type TradeKind = (typeof TRADE_KINDS)[number]

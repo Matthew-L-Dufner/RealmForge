@@ -158,10 +158,22 @@ export const CONDITIONS = [
 
 export const MAX_EXHAUSTION = 6
 
-/** 2024 rules: each level gives −2 to d20 tests and −5 ft. speed; level 6 is death. */
-export function exhaustionEffect(level: number): string {
+const EXHAUSTION_2014 = [
+  'Disadvantage on ability checks',
+  'Speed halved',
+  'Disadvantage on attack rolls and saving throws',
+  'Hit point maximum halved',
+  'Speed reduced to 0'
+]
+
+/**
+ * What a level of exhaustion does. 2024 rules: each level gives −2 to d20 tests and −5 ft.
+ * speed; 2014 rules: the effects of the levels add up. Level 6 is death.
+ */
+export function exhaustionEffect(level: number, mode: '2014' | '2024' = '2024'): string {
   if (level <= 0) return 'No exhaustion'
   if (level >= MAX_EXHAUSTION) return 'Level 6: death'
+  if (mode === '2014') return EXHAUSTION_2014.slice(0, level).join('; ')
   return `−${level * 2} to d20 tests, −${level * 5} ft. speed`
 }
 

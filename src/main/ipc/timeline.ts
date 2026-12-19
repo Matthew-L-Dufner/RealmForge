@@ -75,18 +75,23 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
       partyY: null,
       updatedAt: 0
     },
-  'shops:state': (s, [shopId]): ShopStateRecord =>
-    s.shopStates.find((x) => x.shopId === shopId) ?? {
+  'shops:state': (s, [shopId]): ShopStateRecord => {
+    const found = s.shopStates.find((x) => x.shopId === shopId)
+    // Snapshots from before Phase 16 have no buyPctSet: a rate other than 50 % was set by the DM.
+    if (found) return { ...found, buyPctSet: found.buyPctSet ?? found.buyPct !== 50 }
+    return {
       campaignId: '',
       shopId: String(shopId),
       attitudePct: 100,
       buyPct: 50,
+      buyPctSet: false,
       restockDays: 0,
       lastRestock: null,
       sold: {},
       extra: [],
       updatedAt: 0
-    },
+    }
+  },
   'shops:transactions': (s, [shopId]) =>
     s.shopTransactions
       .filter((t) => t.shopId === shopId)

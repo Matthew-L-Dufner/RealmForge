@@ -22,6 +22,7 @@ import { actionCount, actionPips } from '../../lib/houseRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { DeathSavesControl } from '../party/DeathSaves'
 import { AttackRoller, type AttackTargetOption } from './AttackRoller'
+import { DrinkPotion } from '../party/DrinkPotion'
 import { CONDITIONS, fmtMod } from '../../lib/dnd'
 import { cn } from '../../lib/utils'
 import { useCreatures, useParty } from '../../stores/codexStores'
@@ -281,6 +282,7 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
           </Button>
         )}
         {pc && rules && onHit && pc.sheet.attacks.length > 0 && targets.length > 0 && <AttackRoller pc={pc} edition={edition} rules={rules} targets={targets} onHit={onHit} />}
+        {pc && !c.defeated && <DrinkPotion pc={pc} edition={edition} compact />}
 
         <button
           onClick={() => setConcentration(concentration === null ? '' : null)}

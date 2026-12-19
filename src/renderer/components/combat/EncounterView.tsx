@@ -12,13 +12,15 @@ import {
   newId,
   nextTurn,
   previousTurn,
-  rollInitiative,
+  rerollNewRound,
+  rollInitiatives,
   sortByInitiative,
   startCombat
 } from '../../lib/encounter'
 import { formatEl } from '../../lib/rules35'
 import { applyHpChange } from '../../lib/dnd'
 import { addBleed, turnReminders, turnStartDamage } from '../../lib/houseRules'
+import { xpModeFor } from '../../lib/variantRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { combatantVitals } from './CombatantRow'
@@ -73,7 +75,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   const partyNote = pcsHere.length ? `${levels.length} PC${levels.length === 1 ? '' : 's'} in this fight` : party.length ? `whole party (${party.length})` : undefined
   const totalXp = encounterXp(e.combatants)
   const defeatedXp = encounterXp(e.combatants, true)
-  const milestone = campaign?.xpMode === 'milestone'
+  const milestone = xpModeFor(campaign?.xpMode ?? 'xp', houseRules) === 'milestone'
   const hasXp = is35 ? difficulty.baseXp > 0 : totalXp > 0
 
   const setCombatants = (combatants: Combatant[], extra: EncounterPatch = {}) => set({ combatants, ...extra })
@@ -96,21 +98,20 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     setCombatants([...e.combatants, blankCombatant({ name: name!, kind: 'custom' })])
   }
 
-  /** Rolls initiative for creatures (PCs enter what their players rolled). `all` rerolls everyone. */
+  /**
+   * Rolls initiative for creatures (PCs enter what their players rolled), by the initiative
+   * rule: one roll per creature type or per side. `all` rerolls everyone.
+   */
   const rollMissing = (all = false) => {
-    let n = 0
-    const combatants = e.combatants.map((c) => {
-      if (c.kind === 'pc' || (!all && c.initiative !== null)) return c
-      n++
-      return { ...c, initiative: rollInitiative(c.initiativeBonus) }
-    })
+    const { combatants, rolled: n } = rollInitiatives(e.combatants, houseRules.initiative, { all })
     setCombatants(combatants)
-    useUi.getState().toast(n ? `Rolled initiative for ${n} creature${n === 1 ? '' : 's'}` : 'Every creature already has initiative', 'info')
+    const who = houseRules.initiative?.grouping === 'side' ? 'combatant' : 'creature'
+    useUi.getState().toast(n ? `Rolled initiative for ${n} ${who}${n === 1 ? '' : 's'}` : `Every ${who} already has initiative`, 'info')
   }
 
   const start = () => {
     // Creatures without initiative roll automatically; PCs keep theirs (enter what the players rolled).
-    const withInit = e.combatants.map((c) => (c.initiative === null && c.kind !== 'pc' ? { ...c, initiative: rollInitiative(c.initiativeBonus) } : c))
+    const withInit = rollInitiatives(e.combatants, houseRules.initiative).combatants
     const s = startCombat(withInit)
     set({ ...s, status: 'running' }, true)
     logToLiveSession('combat', `Combat started: ${e.name}`)
@@ -161,7 +162,9 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   }
 
   const advance = () => {
-    const s = nextTurn(e)
+    const turned = nextTurn(e)
+    const s = { ...rerollNewRound(e, turned, houseRules.initiative), expired: turned.expired }
+    if (s.round > e.round && houseRules.initiative?.reroll) logToLiveSession('combat', `Round ${s.round}: initiative rolled again`)
     reportExpired(s.expired)
     set({ round: s.round, turnId: s.turnId, combatants: startOfTurn(s.turnId, s.combatants) }, true)
   }

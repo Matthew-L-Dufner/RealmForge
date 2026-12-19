@@ -1,8 +1,17 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import {
+  CRIT_MODE_LABELS,
+  CRIT_MODES,
   ENCHANTMENT_EFFECTS,
   entryId,
+  INITIATIVE_GROUPING_LABELS,
+  INITIATIVE_GROUPINGS,
+  MONSTER_HP_LABELS,
+  MONSTER_HP_MODES,
+  REST_PRESET_LABELS,
+  REST_PRESET_MINUTES,
+  REST_PRESETS,
   normalizeParams,
   type Enchantment,
   type EnchantmentEffect,
@@ -57,6 +66,21 @@ function Text({ label, value, onChange, placeholder }: { label: string; value: s
     <label className="flex flex-col gap-1">
       <span className="text-xs text-muted-foreground">{label}</span>
       <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} className="h-8" />
+    </label>
+  )
+}
+
+function Choice<T extends string>({ label, value, options, labels, onChange }: { label: string; value: T; options: readonly T[]; labels: Record<T, string>; onChange(v: T): void }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <NativeSelect value={value} aria-label={label} onChange={(e) => onChange(e.target.value as T)} className="h-8 text-sm">
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {labels[o]}
+          </option>
+        ))}
+      </NativeSelect>
     </label>
   )
 }
@@ -375,6 +399,146 @@ export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: 
             <Num label="Max DEX bonus +" value={v.lightMetalMaxDex} min={0} onChange={(lightMetalMaxDex) => set({ lightMetalMaxDex })} />
           </div>
           <Toggle label="Adamantine weapons: hits on constructs are critical hits" checked={v.adamantineConstructs} onChange={(adamantineConstructs) => set({ adamantineConstructs })} />
+        </div>
+      )
+    }
+    case 'critDamage': {
+      const v = params as HouseRuleParamsMap['critDamage']
+      return (
+        <div className={grid}>
+          <Choice label="Critical hit damage" value={v.mode} options={CRIT_MODES} labels={CRIT_MODE_LABELS} onChange={(mode) => set({ mode })} />
+        </div>
+      )
+    }
+    case 'initiative': {
+      const v = params as HouseRuleParamsMap['initiative']
+      return (
+        <div className={grid}>
+          <Choice label="Who rolls" value={v.grouping} options={INITIATIVE_GROUPINGS} labels={INITIATIVE_GROUPING_LABELS} onChange={(grouping) => set({ grouping })} />
+          <Toggle label="Re-roll every round" checked={v.reroll} onChange={(reroll) => set({ reroll })} />
+        </div>
+      )
+    }
+    case 'monsterHp': {
+      const v = params as HouseRuleParamsMap['monsterHp']
+      return (
+        <div className={grid}>
+          <Choice label="Monster hit points" value={v.mode} options={MONSTER_HP_MODES} labels={MONSTER_HP_LABELS} onChange={(mode) => set({ mode })} />
+        </div>
+      )
+    }
+    case 'deathSaves': {
+      const v = params as HouseRuleParamsMap['deathSaves']
+      return (
+        <div className={grid}>
+          <Num label="Succeeds on" value={v.dc} min={2} max={20} hint="Natural roll needed (standard 10)" onChange={(dc) => set({ dc })} />
+          <Toggle label="Hide results from players" checked={v.hidden} onChange={(hidden) => set({ hidden })} />
+        </div>
+      )
+    }
+    case 'flanking': {
+      const v = params as HouseRuleParamsMap['flanking']
+      return (
+        <div className={grid}>
+          <Choice label="Flanking gives" value={v.mode} options={['advantage', 'bonus'] as const} labels={{ advantage: 'Advantage', bonus: 'A bonus to hit' }} onChange={(mode) => set({ mode })} />
+          {v.mode === 'bonus' && <Num label="Bonus to hit" value={v.bonus} min={0} max={10} onChange={(bonus) => set({ bonus })} />}
+        </div>
+      )
+    }
+    case 'concentration': {
+      const v = params as HouseRuleParamsMap['concentration']
+      return (
+        <div className={grid}>
+          <Num label="Minimum DC" value={v.minimum} min={0} onChange={(minimum) => set({ minimum })} />
+          <Num label="Damage × (fraction)" value={v.fraction} min={0} max={2} step={0.25} hint="0.5 = half the damage" onChange={(fraction) => set({ fraction })} />
+          <Num label="Plus" value={v.flat} min={0} onChange={(flat) => set({ flat })} />
+          <Num label="Highest DC" value={v.max} min={1} blank="no cap" hint="Leave empty for no cap" onChange={(max) => set({ max })} />
+        </div>
+      )
+    }
+    case 'potions': {
+      const v = params as HouseRuleParamsMap['potions']
+      return (
+        <div className={grid}>
+          <Toggle label="Drinking is a bonus action" checked={v.bonusAction} onChange={(bonusAction) => set({ bonusAction })} />
+          <Toggle label="Maximum healing as an action" checked={v.maxAsAction} onChange={(maxAsAction) => set({ maxAsAction })} />
+        </div>
+      )
+    }
+    case 'resting': {
+      const v = params as HouseRuleParamsMap['resting']
+      return (
+        <div className={grid}>
+          <Choice
+            label="Rest lengths"
+            value={v.preset}
+            options={REST_PRESETS}
+            labels={REST_PRESET_LABELS}
+            onChange={(preset) => set(preset === 'custom' ? { preset } : { preset, shortMinutes: REST_PRESET_MINUTES[preset].short, longMinutes: REST_PRESET_MINUTES[preset].long })}
+          />
+          {v.preset === 'custom' && (
+            <>
+              <Num label="Short rest (minutes)" value={v.shortMinutes} min={1} onChange={(shortMinutes) => set({ shortMinutes })} />
+              <Num label="Long rest (minutes)" value={v.longMinutes} min={1} hint="1 day = 1440" onChange={(longMinutes) => set({ longMinutes })} />
+            </>
+          )}
+        </div>
+      )
+    }
+    case 'levelling': {
+      const v = params as HouseRuleParamsMap['levelling']
+      return (
+        <div className={grid}>
+          <Choice label="Characters level up by" value={v.mode} options={['xp', 'milestone'] as const} labels={{ xp: 'Experience points', milestone: 'Milestones' }} onChange={(mode) => set({ mode })} />
+          {v.mode === 'xp' && (
+            <Choice label="XP awards" value={v.split} options={['even', 'full'] as const} labels={{ even: 'Split between the characters', full: 'Full amount to each' }} onChange={(split) => set({ split })} />
+          )}
+        </div>
+      )
+    }
+    case 'encumbrance': {
+      const v = params as HouseRuleParamsMap['encumbrance']
+      return (
+        <div className={grid}>
+          <Choice label="Rule" value={v.mode} options={['standard', 'variant'] as const} labels={{ standard: 'Carrying capacity only', variant: 'Variant: encumbered steps' }} onChange={(mode) => set({ mode })} />
+          <Num label="Capacity (× STR lb)" value={v.capacity} min={1} onChange={(capacity) => set({ capacity })} />
+          {v.mode === 'variant' && (
+            <>
+              <Num label="Encumbered over (× STR)" value={v.encumbered} min={0.5} step={0.5} onChange={(encumbered) => set({ encumbered })} />
+              <Num label="Heavily over (× STR)" value={v.heavy} min={0.5} step={0.5} onChange={(heavy) => set({ heavy })} />
+            </>
+          )}
+        </div>
+      )
+    }
+    case 'exhaustion': {
+      const v = params as HouseRuleParamsMap['exhaustion']
+      return (
+        <div className={grid}>
+          <Choice
+            label="Exhaustion effects"
+            value={v.mode}
+            options={['2014', '2024'] as const}
+            labels={{ '2014': '2014: a table of six levels', '2024': '2024: −2 per level, −5 ft. speed' }}
+            onChange={(mode) => set({ mode })}
+          />
+        </div>
+      )
+    }
+    case 'levelUpHp': {
+      const v = params as HouseRuleParamsMap['levelUpHp']
+      return (
+        <div className={grid}>
+          <Choice label="Hit points per level" value={v.mode} options={['average', 'rolled', 'max'] as const} labels={{ average: 'Average (rounded up)', rolled: 'Rolled', max: 'Maximum' }} onChange={(mode) => set({ mode })} />
+          {v.mode === 'rolled' && <Toggle label="Re-roll 1s" checked={v.rerollOnes} onChange={(rerollOnes) => set({ rerollOnes })} />}
+        </div>
+      )
+    }
+    case 'shopRates': {
+      const v = params as HouseRuleParamsMap['shopRates']
+      return (
+        <div className={grid}>
+          <Num label="Shops pay (% of value)" value={v.sellPct} min={0} max={200} onChange={(sellPct) => set({ sellPct })} />
         </div>
       )
     }
