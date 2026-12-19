@@ -8,6 +8,7 @@ import path from 'node:path'
 import type { FolderFile, FolderFileType, FolderSkip, ImportFile } from '../../preload/types'
 import { BUNDLE_EXTENSION, MAX_BUNDLE_IMAGE_BYTES, normalizeBundle, type DocBlock } from '../../shared/importBundle'
 import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
+import { OVERLAY_SCHEMA, isOverlayPack } from '../../shared/speciesOverlay'
 import { extractDocx } from './docxText'
 import { readImageInfo } from './imageInfo'
 
@@ -71,7 +72,13 @@ export function readImportFile(file: string): ImportFile {
     } catch {
       throw new Error(`${fileName} is not valid JSON.`)
     }
-    const name = fileName.replace(/\.rforge\.json$|\.json$/i, '')
+    const name = fileName.replace(/\.rforge\.json$|\.overlay\.json$|\.json$/i, '')
+    // Species adjustment overlays (.overlay.json: one, a list or { overlays }) become a bundle of overlays.
+    if (isOverlayPack(raw)) {
+      const { bundle, warnings } = normalizeBundle(raw)
+      if (!bundle.name) bundle.name = name
+      return { kind: 'bundle', fileName, bundle, warnings: [`Read as species adjustment overlays (${OVERLAY_SCHEMA}).`, ...warnings] }
+    }
     // Monster files from other tools first; anything else is read as a RealmForge bundle.
     const foreign = convertMonsterFile(raw, name)
     if (foreign) {

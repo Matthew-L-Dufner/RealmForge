@@ -1,19 +1,25 @@
-import type { CharacterRecord } from '@shared/domain'
+import type { CharacterRecord, LootItemRecord } from '@shared/domain'
 import type { DeathSaves } from '@shared/pcSheet'
 import { roll } from '../lib/diceEngine'
-import { pcHpPatch, rollDeathSave } from '../lib/houseRules'
-import { useParty } from './codexStores'
+import { applyHpChange, type HpNext } from '../lib/dnd'
+import { critHealText, critHealThreshold, pcHpPatch, rollCritHeal, rollDeathSave } from '../lib/houseRules'
+import { potionHealing, type HealingPotion, type PotionUse } from '../lib/variantRules'
+import { useLoot, useParty } from './codexStores'
+import { currentRules } from './houseRulesStore'
 import { applyDamageToConcentration } from './compendiumActions'
 import { logToLiveSession } from './sessionLogStore'
 import { useUi } from './uiStore'
 
 const latest = (pc: CharacterRecord) => useParty.getState().items.find((p) => p.id === pc.id) ?? pc
 
-/** HP change on a PC: death saves, Unconscious and concentration follow. */
-export function applyPcHp(pc: CharacterRecord, next: { hpCurrent: number; hpTemp: number }, crit = false): void {
+/**
+ * HP change on a PC: death saves, Unconscious and concentration follow. `taken` is the hit's
+ * damage when it differs from the HP lost (temp HP shattered by a critical hit).
+ */
+export function applyPcHp(pc: CharacterRecord, next: HpNext, crit = false, taken?: number): void {
   const cur = latest(pc)
   useParty.getState().update(cur.id, pcHpPatch(cur, next, crit), true)
-  applyDamageToConcentration(cur, next)
+  applyDamageToConcentration(cur, next, taken)
 }
 
 export function setDeathSaves(pc: CharacterRecord, deathSaves: DeathSaves): void {
@@ -25,7 +31,7 @@ export function setDeathSaves(pc: CharacterRecord, deathSaves: DeathSaves): void
 export function rollPcDeathSave(pc: CharacterRecord): void {
   const cur = latest(pc)
   const natural = roll('1d20').total
-  const r = rollDeathSave(cur.sheet.deathSaves, natural)
+  const r = rollDeathSave(cur.sheet.deathSaves, natural, currentRules().deathSaves?.dc ?? 10)
   const update = useParty.getState().update
   if (r.result === 'conscious') {
     update(cur.id, { ...pcHpPatch(cur, { hpCurrent: r.regain, hpTemp: cur.hpTemp }), sheet: { ...cur.sheet, deathSaves: r.saves } }, true)
@@ -61,4 +67,28 @@ export function takeDownedOption(pc: CharacterRecord, option: 'stabilize' | 'ins
   const text = `${cur.name}, downed, gives ${ally.name} Heroic Inspiration`
   useUi.getState().toast(text, 'success')
   logToLiveSession('combat', text)
+}
+
+/**
+ * A PC drinks a potion of healing: heals the roll (or the maximum, by the potions rule) and,
+ * when it came from loot, uses one up. Death saves and Unconscious follow the HP change.
+ */
+export function drinkPotion(pc: CharacterRecord, potion: HealingPotion, use: PotionUse, item?: LootItemRecord): number {
+  const cur = latest(pc)
+  const rules = currentRules()
+  const rolled = potionHealing(potion, use.max)
+  // Critical healing: the drinker's own check (their threat range), unless the rule leaves potions out.
+  const check = rules.critHealing?.potions && cur.hpCurrent < cur.hpMax ? rollCritHeal({ base: rolled, rule: rules.critHealing, threshold: critHealThreshold(cur, rules) }) : null
+  const amount = check ? check.total : rolled
+  applyPcHp(cur, applyHpChange(cur, { kind: 'heal', amount }))
+  if (item) {
+    const loot = useLoot.getState()
+    const now = loot.items.find((l) => l.id === item.id)
+    if (now && now.qty > 1) loot.update(now.id, { qty: now.qty - 1 }, true)
+    else if (now) void loot.remove(now.id)
+  }
+  const text = `${check?.crit ? 'Critical heal! ' : ''}${cur.name} drinks a ${potion.name} (${use.label.toLowerCase()}): +${amount} HP${check ? ` (${critHealText(check)})` : ''}`
+  useUi.getState().toast(text, 'success')
+  logToLiveSession('combat', text)
+  return amount
 }

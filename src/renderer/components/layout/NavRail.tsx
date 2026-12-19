@@ -2,8 +2,11 @@ import {
   Archive,
   CalendarDays,
   Footprints,
+  Dna,
+  FlaskConical,
   Gavel,
   NotebookPen,
+  Pickaxe,
   BookOpen,
   BookMarked,
   ChevronsLeft,
@@ -32,10 +35,13 @@ export const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon; phase?: n
   { id: 'loot', label: 'Loot & XP', icon: Gem },
   { id: 'tables', label: 'Random Tables', icon: Table2 },
   { id: 'compendium', label: 'Compendium', icon: BookMarked },
+  { id: 'homebrew', label: 'Homebrew', icon: FlaskConical },
   { id: 'tracker', label: 'NPC Tracker', icon: Footprints },
+  { id: 'gathering', label: 'Gathering', icon: Pickaxe },
   { id: 'calendar', label: 'Calendar', icon: CalendarDays },
   { id: 'sessions', label: 'Sessions', icon: NotebookPen },
   { id: 'rules', label: 'House Rules', icon: Gavel },
+  { id: 'species', label: 'Species Adjustments', icon: Dna },
   { id: 'saves', label: 'Saves', icon: Archive }
 ]
 

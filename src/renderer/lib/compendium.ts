@@ -127,6 +127,14 @@ export function itemValueGp(item: Pick<SrdMagicItem, 'rarity' | 'priceGp'>): num
   return variesInRarity(item.rarity) ? 0 : RARITY_VALUE_GP[rarityTier(item.rarity)]
 }
 
+/** An item's weight in pounds from text such as "4 lb", "1/2 lb." or "1 lb. each" (0 when none). */
+export function itemWeightLb(weight: string | undefined): number {
+  const m = /(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+))?\s*(?:lb|pound)/i.exec(weight ?? '')
+  if (!m) return 0
+  const n = Number(m[1]) / (m[2] ? Number(m[2]) || 1 : 1)
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0
+}
+
 /** Field values for a wiki page of type "item" made from a compendium item. */
 export function itemPageFields(item: SrdMagicItem): Record<string, string> {
   const tier = rarityTier(item.rarity)

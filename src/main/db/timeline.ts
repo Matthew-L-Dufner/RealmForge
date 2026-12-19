@@ -14,6 +14,7 @@ import type {
 import { emptyCoins } from '../../shared/domain'
 import { dueSteps, stepTracker } from '../../shared/tracker'
 import { normalizeSheet, sheetWithoutMissingFactions } from '../../shared/pcSheet'
+import { normalizeOverlayState, stepOverlayClock, validateOverlay } from '../../shared/speciesOverlay'
 import type { WorldDb } from './client'
 import { getCampaign } from './repo'
 import {
@@ -37,6 +38,8 @@ import {
   quests,
   shopStates,
   shopTransactions,
+  speciesOverlays,
+  gatheringFinds,
   trackers,
   wikiPages,
   xpAwards
@@ -70,7 +73,8 @@ const TABLES = [
   ['pins', mapPins],
   ['zones', mapZones],
   ['links', entityLinks],
-  ['knowledge', partyKnowledge]
+  ['knowledge', partyKnowledge],
+  ['finds', gatheringFinds]
 ] as const
 
 type SnapshotKey = (typeof TABLES)[number][0]
@@ -251,7 +255,20 @@ function simulate(db: WorldDb, snap: CampaignSnapshot, from: number, to: number)
       steps: op.steps.map((s) => (ids.has(s.id) ? { ...s, firedAt: s.dueAt } : s))
     }
   })
-  return { ...snap, trackers: movedTrackers, operations: ops }
+  // Species adjustment clocks run on the game clock too (snapshots from before Phase 17 have none).
+  const clocks = new Map(
+    db
+      .select()
+      .from(speciesOverlays)
+      .all()
+      .map((o) => [o.key, validateOverlay(o.definition).overlay?.exhaustionClock])
+  )
+  const characters = snap.characters.map((c) => {
+    const state = normalizeOverlayState((c as { overlay?: unknown }).overlay)
+    const clock = state && clocks.get(state.overlayId)
+    return state && clock ? { ...c, overlay: stepOverlayClock(clock, state, to - from).state } : c
+  })
+  return { ...snap, characters, trackers: movedTrackers, operations: ops }
 }
 
 /* -------------------------------- restore -------------------------------- */
@@ -266,18 +283,25 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
   const creatureIds = new Set(db.select({ id: creatures.id }).from(creatures).all().map((r) => r.id))
   const charIds = new Set(snap.characters.map((c) => c.id))
   const encIds = new Set(snap.encounters.map((e) => e.id))
+  const lootIds = new Set(snap.loot.map((l) => l.id))
   const keep = <T>(id: T | null, ok: Set<T>) => (id !== null && ok.has(id) ? id : null)
 
   const rows: Record<SnapshotKey, unknown[]> = {
-    // Older snapshots have no sheet; renown loses links to faction pages deleted since.
-    characters: snap.characters.map((c) => ({ ...c, campaignId, sheet: sheetWithoutMissingFactions(normalizeSheet((c as { sheet?: unknown }).sheet), wikiIds) })),
+    // Older snapshots have no sheet or overlay; renown loses links to faction pages deleted since.
+    characters: snap.characters.map((c) => ({
+      ...c,
+      campaignId,
+      sheet: sheetWithoutMissingFactions(normalizeSheet((c as { sheet?: unknown }).sheet), wikiIds),
+      overlay: normalizeOverlayState((c as { overlay?: unknown }).overlay)
+    })),
     encounters: snap.encounters.map((e) => ({ ...e, campaignId })),
     quests: snap.quests.map((q) => ({ ...q, campaignId, giverId: keep(q.giverId, creatureIds) })),
-    loot: snap.loot.map((l) => ({ ...l, campaignId, ownerId: keep(l.ownerId, charIds), wikiId: keep(l.wikiId, wikiIds) })),
+    // Older snapshots have no weights or shop rate flags (a rate other than 50 % was the DM's).
+    loot: snap.loot.map((l) => ({ ...l, campaignId, weightLb: l.weightLb ?? 0, ownerId: keep(l.ownerId, charIds), wikiId: keep(l.wikiId, wikiIds) })),
     xpAwards: snap.xpAwards.map((x) => ({ ...x, campaignId, encounterId: keep(x.encounterId, encIds), shares: x.shares ?? null })),
     mapStates: snap.mapStates.filter((s) => mapIds.has(s.mapId)).map((s) => ({ ...s, campaignId })),
     calendarEvents: snap.calendarEvents.map((e) => ({ ...e, campaignId })),
-    shopStates: snap.shopStates.filter((s: ShopStateRecord) => wikiIds.has(s.shopId)).map((s) => ({ ...s, campaignId })),
+    shopStates: snap.shopStates.filter((s: ShopStateRecord) => wikiIds.has(s.shopId)).map((s) => ({ ...s, campaignId, buyPctSet: s.buyPctSet ?? s.buyPct !== 50 })),
     shopTransactions: snap.shopTransactions
       .filter((t: ShopTransactionRecord) => wikiIds.has(t.shopId))
       .map((t) => ({ ...t, campaignId, characterId: keep(t.characterId, charIds) })),
@@ -286,11 +310,15 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
       .map((t) => ({ ...t, campaignId, creatureId: keep(t.creatureId, creatureIds) })),
     operations: snap.operations.map((o) => ({ ...o, campaignId })),
     pins: snap.pins.filter((p) => mapIds.has(p.mapId)).map((p) => ({ ...p, campaignId, linkedMapId: keep(p.linkedMapId, mapIds) })),
-    zones: snap.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId })),
+    zones: snap.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId, resources: z.resources ?? [] })),
     links: snap.links.map((l) => ({ ...l, campaignId })),
     knowledge: snap.knowledge
       .filter((k) => (k.entityKind === 'wiki' ? wikiIds : creatureIds).has(k.entityId))
-      .map((k) => ({ ...k, campaignId }))
+      .map((k) => ({ ...k, campaignId })),
+    // Finds on maps deleted since are dropped; their loot rows may be gone too.
+    finds: snap.finds
+      .filter((f) => f.mapId === null || mapIds.has(f.mapId))
+      .map((f) => ({ ...f, campaignId, characterId: keep(f.characterId, charIds), lootId: keep(f.lootId, lootIds) }))
   }
 
   // Inserts reference each other (loot → characters, XP → encounters); check keys at commit.

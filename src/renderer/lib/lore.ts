@@ -139,7 +139,7 @@ export function spellTags(spell: Pick<SrdSpell, 'school' | 'desc' | 'higherLevel
   return { school: spell.school, kinds: [...kinds] }
 }
 
-/** A spell being cast: its name and compendium entry (null for homebrew). */
+/** A spell being cast: its name and compendium entry (a homebrew spell page in the same shape; null for a spell typed by name). */
 export interface CastSpell {
   name: string
   ref: string | null

@@ -10,6 +10,7 @@ import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, not
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
+import { useOverlays } from './overlayStore'
 import { monsterSrdForRules, useSrd } from './srdStore'
 import { useCompendium } from './compendiumStore'
 import { campaignEdition } from './entityIndex'
@@ -79,7 +80,8 @@ function existingNames(): ExistingNames {
     map: set(useMaps.getState().maps.map((m) => m.name)),
     character: set(useParty.getState().items.map((c) => c.name)),
     encounter: set(useEncounters.getState().items.map((e) => e.name)),
-    houseRule: useHouseRules.getState().items.map((r) => ({ kind: r.kind, title: r.title }))
+    houseRule: useHouseRules.getState().items.map((r) => ({ kind: r.kind, title: r.title })),
+    overlay: new Map(useOverlays.getState().items.map((o) => [o.key, o.name]))
   }
 }
 
@@ -400,7 +402,7 @@ export const useImport = create<ImportState>((set, get) => {
         const result = await window.api.importer.apply(bundle)
         await Promise.all([loadCodex(), useMaps.getState().load()])
         set({ stage: 'done', result })
-        const total = result.created.length + result.counts.houseRules + result.counts.reactions
+        const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0)
         useUi.getState().toast(`Imported ${total} entr${total === 1 ? 'y' : 'ies'}`, 'success')
       } catch (err) {
         set({ stage: 'review', error: errorText(err) })

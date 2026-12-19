@@ -12,14 +12,18 @@ import {
   newId,
   nextTurn,
   previousTurn,
-  rollInitiative,
+  rerollNewRound,
+  rollInitiatives,
   sortByInitiative,
   startCombat
 } from '../../lib/encounter'
 import { formatEl } from '../../lib/rules35'
-import { applyHpChange } from '../../lib/dnd'
-import { addBleed, turnReminders, turnStartDamage } from '../../lib/houseRules'
+import { applyHpChange, resolveHpChange } from '../../lib/dnd'
+import { addBleed, critHealText, critHealThreshold, hpRuleOptions, rollCritHeal, turnReminders, turnStartDamage } from '../../lib/houseRules'
+import { xpModeFor } from '../../lib/variantRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
+import { expireSuppressions, turnStartEffects } from '../../lib/speciesOverlays'
+import { combatantOverlay, currentOverlayView } from '../../stores/overlayStore'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { combatantVitals } from './CombatantRow'
 import type { AttackTargetOption } from './AttackRoller'
@@ -73,7 +77,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   const partyNote = pcsHere.length ? `${levels.length} PC${levels.length === 1 ? '' : 's'} in this fight` : party.length ? `whole party (${party.length})` : undefined
   const totalXp = encounterXp(e.combatants)
   const defeatedXp = encounterXp(e.combatants, true)
-  const milestone = campaign?.xpMode === 'milestone'
+  const milestone = xpModeFor(campaign?.xpMode ?? 'xp', houseRules) === 'milestone'
   const hasXp = is35 ? difficulty.baseXp > 0 : totalXp > 0
 
   const setCombatants = (combatants: Combatant[], extra: EncounterPatch = {}) => set({ combatants, ...extra })
@@ -96,21 +100,20 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     setCombatants([...e.combatants, blankCombatant({ name: name!, kind: 'custom' })])
   }
 
-  /** Rolls initiative for creatures (PCs enter what their players rolled). `all` rerolls everyone. */
+  /**
+   * Rolls initiative for creatures (PCs enter what their players rolled), by the initiative
+   * rule: one roll per creature type or per side. `all` rerolls everyone.
+   */
   const rollMissing = (all = false) => {
-    let n = 0
-    const combatants = e.combatants.map((c) => {
-      if (c.kind === 'pc' || (!all && c.initiative !== null)) return c
-      n++
-      return { ...c, initiative: rollInitiative(c.initiativeBonus) }
-    })
+    const { combatants, rolled: n } = rollInitiatives(e.combatants, houseRules.initiative, { all })
     setCombatants(combatants)
-    useUi.getState().toast(n ? `Rolled initiative for ${n} creature${n === 1 ? '' : 's'}` : 'Every creature already has initiative', 'info')
+    const who = houseRules.initiative?.grouping === 'side' ? 'combatant' : 'creature'
+    useUi.getState().toast(n ? `Rolled initiative for ${n} ${who}${n === 1 ? '' : 's'}` : `Every ${who} already has initiative`, 'info')
   }
 
   const start = () => {
     // Creatures without initiative roll automatically; PCs keep theirs (enter what the players rolled).
-    const withInit = e.combatants.map((c) => (c.initiative === null && c.kind !== 'pc' ? { ...c, initiative: rollInitiative(c.initiativeBonus) } : c))
+    const withInit = rollInitiatives(e.combatants, houseRules.initiative).combatants
     const s = startCombat(withInit)
     set({ ...s, status: 'running' }, true)
     logToLiveSession('combat', `Combat started: ${e.name}`)
@@ -130,10 +133,21 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   const damageCombatants = (combatants: Combatant[], id: string, amount: number, extra: CombatCondition[] = [], crit = false): Combatant[] => {
     const c = combatants.find((x) => x.id === id)
     if (!c) return combatants
-    const pc = c.kind === 'pc' ? party.find((p) => p.id === c.refId) : undefined
+    // The latest character: start-of-turn effects can change the same PC's HP one after another.
+    const pc = c.kind === 'pc' ? useParty.getState().items.find((p) => p.id === c.refId) : undefined
     const conditions = extra.reduce((list, cond) => addBleed(list, cond), c.conditions)
+    // Critical shatter (house rule): a critical hit's damage drains temp HP, then the rest is lost.
+    const hit = (vit: { hpCurrent: number; hpMax: number; hpTemp: number }) => {
+      const r = resolveHpChange(vit, { kind: 'damage', amount, crit }, hpRuleOptions(houseRules))
+      if (r.shatter) {
+        const text = `Critical shatter: ${c.name}’s temp HP absorbed ${r.absorbed}${r.shattered ? ` and the other ${r.shattered} shattered` : ''}`
+        useUi.getState().toast(text, 'error')
+        logToLiveSession('combat', text)
+      }
+      return r.next
+    }
     if (pc) {
-      if (amount > 0) applyPcHp(pc, applyHpChange(pc, { kind: 'damage', amount }), crit)
+      if (amount > 0) applyPcHp(pc, hit(pc), crit, amount)
       if (conditions === c.conditions) return combatants
       const names = new Set([...pc.conditions, ...conditions.map((x) => x.name)])
       if (names.size !== pc.conditions.length) useParty.getState().update(pc.id, { conditions: [...names] })
@@ -141,14 +155,62 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     }
     if (amount > 0 && c.concentration !== null) concentrationCheck(c.name, c.concentration, amount)
     const vit = combatantVitals(c, undefined)
-    const next = amount > 0 ? applyHpChange(vit, { kind: 'damage', amount }) : vit
+    const next = amount > 0 ? hit(vit) : vit
     return combatants.map((x) => (x.id === id ? { ...x, ...next, conditions, defeated: next.hpCurrent <= 0 ? true : x.defeated } : x))
   }
 
-  /** Bleeding (and other damage over time) at the start of the new turn. */
+  /**
+   * Species adjustments at the start of a turn: suppressions that last until this combatant's
+   * turn end (for every bearer), then its fast healing / regeneration and weakness damage.
+   */
+  const overlayTurnStart = (turnId: string, combatants: Combatant[]): Combatant[] => {
+    let out = combatants
+    const latestPc = (c: Combatant) => (c.kind === 'pc' ? useParty.getState().items.find((p) => p.id === c.refId) : undefined)
+    for (const c of combatants) {
+      const pc = latestPc(c)
+      const { state } = combatantOverlay(c, pc, creatures.find((x) => x.id === c.refId && c.kind === 'creature'), null)
+      if (!state) continue
+      const next = expireSuppressions(state, turnId)
+      if (next === state) continue
+      if (pc) useParty.getState().update(pc.id, { overlay: next })
+      else out = out.map((x) => (x.id === c.id ? { ...x, overlay: next } : x))
+    }
+    const who = out.find((c) => c.id === turnId)
+    if (!who || who.defeated) return out
+    const pc = latestPc(who)
+    const creature = who.kind === 'creature' ? creatures.find((x) => x.id === who.refId) : undefined
+    const ov = combatantOverlay(who, pc, creature, creature?.stats ?? who.stats)
+    const view = currentOverlayView(ov.state, ov.bearer)
+    if (!view) return out
+    const vit = combatantVitals(who, pc)
+    const fx = turnStartEffects(view, { current: vit.hpCurrent, max: vit.hpMax })
+    if (fx.heal) {
+      // Critical healing (house rule): regeneration gets the bearer's own check unless the rule leaves it out.
+      const check = houseRules.critHealing?.regeneration && vit.hpCurrent < vit.hpMax ? rollCritHeal({ base: fx.heal.amount, rule: houseRules.critHealing, threshold: critHealThreshold(pc, houseRules) }) : null
+      const amount = check ? check.total : fx.heal.amount
+      const healed = applyHpChange(vit, { kind: 'heal', amount })
+      if (pc) applyPcHp(pc, healed)
+      else out = out.map((x) => (x.id === who.id ? { ...x, ...healed } : x))
+      const text = `${check?.crit ? 'Critical heal! ' : ''}${who.name} regains ${amount} HP (${fx.heal.tag === 'regeneration' ? 'regeneration' : 'fast healing'}${check ? `; ${critHealText(check)}` : ''})`
+      useUi.getState().toast(text, 'success')
+      logToLiveSession('combat', text)
+    }
+    if (fx.healBlocked) useUi.getState().toast(`${who.name}: ${fx.healBlocked}`, 'info')
+    for (const d of fx.damage) {
+      if (d.amount <= 0) continue
+      out = damageCombatants(out, who.id, d.amount)
+      const text = `${who.name} takes ${d.amount} ${d.damageType} damage (${d.weakness})`
+      useUi.getState().toast(text, 'error')
+      logToLiveSession('combat', text)
+    }
+    for (const m of fx.manual) useUi.getState().toast(`${who.name}, start of turn: ${m}`, 'info')
+    return out
+  }
+
+  /** Bleeding (and other damage over time) at the start of the new turn, then species adjustments. */
   const startOfTurn = (turnId: string | null, combatants: Combatant[]): Combatant[] => {
     const who = combatants.find((c) => c.id === turnId)
-    if (!who) return combatants
+    if (!who || !turnId) return combatants
     let out = combatants
     for (const d of turnStartDamage(who.conditions)) {
       if (d.amount <= 0) continue
@@ -157,11 +219,13 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
       useUi.getState().toast(text, 'error')
       logToLiveSession('combat', text)
     }
-    return out
+    return overlayTurnStart(turnId, out)
   }
 
   const advance = () => {
-    const s = nextTurn(e)
+    const turned = nextTurn(e)
+    const s = { ...rerollNewRound(e, turned, houseRules.initiative), expired: turned.expired }
+    if (s.round > e.round && houseRules.initiative?.reroll) logToLiveSession('combat', `Round ${s.round}: initiative rolled again`)
     reportExpired(s.expired)
     set({ round: s.round, turnId: s.turnId, combatants: startOfTurn(s.turnId, s.combatants) }, true)
   }

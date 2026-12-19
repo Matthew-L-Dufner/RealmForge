@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
+import { emptySheet } from '../../shared/pcSheet'
 import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory, type ReactionSourceKind } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
@@ -109,7 +110,9 @@ export function characterInput(c: BundleCharacter) {
     spellcasting: {
       ...emptySpellcasting(),
       spells: c.spells.map((s) => ({ ref: s.ref, name: s.name, level: s.level ?? 1, prepared: s.prepared || s.level === 0, concentration: s.concentration ?? false }))
-    }
+    },
+    overlay: c.overlay ?? null,
+    ...(c.professions?.length ? { sheet: { ...emptySheet(), professions: c.professions } } : {})
   }
 }
 
@@ -120,7 +123,7 @@ export function characterInput(c: BundleCharacter) {
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0 },
     created: [],
     warnings: []
   }
@@ -173,6 +176,18 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         return ref && (!kind || ref.kind === kind) ? ref : null
       }
 
+      /* ---- species adjustment overlays first, so NPCs and characters can use them ---- */
+      for (const o of bundle.overlays) {
+        const { replaced } = repo.saveSpeciesOverlay(db, o)
+        if (replaced) result.warnings.push(`The overlay “${o.name}” (${o.id}) replaced the world's overlay with the same id; characters using it keep their state.`)
+        result.counts.overlays++
+      }
+      const overlayKeys = new Set(repo.listSpeciesOverlays(db).map((o) => o.key))
+      const checkOverlay = (who: string, state: { overlayId: string } | null | undefined) => {
+        if (state && !overlayKeys.has(state.overlayId))
+          result.warnings.push(`${who} uses the overlay “${state.overlayId}”, which isn't in this world yet: import its pack and it applies.`)
+      }
+
       /* ---- pass 1: create everything (text without links) ---- */
       const wiki = bundle.wiki.map((w) => {
         const page = repo.createWikiPage(db, {
@@ -189,7 +204,8 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         return page
       })
       const creatures = bundle.creatures.map((c) => {
-        const rec = repo.createCreature(db, { kind: c.kind, name: c.name, stats: c.stats, roleplay: c.roleplay, tags: c.tags, source: 'Imported' })
+        checkOverlay(c.name, c.overlay)
+        const rec = repo.createCreature(db, { kind: c.kind, name: c.name, stats: c.stats, roleplay: c.roleplay, tags: c.tags, source: 'Imported', overlay: c.overlay ?? null })
         add('creature', rec.id, rec.name)
         result.counts.creatures++
         return rec
@@ -226,6 +242,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       const campaign = campaignId ? repo.getCampaign(db, campaignId) : undefined
       const characters = campaignId
         ? bundle.characters.map((c) => {
+            checkOverlay(c.name, c.overlay)
             const rec = repo.createCharacter(db, campaignId, characterInput(c))
             add('character', rec.id, rec.name)
             result.counts.characters++
@@ -368,7 +385,8 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
             notes: z.notes,
             playerVisible: z.playerVisible,
             randomTableId: table?.id ?? null,
-            campaignId: z.campaignOnly ? campaignId : null
+            campaignId: z.campaignOnly ? campaignId : null,
+            resources: z.resources ?? []
           })
           result.counts.zones++
         })

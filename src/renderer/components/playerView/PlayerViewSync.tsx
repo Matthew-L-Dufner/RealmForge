@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { buildPlayerFrame } from '../../lib/playerFrame'
-import { useCreatures, useEncounters, useHandouts, useKnowledge, useParty, useQuests, useTrackers, useWiki } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useHandouts, useHouseRules, useKnowledge, useParty, useQuests, useTrackers, useWiki } from '../../stores/codexStores'
 import { useMapState } from '../../stores/mapStateStore'
+import { currentRules } from '../../stores/houseRulesStore'
 import { useMaps } from '../../stores/mapStore'
 import { usePastLock } from '../../stores/pastLock'
 import { usePlayerView } from '../../stores/playerViewStore'
@@ -37,6 +38,7 @@ export function PlayerViewSync() {
         knowledge: useKnowledge.getState().items,
         wiki: useWiki.getState().items,
         creatures: useCreatures.getState().items,
+        hideDeathSaves: currentRules().deathSaves?.hidden === true,
         campaign: session?.campaigns.find((c) => c.id === session.activeCampaignId) ?? null
       })
       void window.api.playerView.publish(frame).catch(() => undefined)
@@ -58,6 +60,7 @@ export function PlayerViewSync() {
       useKnowledge.subscribe(schedule),
       useWiki.subscribe(schedule),
       useCreatures.subscribe(schedule),
+      useHouseRules.subscribe(schedule),
       useWorld.subscribe(schedule),
       usePastLock.subscribe(schedule),
       window.api.playerView.onStatus((open) => {

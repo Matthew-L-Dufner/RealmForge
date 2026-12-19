@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, calendar events, handouts, lore reactions and house rules in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, calendar events, handouts, lore reactions, house rules, species adjustment overlays and homebrew (spells, classes, subclasses, species, feats) in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -18,17 +18,19 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 ```json
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
   "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
-  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [] }
+  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [],
+  "overlays": [] }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
 common alternatives:
 
-- `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays.
+- `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays, and the homebrew
+  arrays `spells`, `classes`, `subclasses`, `species` and `feats` (see below).
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
 - `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
-  `rules` for `houseRules`.
+  `rules` for `houseRules`, `speciesOverlays` for `overlays`.
 
 ## Lore reactions
 
@@ -75,7 +77,10 @@ text shown on the House Rules page and in the quick reference.
 ```json
 { "houseRules": [
   { "kind": "tempHp", "title": "Temporary hit points stack", "text": "They stack, up to 10.",
-    "params": { "cap": 10 } },
+    "params": { "cap": 10, "lockNonStacking": false } },
+  { "kind": "critHealing", "title": "Critical healing", "text": "Healing doubles on a natural 20.",
+    "params": { "threshold": 20, "multiplier": 2, "threatRanges": true, "advantage": true,
+                "regeneration": true, "potions": true } },
   { "kind": "downed", "title": "Downed option", "editions": ["5e", "5.5e"],
     "params": { "maxFailed": 0, "stabilize": true, "inspire": true, "oncePerDowned": true } },
   { "kind": "reference", "title": "Skill conversion", "text": "| 5e | 3.5e |\n| --- | --- |\n| Stealth | Hide, Move Silently |" } ] }
@@ -83,11 +88,65 @@ text shown on the House Rules page and in the quick reference.
 
 - `kind` is one of `traitSaveDc`, `naturalArmor`, `scaling`, `dimLight`, `terms`, `languages`,
   `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
-  `freeSpeech`, `tempHp`, `enchantments`, `materials` or `reference` (shown, not run). Spellings
-  such as `trait-dc`, `death-saves` or `temporary-hit-points` are read too; an unknown kind becomes
-  `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
+  `freeSpeech`, `tempHp`, `critShatter`, `critHealing`, `enchantments`, `materials`, the optional rules `critDamage`,
+  `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
+  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, the profession rules
+  `professions` and `gathering`, or `reference` (shown, not run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
+  `group-initiative`, `gritty-realism`, `milestone`, `carrying-capacity`, `critical-shatter` or
+  `critical-healing`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
+  kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
+- Temporary hit points: `tempHp` makes them stack up to `cap` (`null` = no cap); a grant marked as
+  not stacking keeps the larger amount, and with `lockNonStacking` such temp HP also keep later
+  grants from stacking on top. `critShatter` (no settings): a critical hit's damage drains temp HP
+  first, then the rest is lost. `critHealing`: every heal gets a d20 check; at or above
+  `threshold` (or the healer's expanded threat range, with `threatRanges`) the healing is
+  multiplied by `multiplier`; `advantage` lets attack or spell advantage (or Heroic Inspiration)
+  roll it twice; `regeneration` and `potions` include those heals.
+- **Professions** (`professions`, used on character sheets and the Gathering page):
+  ```json
+  { "kind": "professions", "title": "Professions", "params": {
+      "professions": [ { "name": "Herbalism", "kind": "gathering" }, { "name": "Alchemy", "kind": "crafting" } ],
+      "ranks": [ { "title": "Novice", "xp": 0, "bonus": 1, "gate": false },
+                 { "title": "Apprentice", "xp": 100, "bonus": 2, "gate": false },
+                 { "title": "Master", "xp": 3000, "bonus": 5, "gate": true } ],
+      "gear": [ { "id": "basic", "name": "Basic tools", "bonus": 1, "minRank": 0 } ],
+      "gearOnSearch": false, "unfamiliarBelow": 2, "bookStart": { "penalty": 1, "fieldHours": 4 },
+      "mentorXp": 5, "mentorCap": null,
+      "study": [ { "id": "field-guide", "name": "Field guide", "xp": 10, "capRank": 1 } ], "studyHours": 4 } }
+  ```
+  `ranks` are cumulative XP thresholds from rank 0 (the first rank's `xp` is 0); a rank with
+  `gate: true` also needs a breakthrough the DM ticks on the character. `gear` tiers add their
+  `bonus` from rank `minRank` (to gather rolls, and to searches with `gearOnSearch`).
+  `unfamiliarBelow` gives disadvantage below that rank on unfamiliar land (`null` = never);
+  `bookStart` (or `null`) is the penalty for a profession learnt from books until the character has
+  spent `fieldHours` in the field; `mentorXp` is what a lower-ranked helper learns from each find
+  (up to rank `mentorCap`); `study` sources give XP per session of `studyHours` until rank `capRank`.
+- **Gathering** (`gathering`, the Gathering page):
+  ```json
+  { "kind": "gathering", "title": "Gathering", "params": {
+      "tiers": [ { "id": "common", "name": "Common", "dc": 10, "pointsPerUnit": 4, "minutesPerUnit": 10, "xpPerUnit": 1 },
+                 { "id": "rare", "name": "Rare", "dc": 16, "pointsPerUnit": 6, "minutesPerUnit": 30, "xpPerUnit": 8 } ],
+      "yield": "margin", "marginStep": 5, "findXp": 5, "outOfArea": [5, 10],
+      "escalation": 2, "escalationArea": "cell", "respawnDays": 7, "searchMinutes": 30,
+      "pace": [ { "pace": "Fast", "rolls": 0 }, { "pace": "Normal", "rolls": 1 }, { "pace": "Slow", "rolls": 2 } ],
+      "maxGatherers": null, "helperMinRank": null,
+      "crits": { "nat1Fails": false, "nat1SalvageRank": null, "nat1SalvageMaxDc": 0,
+                 "nat20Succeeds": false, "nat20Tier": null, "nat20MinUnits": 0,
+                 "nat20Gather": null, "double20": null } } }
+  ```
+  A search beats the tier's `dc` (plus an `outOfArea` penalty for a resource that doesn't grow
+  there, plus `escalation` per earlier find in the same map cell or zone, `escalationArea`, until
+  `respawnDays` pass; `null` = never). `yield: "points"` gives gather total ÷ `pointsPerUnit` units;
+  `"margin"` gives 1 unit on a success and 1 more per `marginStep` over the DC. Each unit takes
+  `minutesPerUnit` and gives `xpPerUnit` XP, plus `findXp` per find. `pace` sets how many searches
+  travelling characters get a day. `maxGatherers` limits how many search at once and
+  `helperMinRank` who may join. Critical results: `nat1Fails`, a salvage rank that still gathers 1
+  unit from easy tiers (`nat1SalvageRank`, `nat1SalvageMaxDc`), `nat20Succeeds`, a better tier on a
+  natural 20 search (`nat20Tier`, a tier id) with a minimum yield (`nat20MinUnits`), and natural 20
+  gathers (`nat20Gather: { "units", "minutes" or null, "tiers": [] }`, `double20: { "units", "minutes" }`).
+  These two rules are not read from prose documents; enter them on the House Rules page or in a bundle.
 - `editions` (`3.5e`, `5e`, `5.5e`) limits a rule to campaigns with those game rules; `[]` means
   every campaign. Left out, it takes the kind's default (the dim-light trait is 5.5e only, the downed
   option 5e and 5.5e).
@@ -99,7 +158,10 @@ text shown on the House Rules page and in the quick reference.
   (or that holds several rules the app runs) is read as house rules, offline, instead of lore pages
   (`src/renderer/lib/rulesImport.ts`). Each list item or paragraph under the headings is matched to a
   kind and its settings read from the wording ("DC = 10 + Character Level + …", "not beyond 10
-  temporary hit points", "Renown 5 or higher", "3 miles per hex"); a table with a *Language*
+  temporary hit points", "Renown 5 or higher", "3 miles per hex", "critical hits deal the maximum
+  of the dice plus a roll", "temporary hit points have no cap", "a critical hit clears the
+  remaining temporary hit points", "healing doubles on a 19–20 crit check", "identical monsters share one initiative roll", "short rests take 1
+  hour", "encumbered above 5 times your Strength", "merchants pay 40% of the price"); a table with a *Language*
   column becomes the languages rule (legacy names from a *Replaces* column, dialects from
   `Brine = Aquan`, group rows such as `Unchanged (Celestial, Infernal)` expanded), a table with an
   *Enchantment* column the weapon enchantments; several items of one kind become one rule. Items
@@ -107,6 +169,68 @@ text shown on the House Rules page and in the quick reference.
   document, a section headed *House Rules* (or *Homebrew*, *Variant*, *Optional* rules) is read the
   same way. In a notes folder, a note with `type: rules`, in a `Rules/` folder, or that reads as a
   rules document becomes house rules.
+
+## Homebrew
+
+The world's own spells, classes, subclasses, species and feats are wiki entries of type `spell`,
+`class`, `subclass`, `species` and `feat` (in `wiki`, or in the `spells`, `classes`, `subclasses`,
+`species` and `feats` arrays). They are listed on the Homebrew page; spells and items also show in
+the Compendium next to the SRD's. The rules text goes in `content`; the structured parts are
+`fields` (all text):
+
+| Type | Fields |
+|---|---|
+| `spell` | `level` ("Cantrip" or 1–9), `school`, `castingTime`, `range`, `components`, `duration`, `concentration` ("yes"), `ritual` ("yes"), `classes`, `damage` (types, e.g. "fire, radiant"), `save` |
+| `class` | `hitDie` ("d8"), `caster` (Full caster, Half caster, Half caster (rounded up), Third caster, Pact magic, None), `spellAbility`, `primaryAbility`, `saves`, `armor`, `weapons`, `skills` |
+| `subclass` | `className`, `gainedAt`, `caster` (for a subclass that makes a non-caster class cast) |
+| `species` | `size`, `speed`, `creatureType`, `darkvision`, `languages`, `abilityScores` |
+| `feat` | `category`, `prerequisite`, `abilityIncrease`, `repeatable` ("yes") |
+
+Fields may also be written on the entry itself, with any case or `_`/space spelling
+(`"casting_time": "1 action"`, `"concentration": true`, `"level": 2`, `"hit die": "d8"`); arrays
+are joined with commas. Aliases: `class`/`parentClass` → `className`, `casterType`/`spellcasting` →
+`caster`, `hitDice` → `hitDie`, `savingThrow` → `save`, `damageTypes` → `damage`,
+`prerequisites` → `prerequisite`; in the `species` array, `type` is the creature type.
+
+```json
+{ "classes": [{ "title": "Lattice Sage", "hitDie": "d8", "caster": "Full caster", "content": "Scholars of the Lattice." }],
+  "subclasses": [{ "title": "Glimmersteel Knight", "class": "Fighter", "caster": "Third caster" }],
+  "spells": [{ "title": "Lattice Frost", "level": 2, "school": "Evocation", "castingTime": "1 action",
+               "duration": "Concentration, up to 1 minute", "damage": "cold", "content": "A lattice of frost…" }],
+  "species": [{ "title": "Thornkin", "type": "Plant", "size": "Medium", "speed": "35 ft." }],
+  "feats": [{ "title": "Hollow-Speech Adept", "category": "Origin", "repeatable": true }] }
+```
+
+What they do in play: a homebrew class gives characters spell slots by its caster type (alone or in
+a multiclass) and its hit die to *Level-up HP*; a homebrew subclass named in a character's classes
+("Fighter (Glimmersteel Knight) 3") turns a non-caster class into a caster. Homebrew spells can be
+added to characters' spell lists (their name, level and concentration follow the page), cast with
+slots, concentrated on, and trigger lore reactions by name, school and damage type. Picking a
+homebrew species on a character takes its speed. Campaign exports (`.rfcampaign`) carry the whole
+library.
+
+Offline, documents are read for spell blocks (Casting Time, Range, Components and Duration lines
+under a "2nd-level evocation" / "Level 2 Evocation" / "Evocation Cantrip" line), classes (a Hit Die
+or Hit Point Die line), subclasses ("(Fighter Subclass)"), species (Creature Type, Size and Speed
+lines) and feats (an "Origin Feat" or prerequisite line); the lines read into fields are left out of
+the page text. Notes in `Spells/`, `Classes/`, `Subclasses/`, `Species/` (or `Races/`) and `Feats/`
+folders, or with `type: spell` and so on, become homebrew too, with fields from front matter.
+
+## Species adjustment overlays
+
+`overlays` holds full `realmforge.species_overlay/1` definitions, each checked like an
+`.overlay.json` file (see [SPECIES_OVERLAYS.md](SPECIES_OVERLAYS.md) and the JSON Schema in
+`schemas/`). An overlay with problems is skipped with a warning that names the field. Overlays are
+saved before anything else in the bundle, and one with an id the world already has replaces it (the
+review marks the row). NPCs and characters take an `overlay`:
+
+```json
+{ "creatures": [{ "name": "Briar hag", "kind": "npc", "overlay": { "id": "thornbound", "level": 11, "variant": "bramble_warden" } }],
+  "characters": [{ "name": "Mira", "classes": "Druid 5", "overlay": "thornbound" }] }
+```
+
+A file that is one overlay definition, a list of them or `{ "overlays": [...] }` (a
+`.overlay.json` file) is read as a bundle of overlays, alone or in a folder import.
 
 ## Campaign sections
 
@@ -125,6 +249,9 @@ text shown on the House Rules page and in the quick reference.
 - **Characters** take `level` from `classes` when it is missing; initiative defaults to the Dex
   modifier and passive scores to 10 + the Wisdom/Intelligence modifier. Spell slots come from
   `classes` (e.g. `"Paladin 4 / Warlock 2"`) and the campaign's rules.
+- **Professions** on a character are `{ "name", "xp", "gear", "bookOnly", "fieldMinutes", "unlocked", "bonus" }`
+  (`gear` = a gear tier id of the professions rule, `unlocked` = the gated ranks whose breakthrough
+  is made, `bonus` = any other bonus); only `name` is required.
 - **Spells** are names or `{ name, level, prepared, concentration }`. The import dialog matches
   names to the SRD compendium of the campaign's rules edition (case and punctuation ignored), which
   fills in the level and concentration and links the spell; other names are kept as homebrew spells
@@ -162,8 +289,8 @@ The import dialog also reads these and turns them into a bundle for review:
 - **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
   embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
-  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`; anything else is
-  lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
+  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`, `Spells/`,
+  `Classes/`, `Species/`, `Feats/`; anything else is lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
   there. NPC/monster notes with a stat block get it parsed; quest notes take their `- [ ]` tasks as
   stages and `giver:`/`status:` from front matter; a `## Reactions` list becomes lore reactions
   (`src/renderer/lib/notesImport.ts`).
@@ -225,6 +352,9 @@ plain text.
 - Pins in the `location`, `shop` and `npc` categories are shared by the whole world. Other pins
   belong to the active campaign. Zones are shared by the world.
 - Set `"campaignOnly": true` or `false` on a pin or zone to choose its scope yourself.
+- A zone's `resources` list what can be gathered in it: `{ "name", "profession", "tier", "respawnDays" }`
+  (`tier` is a tier id or name of the gathering rule; `respawnDays` overrides the rule's, `null` =
+  the rule's). `gathering` is read as the same list.
 
 ## Scope
 

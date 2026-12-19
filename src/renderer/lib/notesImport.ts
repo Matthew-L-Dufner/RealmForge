@@ -7,9 +7,12 @@
  * of the same name (a "folder note") are nested under it. Stat blocks in NPC/monster notes are
  * read with the offline stat block parser. A "## Reactions" list ("- Hostile to Paladins: …")
  * becomes lore reactions of the note. Rules notes (`type: rules`, a `Rules/` folder, or a note the
- * rules recognizer reads as a rules document) become house rules that run in play.
+ * rules recognizer reads as a rules document) become house rules that run in play. Homebrew spells, classes,
+ * subclasses, species and feats (`Spells/`, `Classes/`… folders, `type: spell`, or spell / class lines in a lore or
+ * rules note) become homebrew library pages, their fields from front matter and those lines.
  */
 import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
+import { recognizeHomebrew } from './homebrewImport'
 import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
 import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 
@@ -19,7 +22,10 @@ export interface NoteFile {
   text: string
 }
 
-type NoteKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'rules'
+type HomebrewKind = 'spell' | 'class' | 'subclass' | 'species' | 'feat'
+type NoteKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'rules' | HomebrewKind
+
+const HOMEBREW_KINDS: readonly NoteKind[] = ['spell', 'class', 'subclass', 'species', 'feat']
 
 const KIND_WORDS: [RegExp, NoteKind][] = [
   [/^(npcs?|characters?|people|persons?|cast|nonplayer.*|non-player.*)$/, 'npc'],
@@ -30,6 +36,11 @@ const KIND_WORDS: [RegExp, NoteKind][] = [
   [/^(shops?|stores?|merchants?|markets?|taverns?|inns?)$/, 'shop'],
   [/^(items?|magic ?items?|artifacts?|artefacts?|treasures?|equipment|loot|gear|weapons?|armou?r)$/, 'item'],
   [/^(lore|history|notes?|sessions?|session ?notes?|journal|timeline|events?|legends?|myths?|world)$/, 'lore'],
+  [/^((?:homebrew |custom )?(?:spells?|spellbook|cantrips?))$/, 'spell'],
+  [/^((?:homebrew |custom )?(?:subclass(?:es)?|archetypes?))$/, 'subclass'],
+  [/^((?:homebrew |custom )?(?:class(?:es)?))$/, 'class'],
+  [/^((?:homebrew |custom )?(?:species|races?|ancestr(?:y|ies)|lineages?|heritages?|peoples))$/, 'species'],
+  [/^((?:homebrew |custom )?(?:feats?))$/, 'feat'],
   [/^(rules?|house ?rules?|homebrew( rules?)?|mechanics|variant rules?|table rules?|custom rules?)$/, 'rules']
 ]
 
@@ -148,6 +159,24 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
     const dir = dirs.join('/')
     let parent: string | null = folderNote(dir)
     if (parent && parent.toLowerCase() === t.toLowerCase()) parent = folderNote(dirs.slice(0, -1).join('/'))
+
+    // Homebrew spells, classes, subclasses, species and feats: by folder or front matter, or (in a lore or rules
+    // folder) by their lines ("Casting Time: 1 action", "Hit Die: d8"…), which also fill the fields.
+    const lines = content.split('\n')
+    const filled = lines.map((l, i) => ({ l: l.replace(/^#{1,6}\s+/, '').trim(), i })).filter((x) => x.l)
+    const guess = recognizeHomebrew(t, filled.map((x) => x.l))
+    const hbKind: NoteKind | null = HOMEBREW_KINDS.includes(kind) ? kind : guess && (kind === 'lore' || kind === 'rules') ? guess.type : null
+    if (hbKind) {
+      const own = guess && guess.type === hbKind ? guess : null
+      const drop = new Set((own?.used ?? []).map((k) => filled[k]!.i))
+      // Front matter keys go on the entry: the bundle reader keeps the ones that are fields of this type
+      // ("level", "casting time", "hit die"…), except a `category` that only names the type.
+      const meta: Record<string, unknown> = { ...data }
+      if (kindOfWord(String(meta.category ?? '')) === hbKind) delete meta.category
+      raw.reactions!.push(...reactionsInMarkdown(content, t, 'wiki'))
+      raw.wiki!.push({ ...meta, title: t, type: hbKind, parent, tags, content: lines.filter((_, i) => !drop.has(i)).join('\n').trim(), fields: own?.fields ?? {} })
+      continue
+    }
 
     // Rules notes: read as house rules (their settings from the text) instead of a page.
     if (kind === 'rules' || kind === 'lore') {

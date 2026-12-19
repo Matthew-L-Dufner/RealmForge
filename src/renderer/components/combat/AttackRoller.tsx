@@ -1,7 +1,7 @@
 import { Swords } from 'lucide-react'
 import { useState } from 'react'
 import type { CharacterRecord, CombatCondition, GameRules } from '@shared/domain'
-import type { ActiveRules } from '@shared/houseRules'
+import { CRIT_MODE_LABELS, type ActiveRules } from '@shared/houseRules'
 import type { RollMode } from '../../lib/diceEngine'
 import { resolveAttack, threatRange, keenSteps, threatText, type AttackOutcome, type AttackTarget } from '../../lib/houseRules'
 import { fmtMod } from '../../lib/dnd'
@@ -37,6 +37,7 @@ export function AttackRoller({
   const [attackId, setAttackId] = useState(attacks[0]?.id ?? '')
   const [targetId, setTargetId] = useState(targets[0]?.id ?? '')
   const [mode, setMode] = useState<RollMode>('normal')
+  const [flanking, setFlanking] = useState(false)
   const [result, setResult] = useState<{ outcome: AttackOutcome; targetId: string; applied: boolean } | null>(null)
   const attack = attacks.find((a) => a.id === attackId) ?? attacks[0]
   const target = targets.find((t) => t.id === targetId) ?? targets[0]
@@ -44,7 +45,7 @@ export function AttackRoller({
 
   const rollIt = () => {
     if (!target) return
-    const outcome = resolveAttack({ pc, attack, edition, rules, target, mode })
+    const outcome = resolveAttack({ pc, attack, edition, rules, target, mode, flanking })
     setResult({ outcome, targetId: target.id, applied: false })
     const what = outcome.crit ? 'critical hit' : outcome.hit ? 'hit' : outcome.nearMiss ? 'near miss' : 'miss'
     logToLiveSession('roll', `${pc.name} attacks ${target.name} with ${attack.name}: ${outcome.total} (${outcome.natural}${fmtMod(outcome.toHit)}) ${what}${outcome.totalDamage ? `, ${outcome.totalDamage} damage` : ''}`)
@@ -105,9 +106,15 @@ export function AttackRoller({
             </button>
           ))}
         </div>
+        {rules.flanking && (
+          <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <input type="checkbox" checked={flanking} onChange={(e) => setFlanking(e.target.checked)} className="accent-primary" aria-label="Flanking" />
+            Flanking ({rules.flanking.mode === 'advantage' ? 'advantage' : `+${rules.flanking.bonus} to hit`})
+          </label>
+        )}
         <p className="text-[11px] text-muted-foreground">
           Crit {threatText(threatRange(attack.critRange, keenSteps(attack, rules), rules.keenFloor))}
-          {edition === '3.5e' ? ` ×${attack.critMult}` : ''} · {attack.damage} {attack.damageType}
+          {edition === '3.5e' ? ` ×${attack.critMult}` : rules.critDamage && rules.critDamage.mode !== 'doubleDice' ? ` (${CRIT_MODE_LABELS[rules.critDamage.mode].toLowerCase()})` : ''} · {attack.damage} {attack.damageType}
         </p>
         <Button size="sm" onClick={rollIt} disabled={!target}>
           Roll attack
@@ -135,6 +142,7 @@ export function AttackRoller({
                 {c.name}: {c.damage} each turn{c.rounds ? ` for ${c.rounds} rounds` : ''}
               </p>
             ))}
+            {o.crit && rules.critShatter && <p className="text-[11px] text-muted-foreground">Critical shatter: the target’s temp HP absorb this hit, then the rest is lost.</p>}
             {o.notes.map((n) => (
               <p key={n} className="text-[11px] text-muted-foreground">
                 {n}

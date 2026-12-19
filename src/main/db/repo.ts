@@ -55,6 +55,10 @@ import type {
   ZoneCreate,
   ZonePatch,
   ZoneRecord,
+  GatherInput,
+  GatherResult,
+  GatheringFindRecord,
+  ProfessionGain,
   CalendarEventCreate,
   CalendarEventPatch,
   CalendarEventRecord,
@@ -85,8 +89,19 @@ import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
+import { homebrewCasters } from '../../shared/homebrew'
 import { normalizeSheet } from '../../shared/pcSheet'
+import { newCharacterProfession, normalizeZoneResources } from '../../shared/professions'
 import {
+  clockEventText,
+  normalizeOverlayState,
+  stepOverlayClock,
+  validateOverlay,
+  type SpeciesOverlayDefinition,
+  type SpeciesOverlayRecord
+} from '../../shared/speciesOverlay'
+import {
+  activeRules,
   HOUSE_RULE_META,
   isHouseRuleKind,
   normalizeEditions,
@@ -123,7 +138,9 @@ import {
   partyKnowledge,
   loreReactions,
   houseRules,
-  loreAlerts
+  speciesOverlays,
+  loreAlerts,
+  gatheringFinds
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -369,6 +386,7 @@ export function createZone(db: WorldDb, input: ZoneCreate): ZoneRecord {
     playerVisible: input.playerVisible ?? false,
     randomTableId: input.randomTableId ?? null,
     notes: input.notes ?? '',
+    resources: normalizeZoneResources(input.resources),
     campaignId: input.campaignId ?? null,
     createdAt: now,
     updatedAt: now
@@ -378,8 +396,9 @@ export function createZone(db: WorldDb, input: ZoneCreate): ZoneRecord {
 }
 
 export function updateZone(db: WorldDb, id: string, patch: ZonePatch): ZoneRecord {
+  const clean = patch.resources === undefined ? patch : { ...patch, resources: normalizeZoneResources(patch.resources) }
   db.update(mapZones)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(mapZones.id, id))
     .run()
   const row = db.select().from(mapZones).where(eq(mapZones.id, id)).get()
@@ -558,12 +577,15 @@ export function deleteWikiPage(db: WorldDb, id: string): void {
 
 /* ------------------------------- creatures ------------------------------ */
 
+const toCreature = (row: typeof creatures.$inferSelect): CreatureRecord => ({ ...row, overlay: normalizeOverlayState(row.overlay) })
+
 export function listCreatures(db: WorldDb): CreatureRecord[] {
-  return db.select().from(creatures).orderBy(asc(creatures.name)).all()
+  return db.select().from(creatures).orderBy(asc(creatures.name)).all().map(toCreature)
 }
 
 export function getCreature(db: WorldDb, id: string): CreatureRecord | undefined {
-  return db.select().from(creatures).where(eq(creatures.id, id)).get()
+  const row = db.select().from(creatures).where(eq(creatures.id, id)).get()
+  return row && toCreature(row)
 }
 
 export function createCreature(db: WorldDb, input: CreatureCreate): CreatureRecord {
@@ -579,6 +601,7 @@ export function createCreature(db: WorldDb, input: CreatureCreate): CreatureReco
     notes: input.notes ?? null,
     tags: input.tags ?? [],
     portraitPath: null,
+    overlay: normalizeOverlayState(input.overlay),
     createdAt: now,
     updatedAt: now
   }
@@ -588,8 +611,10 @@ export function createCreature(db: WorldDb, input: CreatureCreate): CreatureReco
 }
 
 export function updateCreature(db: WorldDb, id: string, patch: CreaturePatch): CreatureRecord {
+  const clean = { ...patch }
+  if (patch.overlay !== undefined) clean.overlay = normalizeOverlayState(patch.overlay)
   db.update(creatures)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(creatures.id, id))
     .run()
   const row = getCreature(db, id)
@@ -609,7 +634,8 @@ export function duplicateCreature(db: WorldDb, id: string): CreatureRecord {
     stats: src.stats ? structuredClone(src.stats) : null,
     roleplay: structuredClone(src.roleplay),
     notes: src.notes ? structuredClone(src.notes) : null,
-    tags: [...src.tags]
+    tags: [...src.tags],
+    overlay: src.overlay ? structuredClone(src.overlay) : null
   })
 }
 
@@ -691,7 +717,7 @@ export function deleteQuest(db: WorldDb, id: string): void {
 /* ------------------------------ characters ------------------------------ */
 
 /** Characters from before Phase 15 have an empty sheet; reads always return a complete one. */
-const withSheet = (c: CharacterRecord): CharacterRecord => ({ ...c, sheet: normalizeSheet(c.sheet) })
+const withSheet = (c: CharacterRecord): CharacterRecord => ({ ...c, sheet: normalizeSheet(c.sheet), overlay: normalizeOverlayState(c.overlay) })
 
 export function listCharacters(db: WorldDb, campaignId: string): CharacterRecord[] {
   return db
@@ -743,9 +769,11 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
       normalizeSpellcasting(input.spellcasting),
       input.classes ?? '',
       input.level ?? 1,
-      spellRulesFor(getCampaign(db, campaignId)?.rules)
+      spellRulesFor(getCampaign(db, campaignId)?.rules),
+      homebrewCasters(listWikiPages(db))
     ),
     sheet: normalizeSheet(input.sheet),
+    overlay: normalizeOverlayState(input.overlay),
     id: randomUUID(),
     campaignId,
     sortOrder: count,
@@ -761,6 +789,7 @@ export function updateCharacter(db: WorldDb, id: string, patch: CharacterPatch):
   const clean = { ...patch }
   if (patch.spellcasting !== undefined) clean.spellcasting = normalizeSpellcasting(patch.spellcasting)
   if (patch.sheet !== undefined) clean.sheet = normalizeSheet(patch.sheet)
+  if (patch.overlay !== undefined) clean.overlay = normalizeOverlayState(patch.overlay)
   db.update(characters)
     .set({ ...clean, updatedAt: Date.now() })
     .where(eq(characters.id, id))
@@ -917,6 +946,7 @@ export function createLootItem(db: WorldDb, campaignId: string, input: LootItemC
   const row = {
     qty: 1,
     valueGp: 0,
+    weightLb: 0,
     ownerId: null,
     requiresAttunement: false,
     attuned: false,
@@ -1399,6 +1429,7 @@ function writeShopState(db: WorldDb, state: ShopStateRecord): ShopStateRecord {
       set: {
         attitudePct: row.attitudePct,
         buyPct: row.buyPct,
+        buyPctSet: row.buyPctSet,
         restockDays: row.restockDays,
         lastRestock: row.lastRestock,
         sold: row.sold,
@@ -1410,21 +1441,31 @@ function writeShopState(db: WorldDb, state: ShopStateRecord): ShopStateRecord {
   return row
 }
 
+/** What shops pay for the party's items by default in a campaign: the shop selling rate rule, else 50 %. */
+export function defaultBuyPct(db: WorldDb, campaignId: string): number {
+  const campaign = getCampaign(db, campaignId)
+  if (!campaign) return 50
+  return activeRules(listHouseRules(db), campaign.rules, campaign.houseRulesOff).shopRates?.sellPct ?? 50
+}
+
 /**
  * A shop's state in a campaign. `now` (in-game minutes) applies a due restock: sold counts
- * reset, items bought from the party stay.
+ * reset, items bought from the party stay. A shop whose buy rate the DM didn't set pays the
+ * campaign's default rate.
  */
 export function getShopState(db: WorldDb, campaignId: string, shopId: string, now: number | null = null): ShopStateRecord {
-  const row = db
+  const found = db
     .select()
     .from(shopStates)
     .where(and(eq(shopStates.campaignId, campaignId), eq(shopStates.shopId, shopId)))
     .get()
+  const row = found && !found.buyPctSet ? { ...found, buyPct: defaultBuyPct(db, campaignId) } : found
   const state: ShopStateRecord = row ?? {
     campaignId,
     shopId,
     attitudePct: 100,
-    buyPct: 50,
+    buyPct: defaultBuyPct(db, campaignId),
+    buyPctSet: false,
     restockDays: 0,
     lastRestock: null,
     sold: {},
@@ -1447,7 +1488,8 @@ export function updateShopState(db: WorldDb, campaignId: string, shopId: string,
   return writeShopState(db, {
     ...cur,
     ...(patch.attitudePct !== undefined ? { attitudePct: pctClamp(patch.attitudePct, 10, 500, 100) } : {}),
-    ...(patch.buyPct !== undefined ? { buyPct: pctClamp(patch.buyPct, 0, 200, 50) } : {}),
+    ...(patch.buyPct !== undefined ? { buyPct: pctClamp(patch.buyPct, 0, 200, 50), buyPctSet: true } : {}),
+    ...(patch.buyPctSet === false ? { buyPct: defaultBuyPct(db, campaignId), buyPctSet: false } : {}),
     ...(patch.restockDays !== undefined ? { restockDays: pctClamp(patch.restockDays, 0, 3650, 0) } : {}),
     lastRestock: cur.lastRestock ?? now
   })
@@ -2133,4 +2175,249 @@ export function updateHouseRule(db: WorldDb, id: string, patch: HouseRulePatch):
 
 export function deleteHouseRule(db: WorldDb, id: string): void {
   db.delete(houseRules).where(eq(houseRules.id, id)).run()
+}
+
+/* --------------------------- species adjustment overlays --------------------------- */
+
+function toOverlay(row: typeof speciesOverlays.$inferSelect): SpeciesOverlayRecord {
+  return { ...row, definition: validateOverlay(row.definition).overlay ?? row.definition }
+}
+
+export function listSpeciesOverlays(db: WorldDb): SpeciesOverlayRecord[] {
+  return db.select().from(speciesOverlays).orderBy(asc(speciesOverlays.name)).all().map(toOverlay)
+}
+
+export function getSpeciesOverlay(db: WorldDb, id: string): SpeciesOverlayRecord | undefined {
+  const row = db.select().from(speciesOverlays).where(eq(speciesOverlays.id, id)).get()
+  return row && toOverlay(row)
+}
+
+export function getSpeciesOverlayByKey(db: WorldDb, key: string): SpeciesOverlayRecord | undefined {
+  const row = db.select().from(speciesOverlays).where(eq(speciesOverlays.key, key)).get()
+  return row && toOverlay(row)
+}
+
+/** Checks a definition and throws with the problems when the format refuses it. */
+export function checkedOverlay(raw: unknown): SpeciesOverlayDefinition {
+  const r = validateOverlay(raw)
+  if (!r.overlay) throw new Error(`This overlay doesn't match ${'realmforge.species_overlay/1'}:\n${r.errors.slice(0, 12).join('\n')}`)
+  return r.overlay
+}
+
+/**
+ * Saves an overlay pack entry: replaces the world's overlay with the same id (characters keep
+ * pointing at it) or adds a new one. Returns the row and whether it replaced one.
+ */
+export function saveSpeciesOverlay(db: WorldDb, raw: unknown): { overlay: SpeciesOverlayRecord; replaced: boolean } {
+  const definition = checkedOverlay(raw)
+  const now = Date.now()
+  const existing = getSpeciesOverlayByKey(db, definition.id)
+  if (existing) {
+    db.update(speciesOverlays).set({ name: definition.name, definition, updatedAt: now }).where(eq(speciesOverlays.id, existing.id)).run()
+    return { overlay: getSpeciesOverlay(db, existing.id)!, replaced: true }
+  }
+  const row = { id: randomUUID(), worldId: requireWorldId(db), key: definition.id, name: definition.name, definition, createdAt: now, updatedAt: now }
+  db.insert(speciesOverlays).values(row).run()
+  return { overlay: getSpeciesOverlay(db, row.id)!, replaced: false }
+}
+
+/**
+ * Replaces an overlay's definition (edited JSON). Changing its id is refused while it would
+ * clash with another overlay; characters that used the old id are moved to the new one.
+ */
+export function updateSpeciesOverlay(db: WorldDb, id: string, raw: unknown): SpeciesOverlayRecord {
+  const current = getSpeciesOverlay(db, id)
+  if (!current) throw new Error('That overlay no longer exists.')
+  const definition = checkedOverlay(raw)
+  const clash = getSpeciesOverlayByKey(db, definition.id)
+  if (clash && clash.id !== id) throw new Error(`Another overlay already uses the id “${definition.id}”.`)
+  return db.transaction((tx) => {
+    tx.update(speciesOverlays).set({ key: definition.id, name: definition.name, definition, updatedAt: Date.now() }).where(eq(speciesOverlays.id, id)).run()
+    if (definition.id !== current.key) renameOverlayKey(tx as unknown as WorldDb, current.key, definition.id)
+    return getSpeciesOverlay(tx as unknown as WorldDb, id)!
+  })
+}
+
+/** Points every character and creature (and monsters in encounters) at a renamed overlay id. */
+function renameOverlayKey(db: WorldDb, from: string, to: string) {
+  for (const c of db.select().from(characters).all()) {
+    if (c.overlay?.overlayId === from) db.update(characters).set({ overlay: { ...c.overlay, overlayId: to } }).where(eq(characters.id, c.id)).run()
+  }
+  for (const c of db.select().from(creatures).all()) {
+    if (c.overlay?.overlayId === from) db.update(creatures).set({ overlay: { ...c.overlay, overlayId: to } }).where(eq(creatures.id, c.id)).run()
+  }
+  for (const e of db.select().from(encounters).all()) {
+    if (!e.combatants.some((x) => x.overlay?.overlayId === from)) continue
+    const combatants = e.combatants.map((x) => (x.overlay?.overlayId === from ? { ...x, overlay: { ...x.overlay, overlayId: to } } : x))
+    db.update(encounters).set({ combatants }).where(eq(encounters.id, e.id)).run()
+  }
+}
+
+/** Deletes an overlay. Characters keep their overlay state, so re-importing the pack brings it back. */
+export function deleteSpeciesOverlay(db: WorldDb, id: string): void {
+  db.delete(speciesOverlays).where(eq(speciesOverlays.id, id)).run()
+}
+
+/**
+ * The clock moved from `from` to `to` (minutes): runs the exhaustion clock of every character
+ * of the campaign whose overlay has one. NPC overlays are world content and are set by hand.
+ */
+export function tickOverlayClocks(db: WorldDb, campaignId: string, from: number, to: number): Required<Pick<TrackerTickResult, 'characters' | 'overlayEvents'>> {
+  const out: Required<Pick<TrackerTickResult, 'characters' | 'overlayEvents'>> = { characters: [], overlayEvents: [] }
+  if (!(to > from)) return out
+  const bearers = listCharacters(db, campaignId).filter((c) => c.overlay)
+  if (!bearers.length) return out
+  const defs = new Map(listSpeciesOverlays(db).map((o) => [o.key, o.definition]))
+  return db.transaction((tx) => {
+    const now = Date.now()
+    for (const c of bearers) {
+      const def = defs.get(c.overlay!.overlayId)
+      if (!def?.exhaustionClock) continue
+      const { state, events } = stepOverlayClock(def.exhaustionClock, c.overlay!, to - from)
+      tx.update(characters).set({ overlay: state, updatedAt: now }).where(eq(characters.id, c.id)).run()
+      out.characters.push({ ...c, overlay: state, updatedAt: now })
+      for (const e of events) {
+        out.overlayEvents.push({
+          characterId: c.id,
+          name: c.name,
+          text: `${c.name}: ${clockEventText(def.exhaustionClock.name, e, def.exhaustionClock)}`,
+          serious: e.kind === 'fatal' || e.kind === 'stasis' || e.kind === 'dying'
+        })
+      }
+    }
+    return out
+  })
+}
+
+/* ------------------------------- gathering ------------------------------- */
+
+const wholeIn = (v: unknown, min: number, max: number) => {
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min
+}
+
+export function listGatheringFinds(db: WorldDb, campaignId: string): GatheringFindRecord[] {
+  return db.select().from(gatheringFinds).where(eq(gatheringFinds.campaignId, campaignId)).orderBy(desc(gatheringFinds.foundAt), desc(gatheringFinds.createdAt)).all()
+}
+
+/** Gains for characters of this campaign only, with sane numbers. */
+function cleanGains(db: WorldDb, campaignId: string, raw: unknown): ProfessionGain[] {
+  if (!Array.isArray(raw)) return []
+  const out: ProfessionGain[] = []
+  for (const g of raw.slice(0, 40)) {
+    const r = (g && typeof g === 'object' ? g : {}) as Record<string, unknown>
+    const characterId = typeof r.characterId === 'string' ? r.characterId : ''
+    const profession = typeof r.profession === 'string' ? r.profession.trim().slice(0, 80) : ''
+    if (!characterId || !profession || getCharacter(db, characterId)?.campaignId !== campaignId) continue
+    const xp = wholeIn(r.xp, -100000000, 100000000)
+    const fieldMinutes = wholeIn(r.fieldMinutes, -100000000, 100000000)
+    if (xp || fieldMinutes) out.push({ characterId, profession, xp, fieldMinutes })
+  }
+  return out
+}
+
+/** Adds (sign 1) or takes back (sign -1) profession XP and field time on the characters' sheets. */
+function applyGains(db: WorldDb, gains: readonly ProfessionGain[], sign: 1 | -1): CharacterRecord[] {
+  const byChar = new Map<string, ProfessionGain[]>()
+  for (const g of gains) byChar.set(g.characterId, [...(byChar.get(g.characterId) ?? []), g])
+  const out: CharacterRecord[] = []
+  for (const [id, list] of byChar) {
+    const c = getCharacter(db, id)
+    if (!c) continue
+    const professions = [...c.sheet.professions]
+    for (const g of list) {
+      const i = professions.findIndex((p) => p.name.toLowerCase() === g.profession.toLowerCase())
+      if (i < 0 && sign < 0) continue
+      const p = i >= 0 ? professions[i]! : newCharacterProfession(g.profession, null)
+      const next = { ...p, xp: Math.max(0, p.xp + sign * g.xp), fieldMinutes: Math.max(0, p.fieldMinutes + sign * g.fieldMinutes) }
+      if (i >= 0) professions[i] = next
+      else professions.push(next)
+    }
+    out.push(updateCharacter(db, id, { sheet: { ...c.sheet, professions } }))
+  }
+  return out
+}
+
+/**
+ * Records a successful search and its gather in one transaction: the units go into loot (stacked
+ * onto the same item the holder already has), profession XP and field time onto the sheets.
+ */
+/** Records a find at the campaign clock as shown (the calendar start while the clock is unset). */
+export function recordGather(db: WorldDb, campaignId: string, input: GatherInput): GatherResult {
+  return db.transaction((tx) => {
+    const resource = String(input.resource ?? '').trim().slice(0, 120)
+    if (!resource) throw new Error('Name the resource')
+    const units = wholeIn(input.units, 0, 100000)
+    const character = input.characterId ? getCharacter(tx, input.characterId) : undefined
+    const characterId = character?.campaignId === campaignId ? character.id : null
+    const mapId = input.mapId && tx.select({ id: maps.id }).from(maps).where(eq(maps.id, input.mapId)).get() ? input.mapId : null
+    const out: GatherResult = { find: null as never, characters: [], loot: { upserted: [], removed: [] } }
+    let lootId: string | null = null
+    if (units > 0) {
+      const owner = input.carry ? characterId : null
+      const existing = tx
+        .select()
+        .from(lootItems)
+        .where(and(eq(lootItems.campaignId, campaignId), eq(lootItems.name, resource)))
+        .all()
+        .find((l) => l.ownerId === owner && !l.attuned)
+      const loot = existing
+        ? updateLootItem(tx, existing.id, { qty: existing.qty + units })
+        : createLootItem(tx, campaignId, { name: resource, qty: units, ownerId: owner, notes: 'Gathered' })
+      out.loot.upserted.push(loot)
+      lootId = loot.id
+    }
+    const gains = cleanGains(tx, campaignId, input.gains)
+    out.characters = applyGains(tx, gains, 1)
+    const now = Date.now()
+    const row: GatheringFindRecord = {
+      id: randomUUID(),
+      campaignId,
+      mapId,
+      zoneId: typeof input.zoneId === 'string' && input.zoneId ? input.zoneId : null,
+      areaKey: String(input.areaKey ?? 'map').slice(0, 80) || 'map',
+      resource,
+      tier: String(input.tier ?? '').slice(0, 60),
+      profession: String(input.profession ?? '').trim().slice(0, 80),
+      characterId,
+      units,
+      minutes: wholeIn(input.minutes, 0, 1000000),
+      gains,
+      lootId,
+      lootQty: lootId ? units : 0,
+      foundAt: wholeIn(campaignClock(tx, campaignId) ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      note: String(input.note ?? '').slice(0, 300),
+      createdAt: now,
+      updatedAt: now
+    }
+    tx.insert(gatheringFinds).values(row).run()
+    out.find = row
+    return out
+  })
+}
+
+/** Takes a find back: its units out of loot, its XP and field time off the sheets. The clock stays. */
+export function undoGather(db: WorldDb, campaignId: string, id: string): GatherResult {
+  return db.transaction((tx) => {
+    const find = tx.select().from(gatheringFinds).where(eq(gatheringFinds.id, id)).get()
+    if (!find || find.campaignId !== campaignId) throw new Error('That find is already gone')
+    const out: GatherResult = { find, characters: [], loot: { upserted: [], removed: [] } }
+    const loot = find.lootId ? getLootItem(tx, find.lootId) : undefined
+    if (loot && loot.campaignId === campaignId && find.lootQty > 0) {
+      const qty = loot.qty - find.lootQty
+      if (qty > 0) out.loot.upserted.push(updateLootItem(tx, loot.id, { qty }))
+      else {
+        deleteLootItem(tx, loot.id)
+        out.loot.removed.push(loot.id)
+      }
+    }
+    out.characters = applyGains(tx, find.gains, -1)
+    tx.delete(gatheringFinds).where(eq(gatheringFinds.id, id)).run()
+    return out
+  })
+}
+
+/** Profession XP or field time outside a find (study sessions, searches that found nothing). */
+export function addProfessionGains(db: WorldDb, campaignId: string, gains: ProfessionGain[]): CharacterRecord[] {
+  return db.transaction((tx) => applyGains(tx, cleanGains(tx, campaignId, gains), 1))
 }

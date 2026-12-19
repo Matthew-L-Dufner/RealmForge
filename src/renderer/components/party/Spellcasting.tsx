@@ -1,10 +1,13 @@
 import { Brain, ChevronDown, Plus, RotateCcw, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { spellLevelLabel } from '@shared/compendium'
+import { spellLevelLabel, type SrdSpell } from '@shared/compendium'
 import type { CharacterRecord } from '@shared/domain'
 import { castableLevels, hasSpellcasting, ordinal, restSpellcasting, SPELL_LEVELS, spellRulesFor, withAutoSlots, type CharacterSpell, type Spellcasting } from '@shared/spellcasting'
 import { cn } from '../../lib/utils'
-import { useParty } from '../../stores/codexStores'
+import { homebrewSpell, homebrewSpellRef } from '@shared/homebrew'
+import type { WikiPageRecord } from '@shared/domain'
+import { useParty, useWiki } from '../../stores/codexStores'
+import { characterSpellFromPage, currentHomebrewCasters, spellTarget } from '../../stores/homebrewStore'
 import { addSpellToCharacter, castCharacterSpell, characterSpellFrom, endConcentration, setSpellcasting } from '../../stores/compendiumActions'
 import { useCompendium } from '../../stores/compendiumStore'
 import { openEntity, SPELL_COLOR, useCampaignEdition } from '../../stores/entityIndex'
@@ -43,8 +46,8 @@ export function ConcentrationChip({ pc, className }: { pc: CharacterRecord; clas
   return (
     <span className={cn('flex min-w-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] text-primary', className)} title="Concentrating">
       <Brain className="size-3 shrink-0" />
-      {c.ref ? (
-        <button onClick={() => openEntity({ kind: 'compendium', id: c.ref! })} className="min-w-0 cursor-pointer truncate hover:underline">
+      {spellTarget(c.ref) ? (
+        <button onClick={() => openEntity(spellTarget(c.ref)!)} className="min-w-0 cursor-pointer truncate hover:underline">
           {c.name || 'Concentrating'}
         </button>
       ) : (
@@ -122,6 +125,10 @@ function CastMenu({ pc, spell }: { pc: CharacterRecord; spell: CharacterSpell })
   )
 }
 
+const homebrewLevelLabel = (level: number) => (level === 0 ? 'Cantrip' : `${ordinal(level)} level`)
+
+type SpellHit = { key: string; name: string; has: boolean; concentration: boolean; page?: WikiPageRecord; srd?: SrdSpell }
+
 function AddSpell({ pc }: { pc: CharacterRecord }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
@@ -130,17 +137,28 @@ function AddSpell({ pc }: { pc: CharacterRecord }) {
   useEffect(() => {
     if (!compendium) void useCompendium.getState().load(edition)
   }, [compendium, edition])
-  const hits = useMemo(() => {
+  const pages = useWiki((s) => s.items)
+  const hits = useMemo((): SpellHit[] => {
     const q = query.trim()
-    if (!q || !compendium) return []
+    if (!q) return []
     const has = new Set(pc.spellcasting.spells.map((s) => s.ref))
-    return compendium.spells
+    const lower = q.toLowerCase()
+    const rank = (a: SpellHit, b: SpellHit) => Number(!a.name.toLowerCase().startsWith(lower)) - Number(!b.name.toLowerCase().startsWith(lower)) || a.name.localeCompare(b.name)
+    // The world's homebrew spells first, then the SRD.
+    const own: SpellHit[] = pages
+      .filter((p) => p.type === 'spell' && p.title.trim() && matchesQuery(p.title, q))
+      .map((page) => ({ key: page.id, name: page.title.trim(), page, has: has.has(homebrewSpellRef(page.id)), concentration: homebrewSpell(page).concentration }))
+      .sort(rank)
+      .slice(0, 5)
+    const srd: SpellHit[] = (compendium?.spells ?? [])
       .filter((s) => matchesQuery(s.name, q))
-      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q.toLowerCase())) - Number(!b.name.toLowerCase().startsWith(q.toLowerCase())) || a.name.localeCompare(b.name))
-      .slice(0, 8)
-      .map((s) => ({ s, has: has.has(`spell:${edition}:${s.slug}`) }))
-  }, [query, compendium, pc.spellcasting.spells, edition])
-  const homebrew = query.trim() && !hits.some((h) => h.s.name.toLowerCase() === query.trim().toLowerCase())
+      .map((s) => ({ key: s.slug, name: s.name, srd: s, has: has.has(`spell:${edition}:${s.slug}`), concentration: s.concentration }))
+      .sort(rank)
+      .slice(0, 8 - own.length)
+    return [...own, ...srd]
+  }, [query, compendium, pages, pc.spellcasting.spells, edition])
+  const homebrew = query.trim() && !hits.some((h) => h.name.toLowerCase() === query.trim().toLowerCase())
+  const spellOf = (h: SpellHit): CharacterSpell => (h.page ? characterSpellFromPage(h.page) : characterSpellFrom(edition, h.srd!))
 
   const add = (spell: CharacterSpell) => {
     if (addSpellToCharacter(pc, spell)) setQuery('')
@@ -161,7 +179,7 @@ function AddSpell({ pc }: { pc: CharacterRecord }) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               const first = hits.find((h) => !h.has)
-              if (first) add(characterSpellFrom(edition, first.s))
+              if (first) add(spellOf(first))
               else if (homebrew) add({ ref: null, name: query.trim(), level: 1, prepared: true, concentration: false })
             } else if (e.key === 'Escape') setQuery('')
           }}
@@ -172,17 +190,18 @@ function AddSpell({ pc }: { pc: CharacterRecord }) {
       </div>
       {open && (hits.length > 0 || homebrew) && (
         <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-md border border-border bg-popover py-1 shadow-lg" role="listbox">
-          {hits.map(({ s, has }) => (
+          {hits.map((h) => (
             <button
-              key={s.slug}
-              disabled={has}
+              key={h.key}
+              disabled={h.has}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => add(characterSpellFrom(edition, s))}
+              onClick={() => add(spellOf(h))}
               className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent disabled:cursor-default disabled:opacity-50"
             >
-              <span className="flex-1 truncate">{s.name}</span>
-              {s.concentration && <Brain className="size-3 text-primary/70" aria-label="Concentration" />}
-              <span className="text-[11px] text-muted-foreground">{has ? 'known' : spellLevelLabel(s, edition)}</span>
+              <span className="flex-1 truncate">{h.name}</span>
+              {h.page && <span className="rounded bg-secondary px-1 text-[10px] text-muted-foreground">Homebrew</span>}
+              {h.concentration && <Brain className="size-3 text-primary/70" aria-label="Concentration" />}
+              <span className="text-[11px] text-muted-foreground">{h.has ? 'known' : h.srd ? spellLevelLabel(h.srd, edition) : homebrewLevelLabel(homebrewSpell(h.page!).level)}</span>
             </button>
           ))}
           {homebrew && (
@@ -191,7 +210,7 @@ function AddSpell({ pc }: { pc: CharacterRecord }) {
               onClick={() => add({ ref: null, name: query.trim(), level: 1, prepared: true, concentration: false })}
               className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent"
             >
-              <Plus className="size-3.5" /> Add “{query.trim()}” as a homebrew spell
+              <Plus className="size-3.5" /> Add “{query.trim()}” by name (no page)
             </button>
           )}
         </div>
@@ -236,7 +255,7 @@ export function SpellcastingEditor({ pc, compact }: { pc: CharacterRecord; compa
             Slots from class
             <Switch
               checked={sc.autoSlots}
-              onCheckedChange={(autoSlots) => set(autoSlots ? withAutoSlots({ ...sc, autoSlots }, pc.classes, pc.level, rules) : { ...sc, autoSlots })}
+              onCheckedChange={(autoSlots) => set(autoSlots ? withAutoSlots({ ...sc, autoSlots }, pc.classes, pc.level, rules, currentHomebrewCasters()) : { ...sc, autoSlots })}
               aria-label="Spell slots from class"
             />
           </label>
@@ -339,8 +358,8 @@ export function SpellcastingEditor({ pc, compact }: { pc: CharacterRecord; compa
                 ) : (
                   <span className="size-3.5" />
                 )}
-                {spell.ref ? (
-                  <button onClick={() => openEntity({ kind: 'compendium', id: spell.ref! })} className={cn('min-w-0 flex-1 cursor-pointer truncate text-left text-sm hover:text-primary', spell.level > 0 && !spell.prepared && 'text-muted-foreground')}>
+                {spellTarget(spell.ref) ? (
+                  <button onClick={() => openEntity(spellTarget(spell.ref)!)} title={spell.ref?.startsWith('wiki:') ? 'Homebrew spell: open its page' : undefined} className={cn('min-w-0 flex-1 cursor-pointer truncate text-left text-sm hover:text-primary', spell.level > 0 && !spell.prepared && 'text-muted-foreground')}>
                     {spell.name}
                   </button>
                 ) : (

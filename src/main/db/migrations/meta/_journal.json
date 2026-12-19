@@ -99,6 +99,27 @@
       "when": 1797618705185,
       "tag": "0013_phase15_house_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797686580515,
+      "tag": "0014_phase16_variant_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797692536757,
+      "tag": "0015_phase17_species_overlays",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797703437971,
+      "tag": "0016_phase18_gathering",
+      "breakpoints": true
     }
   ]
 }

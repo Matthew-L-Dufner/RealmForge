@@ -1,5 +1,6 @@
 /** Pure combat helpers (no DOM/React): encounter difficulty, initiative order and turn timers. */
 import type { Combatant, CombatCondition, EncounterRules } from '@shared/domain'
+import type { ConcentrationParams, InitiativeParams, MonsterHpMode } from '@shared/houseRules'
 import type { StatBlock } from '@shared/statblock'
 import { roll, type Rng } from './diceEngine'
 import { abilityMod, crInfo } from './dnd'
@@ -179,20 +180,39 @@ export function blankCombatant(patch: Partial<Combatant> & Pick<Combatant, 'name
   }
 }
 
-/** A monster combatant from a stat block. `rollHp` rolls the hit dice instead of using the average. */
+/** The highest a hit point formula can roll ("5d8 + 5" → 45); null if it isn't a plain formula. */
+export function maxOfFormula(formula: string): number | null {
+  const f = formula.replace(/\s+/g, '').replace(/[−–]/g, '-')
+  if (!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/i.test(f)) return null
+  let total = 0
+  for (const m of f.matchAll(/([+-]?)(\d*)d(\d+)|([+-]?)(\d+)/gi)) {
+    if (m[3]) total += (m[1] === '-' ? -1 : 1) * (m[2] ? Number(m[2]) : 1) * Number(m[3])
+    else if (m[5]) total += (m[4] === '-' ? -1 : 1) * Number(m[5])
+  }
+  return total
+}
+
+/** Starting hit points for a stat block: its average, a roll of its hit dice, or their maximum. */
+export function monsterHp(stats: Pick<StatBlock, 'hp' | 'hpFormula'>, mode: MonsterHpMode, rng?: Rng): number {
+  if (mode === 'average' || !stats.hpFormula.trim()) return stats.hp
+  if (mode === 'max') return Math.max(1, maxOfFormula(stats.hpFormula) ?? stats.hp)
+  try {
+    return Math.max(1, roll(stats.hpFormula.replace(/\s+/g, '').replace(/[−–]/g, '-'), { rng }).total)
+  } catch {
+    return stats.hp
+  }
+}
+
+/**
+ * A monster combatant from a stat block. `hp` picks average (the default), rolled or maximum
+ * hit points (`rollHp` is the older switch for rolled).
+ */
 export function combatantFromStats(
   name: string,
   stats: StatBlock,
-  opts: { refId?: string | null; rollHp?: boolean; rng?: Rng } = {}
+  opts: { refId?: string | null; rollHp?: boolean; hp?: MonsterHpMode; rng?: Rng } = {}
 ): Combatant {
-  let hp = stats.hp
-  if (opts.rollHp && stats.hpFormula.trim()) {
-    try {
-      hp = Math.max(1, roll(stats.hpFormula.replace(/\s+/g, '').replace('−', '-'), { rng: opts.rng }).total)
-    } catch {
-      hp = stats.hp
-    }
-  }
+  const hp = monsterHp(stats, opts.hp ?? (opts.rollHp ? 'rolled' : 'average'), opts.rng)
   return blankCombatant({
     kind: opts.refId ? 'creature' : 'custom',
     refId: opts.refId ?? null,
@@ -240,6 +260,60 @@ export function sortByInitiative(list: Combatant[]): Combatant[] {
 
 export function rollInitiative(bonus: number, rng?: Rng): number {
   return roll(`1d20${bonus >= 0 ? '+' : ''}${bonus}`, { rng }).total
+}
+
+/** "Goblin 3" → "goblin": copies of one creature share a type. */
+const typeKey = (c: Combatant) => (c.kind === 'creature' && c.refId ? `ref:${c.refId}` : `name:${c.name.replace(/\s+\d+$/, '').trim().toLowerCase()}`)
+const sideOf = (c: Combatant) => (c.kind === 'pc' || c.ally ? 'party' : 'enemies')
+
+/**
+ * Rolls initiative by the initiative rule. Without one (or "each creature rolls") every
+ * creature rolls its own; by type, copies of a creature share one roll (joining a roll one of
+ * them already has); by side, the party (PCs and allies) and the enemies each roll one d20,
+ * re-rolled on a tie. PCs keep what their players rolled unless `pcs` is set, except by side,
+ * where the whole party shares the roll. `all` rolls again for everyone it covers.
+ */
+export function rollInitiatives(
+  combatants: Combatant[],
+  rule: InitiativeParams | null,
+  opts: { all?: boolean; pcs?: boolean; rng?: Rng } = {}
+): { combatants: Combatant[]; rolled: number } {
+  const grouping = rule?.grouping ?? 'individual'
+  const { rng } = opts
+  const covers = (c: Combatant) => (grouping === 'side' || opts.pcs || c.kind !== 'pc') && (opts.all || c.initiative === null)
+  let rolled = 0
+  if (grouping === 'side') {
+    if (!combatants.some(covers)) return { combatants, rolled: 0 }
+    const d20 = () => roll('1d20', { rng }).total
+    let party = d20()
+    let enemies = d20()
+    for (let i = 0; i < 20 && party === enemies; i++) {
+      party = d20()
+      enemies = d20()
+    }
+    const sides = { party, enemies }
+    return {
+      combatants: combatants.map((c) => {
+        if (!covers(c)) return c
+        rolled++
+        return { ...c, initiative: sides[sideOf(c)] }
+      }),
+      rolled
+    }
+  }
+  const shared = new Map<string, number>()
+  if (grouping === 'byType' && !opts.all) for (const c of combatants) if (c.kind !== 'pc' && c.initiative !== null && !shared.has(typeKey(c))) shared.set(typeKey(c), c.initiative)
+  return {
+    combatants: combatants.map((c) => {
+      if (!covers(c)) return c
+      rolled++
+      if (grouping !== 'byType' || c.kind === 'pc') return { ...c, initiative: rollInitiative(c.initiativeBonus, rng) }
+      const key = typeKey(c)
+      if (!shared.has(key)) shared.set(key, rollInitiative(c.initiativeBonus, rng))
+      return { ...c, initiative: shared.get(key)! }
+    }),
+    rolled
+  }
 }
 
 export interface TurnState {
@@ -353,6 +427,19 @@ export function actNow(state: TurnState, id: string): TurnState & { expired: Exp
   return { round: Math.max(1, state.round), turnId: id, combatants, expired }
 }
 
+/**
+ * Initiative rule "re-roll every round": when `next` (the result of `nextTurn`) starts a new
+ * round, everyone rolls again (PCs too) and the round starts with the highest roll.
+ */
+export function rerollNewRound(prev: TurnState, next: TurnState, rule: InitiativeParams | null, rng?: Rng): TurnState {
+  if (!rule?.reroll || next.round <= prev.round || next.turnId === null) return next
+  const { combatants } = rollInitiatives(next.combatants, rule, { all: true, pcs: true, rng })
+  const order = sortByInitiative(combatants)
+  const first = order.find(active)
+  if (!first) return next
+  return { round: next.round, turnId: first.id, combatants: order.map((c) => (c.id === first.id ? startTurn(c) : c)) }
+}
+
 /** Steps back one turn (timers are not restored). */
 export function previousTurn(state: TurnState): TurnState {
   const order = sortByInitiative(state.combatants)
@@ -369,9 +456,14 @@ export function previousTurn(state: TurnState): TurnState {
   return state
 }
 
-/** Constitution save DC to keep concentration after taking damage (2024: max 30). */
-export function concentrationDc(damage: number): number {
-  return Math.min(30, Math.max(10, Math.floor(damage / 2)))
+/**
+ * Constitution save DC to keep concentration after taking damage: 10 or half the damage,
+ * whichever is higher (2024: max 30), or the concentration rule's formula.
+ */
+export function concentrationDc(damage: number, rule: ConcentrationParams | null = null): number {
+  if (!rule) return Math.min(30, Math.max(10, Math.floor(damage / 2)))
+  const dc = Math.max(rule.minimum, Math.floor(damage * rule.fraction) + rule.flat)
+  return rule.max === null ? dc : Math.min(rule.max, dc)
 }
 
 /** Enemies (not allies or PCs); `defeatedOnly` keeps only those marked defeated. */

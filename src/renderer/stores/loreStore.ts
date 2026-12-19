@@ -1,5 +1,7 @@
 import { create } from 'zustand'
-import { parseCompendiumId } from '@shared/compendium'
+import { parseCompendiumId, type SrdSpell } from '@shared/compendium'
+import { homebrewSpellAsSrd, parseHomebrewSpellRef } from '@shared/homebrew'
+import { docToPlainText } from '@shared/richtext'
 import type { LoreAlertRecord, LoreContext, LoreReactionRecord } from '@shared/domain'
 import type { CharacterSpell } from '@shared/spellcasting'
 import {
@@ -156,13 +158,18 @@ export function loreCast(caster: { id: string; name: string } | null, spell: Pic
   if (!sources.length) return
   void (async () => {
     const key = spell.ref ? parseCompendiumId(spell.ref) : null
-    let srd = null
+    let srd: SrdSpell | null = null
+    const pageId = parseHomebrewSpellRef(spell.ref)
     if (key?.type === 'spell') {
       try {
         srd = (await useCompendium.getState().load(key.edition)).spells.find((s) => s.slug === key.slug) ?? null
       } catch {
         srd = null
       }
+    } else if (pageId) {
+      // A homebrew spell: its school and damage types come from its page.
+      const page = useWiki.getState().items.find((p) => p.id === pageId)
+      srd = page ? homebrewSpellAsSrd(page, docToPlainText(page.content)) : null
     }
     await raise('cast', castMatches(reactions, sources, caster, { name: spell.name, ref: spell.ref, srd }))
   })()

@@ -4,6 +4,7 @@
  * `fromReview()` turns the rows back into a bundle, converting entries whose kind changed.
  */
 import { emptyRoleplay, type WikiType } from '@shared/domain'
+import { CASTER_LABELS, homebrewSpell, isOn, parseCasterProgression } from '@shared/homebrew'
 import { describeParams, HOUSE_RULE_META, isAutomated, type HouseRuleKind } from '@shared/houseRules'
 import {
   emptyBundle,
@@ -20,6 +21,7 @@ import {
   type BundleWikiPage,
   type ImportBundle
 } from '@shared/importBundle'
+import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
 import type { AnalysisNote } from './docAnalyzer'
 import { ATTITUDE_LABELS, TRIGGER_LABELS } from './lore'
 
@@ -29,6 +31,11 @@ export const REVIEW_KINDS = [
   'lore',
   'shop',
   'item',
+  'spell',
+  'class',
+  'subclass',
+  'species',
+  'feat',
   'npc',
   'monster',
   'quest',
@@ -39,7 +46,8 @@ export const REVIEW_KINDS = [
   'event',
   'handout',
   'reaction',
-  'houseRule'
+  'houseRule',
+  'overlay'
 ] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
@@ -49,6 +57,11 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   lore: 'Lore',
   shop: 'Shop',
   item: 'Magic item',
+  spell: 'Spell',
+  class: 'Class',
+  subclass: 'Subclass',
+  species: 'Species',
+  feat: 'Feat',
   npc: 'NPC',
   monster: 'Monster',
   quest: 'Quest',
@@ -59,11 +72,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   event: 'Calendar event',
   handout: 'Handout',
   reaction: 'Lore reaction',
-  houseRule: 'House rule'
+  houseRule: 'House rule',
+  overlay: 'Species adjustment'
 }
 
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
-const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule']
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay']
 
 const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 
@@ -101,7 +115,7 @@ export interface ReviewItem {
   fromDocument?: boolean
   /** Folder import: an earlier row (from this file) has the same kind and name, so this one starts unticked. */
   duplicateOf?: string
-  /** House rules: the world's rule this one replaces when imported (it is updated, not added). */
+  /** House rules and overlays: the world's entry this one replaces when imported (it is updated, not added). */
   updates?: string
   source: {
     wiki?: BundleWikiPage
@@ -117,6 +131,8 @@ export interface ReviewItem {
     reaction?: BundleReaction
     /** A house rule: the row's name is its title, its text the rule as written. */
     houseRule?: BundleHouseRule
+    /** A species adjustment overlay: the row's name is its name, its text the lore summary. */
+    overlay?: SpeciesOverlayDefinition
   }
 }
 
@@ -131,6 +147,8 @@ export interface ExistingNames {
   encounter?: Set<string>
   /** The world's house rules (kind and title), so an import can say which rule it updates. */
   houseRule?: { kind: HouseRuleKind; title: string }[]
+  /** The world's overlays by id (→ name), so an import can say which one it replaces. */
+  overlay?: Map<string, string>
 }
 
 /** Kinds whose rules are combined in play: an imported one is added unless a rule has the same title. */
@@ -166,6 +184,10 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...(bundle.houseRules ?? []).map((h) => {
       const updates = houseRuleUpdates(h, existing.houseRule)
       return { ...row('houseRule', h.title, h.text, false, { houseRule: h }), ...(updates ? { updates } : {}) }
+    }),
+    ...(bundle.overlays ?? []).map((o) => {
+      const updates = existing.overlay?.get(o.id)
+      return { ...row('overlay', o.name, o.loreSummary, false, { overlay: o }), ...(updates ? { updates } : {}) }
     })
   ]
 }
@@ -188,13 +210,18 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
       case 'lore':
       case 'shop':
-      case 'item': {
+      case 'item':
+      case 'spell':
+      case 'class':
+      case 'subclass':
+      case 'species':
+      case 'feat': {
         const type: WikiType = it.kind
         out.wiki.push({
           title,
@@ -215,7 +242,8 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
           roleplay: creature?.roleplay ?? emptyRoleplay(),
           stats: creature?.stats ?? null,
           notes: it.text,
-          tags: creature?.tags ?? wiki?.tags ?? []
+          tags: creature?.tags ?? wiki?.tags ?? [],
+          ...(creature?.overlay ? { overlay: creature.overlay } : {})
         })
         break
       case 'quest':
@@ -257,6 +285,9 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'houseRule':
         if (houseRule) out.houseRules.push({ ...houseRule, title, text: it.text })
         break
+      case 'overlay':
+        if (overlay) out.overlays.push({ ...overlay, name: title, loreSummary: it.text.trim() || overlay.loreSummary })
+        break
     }
   }
   return out
@@ -267,7 +298,7 @@ export function reviewSummary(it: ReviewItem): string {
   const { creature, quest, table, map, wiki } = it.source
   if ((it.kind === 'npc' || it.kind === 'monster') && creature?.stats) {
     const s = creature.stats
-    return `CR ${s.cr} · AC ${s.ac} · HP ${s.hp} · ${s.actions.length} action${s.actions.length === 1 ? '' : 's'}`
+    return `CR ${s.cr} · AC ${s.ac} · HP ${s.hp} · ${s.actions.length} action${s.actions.length === 1 ? '' : 's'}${creature.overlay ? ` · overlay ${creature.overlay.overlayId}` : ''}`
   }
   if (it.kind === 'npc' && creature?.roleplay.role) return creature.roleplay.role
   if (it.kind === 'quest' && quest) return [quest.giver && `from ${quest.giver}`, quest.stages.length && `${quest.stages.length} stage${quest.stages.length === 1 ? '' : 's'}`, quest.xp && `${quest.xp} XP`].filter(Boolean).join(' · ')
@@ -275,7 +306,7 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'map' && map) return `${map.pins.length} pins · ${map.zones.length} zones`
   const { character, encounter, event, handout } = it.source
   if (it.kind === 'pc' && character) {
-    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.spells.length > 0 && `${character.spells.length} spell${character.spells.length === 1 ? '' : 's'}`, character.player && `played by ${character.player}`]
+    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.spells.length > 0 && `${character.spells.length} spell${character.spells.length === 1 ? '' : 's'}`, character.player && `played by ${character.player}`, character.overlay && `overlay ${character.overlay.overlayId}`]
       .filter(Boolean)
       .join(' · ')
   }
@@ -291,8 +322,23 @@ export function reviewSummary(it: ReviewItem): string {
     if (!isAutomated(h.kind)) return h.params && (h.params as { pending?: boolean }).pending ? 'Pending · reference only' : 'Reference only'
     return [meta.label, describeParams(h.kind, h.params), h.editions.length < 3 && h.editions.join(', ')].filter(Boolean).join(' · ')
   }
+  if (it.kind === 'overlay' && it.source.overlay) {
+    const o = it.source.overlay
+    return [o.category, `fork at level ${o.forkLevel}`, o.variants.length && `${o.variants.length} variant${o.variants.length === 1 ? '' : 's'}`, o.exhaustionClock && o.exhaustionClock.name, `id ${o.id}`].filter(Boolean).join(' · ')
+  }
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')
+  const f = wiki?.type === it.kind ? wiki.fields : null
+  if (it.kind === 'spell' && f) {
+    const s = homebrewSpell({ id: '', title: it.name, data: { fields: f } })
+    return [s.level === 0 ? 'Cantrip' : `Level ${s.level}`, s.school, s.concentration && 'concentration', s.ritual && 'ritual', s.classes.join(', ')].filter(Boolean).join(' · ')
+  }
+  if ((it.kind === 'class' || it.kind === 'subclass') && f) {
+    const caster = f.caster ? CASTER_LABELS[parseCasterProgression(f.caster)] : ''
+    return [it.kind === 'subclass' && f.className && `${f.className} subclass`, f.hitDie && `hit die ${f.hitDie}`, caster && caster !== 'None' && caster].filter(Boolean).join(' · ') || firstLine(it.text)
+  }
+  if (it.kind === 'species' && f && (f.size || f.speed)) return [f.size, f.speed && `speed ${f.speed}`, f.darkvision && `darkvision ${f.darkvision}`].filter(Boolean).join(' · ')
+  if (it.kind === 'feat' && f && (f.category || f.prerequisite)) return [f.category, f.prerequisite && `needs ${f.prerequisite}`, isOn(f.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
   return firstLine(it.text)
 }

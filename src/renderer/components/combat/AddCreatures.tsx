@@ -10,10 +10,11 @@ import { useCreatures } from '../../stores/codexStores'
 import { monsterSrdForRules, useSrd, type SrdEdition } from '../../stores/srdStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { Button } from '../ui/button'
-import { Input } from '../ui/input'
+import { Input, NativeSelect } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { renameDeep } from '../../lib/houseRules'
-import { currentRules } from '../../stores/houseRulesStore'
+import { currentRules, useActiveRules } from '../../stores/houseRulesStore'
+import { MONSTER_HP_LABELS, MONSTER_HP_MODES, type MonsterHpMode } from '@shared/houseRules'
 
 type Source = 'world' | SrdEdition
 
@@ -32,7 +33,8 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
   const [source, setSource] = useState<Source>('world')
   const [query, setQuery] = useState('')
   const [count, setCount] = useState(1)
-  const [rollHp, setRollHp] = useState(false)
+  const hpRule = useActiveRules().monsterHp
+  const [hpMode, setHpMode] = useState<MonsterHpMode>(hpRule?.mode ?? 'average')
   const creatures = useCreatures((s) => s.items)
   const srdDefault = monsterSrdForRules(useActiveCampaign()?.rules)
   const srd = useSrd((s) => (source === 'world' ? undefined : s.monsters[source]))
@@ -41,6 +43,11 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
   useEffect(() => {
     if (open && source !== 'world') void load(source)
   }, [open, source, load])
+
+  // Each time it opens, hit points start from the monster hit points rule (average without it).
+  useEffect(() => {
+    if (open) setHpMode(hpRule?.mode ?? 'average')
+  }, [open, hpRule?.mode])
 
   const options = useMemo<Option[]>(() => {
     const all: Option[] =
@@ -53,11 +60,14 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
   const add = (o: Option) => {
     const n = Math.max(1, Math.min(30, count))
     const names = copyNames(o.name, n, existingNames)
-    const list = names.map((name) =>
-      o.stats
-        ? { ...combatantFromStats(name, o.refId ? o.stats : renameDeep(o.stats, currentRules().terms), { refId: o.refId, rollHp }), kind: o.refId ? ('creature' as const) : ('custom' as const) }
+    // Each copy carries its own species adjustment state (resource points, exposure, suppressions).
+    const overlay = o.refId ? (creatures.find((c) => c.id === o.refId)?.overlay ?? null) : null
+    const list = names.map((name) => {
+      const made = o.stats
+        ? { ...combatantFromStats(name, o.refId ? o.stats : renameDeep(o.stats, currentRules().terms), { refId: o.refId, hp: hpMode }), kind: o.refId ? ('creature' as const) : ('custom' as const) }
         : blankCombatant({ name, kind: 'creature', refId: o.refId })
-    )
+      return overlay ? { ...made, overlay: structuredClone(overlay) } : made
+    })
     onAdd(list)
     setOpen(false)
     setQuery('')
@@ -108,9 +118,15 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
             How many
             <Input type="number" min={1} max={30} value={count} onChange={(e) => setCount(Number(e.target.value) || 1)} className="h-7 w-14 text-center" aria-label="How many" />
           </label>
-          <label className="flex cursor-pointer items-center gap-1.5">
-            <input type="checkbox" checked={rollHp} onChange={(e) => setRollHp(e.target.checked)} className="accent-primary" />
-            Roll HP
+          <label className="flex items-center gap-1.5" title={hpRule ? 'Monster hit points house rule' : undefined}>
+            HP
+            <NativeSelect value={hpMode} onChange={(e) => setHpMode(e.target.value as MonsterHpMode)} className="h-7 w-28 text-xs" aria-label="Hit points">
+              {MONSTER_HP_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {MONSTER_HP_LABELS[m]}
+                </option>
+              ))}
+            </NativeSelect>
           </label>
         </div>
         <div className="max-h-72 overflow-y-auto p-1">

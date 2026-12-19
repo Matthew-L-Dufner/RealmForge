@@ -136,6 +136,15 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('houseRules:update', id, patch),
     delete: (id) => invoke('houseRules:delete', id)
   },
+  overlays: {
+    list: () => invoke('overlays:list'),
+    update: (id, definition) => invoke('overlays:update', id, definition),
+    delete: (id) => invoke('overlays:delete', id),
+    import: (definitions) => invoke('overlays:import', definitions),
+    openPack: () => invoke('overlays:openPack'),
+    exportPack: (id) => invoke('overlays:exportPack', id),
+    saveSchema: () => invoke('overlays:saveSchema')
+  },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),
     create: (input) => invoke('calendarEvents:create', input),
@@ -229,6 +238,12 @@ const api: RealmForgeApi = {
     buy: (input) => invoke('shops:buy', input),
     sell: (input) => invoke('shops:sell', input),
     undo: (id) => invoke('shops:undo', id)
+  },
+  gathering: {
+    list: () => invoke('gathering:list'),
+    record: (input) => invoke('gathering:record', input),
+    undo: (id) => invoke('gathering:undo', id),
+    gain: (gains) => invoke('gathering:gain', gains)
   },
   xp: {
     list: () => invoke('xp:list'),

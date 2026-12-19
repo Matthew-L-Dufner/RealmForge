@@ -3,9 +3,11 @@
  * Keep this file free of Node/DOM imports so every process can use it.
  */
 
+import type { CharacterOverlayState } from './speciesOverlay'
 import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { Spellcasting } from './spellcasting'
 import type { PcSheet } from './pcSheet'
+import type { ZoneResource } from './professions'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
@@ -267,6 +269,8 @@ export interface ZoneRecord {
   playerVisible: boolean
   randomTableId: string | null
   notes: string
+  /** Resources gathered here (a resource zone); empty for plain encounter zones. */
+  resources: ZoneResource[]
   /** null = shared by every campaign in the world. */
   campaignId: string | null
   createdAt: number
@@ -274,15 +278,16 @@ export interface ZoneRecord {
 }
 
 export type ZoneCreate = Pick<ZoneRecord, 'mapId' | 'points'> &
-  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'campaignId'>>
+  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId'>>
 
 export type ZonePatch = Partial<
-  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'campaignId'>
+  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId'>
 >
 
 /* ------------------------------ World Wiki ------------------------------ */
 
-export const WIKI_TYPES = ['location', 'faction', 'lore', 'shop', 'item'] as const
+/** World pages (location … item) and homebrew rules entries (spell … feat, see `shared/homebrew.ts`). */
+export const WIKI_TYPES = ['location', 'faction', 'lore', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat'] as const
 export type WikiType = (typeof WIKI_TYPES)[number]
 
 export interface ShopItem {
@@ -374,14 +379,16 @@ export interface CreatureRecord {
   notes: RichDoc
   tags: string[]
   portraitPath: string | null
+  /** Species adjustment overlay (with the creature's total level in `level`); null = none. */
+  overlay: CharacterOverlayState | null
   createdAt: number
   updatedAt: number
 }
 
 export type CreatureCreate = Pick<CreatureRecord, 'kind' | 'name'> &
-  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags'>>
+  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'overlay'>>
 export type CreaturePatch = Partial<
-  Pick<CreatureRecord, 'kind' | 'name' | 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'portraitPath'>
+  Pick<CreatureRecord, 'kind' | 'name' | 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'portraitPath' | 'overlay'>
 >
 
 /* -------------------------------- Quests -------------------------------- */
@@ -463,6 +470,8 @@ export interface CharacterRecord {
   spellcasting: Spellcasting
   /** Languages, saves, armor, attacks, scaling features, renown and death saves (house rules). */
   sheet: PcSheet
+  /** Species adjustment overlay; null = none. */
+  overlay: CharacterOverlayState | null
   sortOrder: number
   createdAt: number
   updatedAt: number
@@ -498,6 +507,8 @@ export interface LootItemRecord {
   qty: number
   /** Value of one item in gp. */
   valueGp: number
+  /** Weight of one item in pounds (0 = not tracked). */
+  weightLb: number
   /** Character carrying it; null = party stash. */
   ownerId: string | null
   requiresAttunement: boolean
@@ -510,7 +521,7 @@ export interface LootItemRecord {
   updatedAt: number
 }
 
-type LootEditable = 'name' | 'qty' | 'valueGp' | 'ownerId' | 'requiresAttunement' | 'attuned' | 'wikiId' | 'notes' | 'sortOrder'
+type LootEditable = 'name' | 'qty' | 'valueGp' | 'weightLb' | 'ownerId' | 'requiresAttunement' | 'attuned' | 'wikiId' | 'notes' | 'sortOrder'
 export type LootItemCreate = Pick<LootItemRecord, 'name'> & Partial<Pick<LootItemRecord, LootEditable>>
 export type LootItemPatch = Partial<Pick<LootItemRecord, LootEditable>>
 
@@ -609,6 +620,10 @@ export interface Combatant {
   delayed?: boolean
   /** Acting after a delay: the turn order continues after this combatant. */
   resumeAfter?: string | null
+  /** A monster's own species adjustment overlay (PCs use the character's). */
+  overlay?: CharacterOverlayState | null
+  /** Its temp HP came from a grant that doesn't stack (temp HP stacking rule; PCs keep it on the sheet). */
+  tempLock?: boolean
 }
 
 /** Campaign content: an encounter, planned in the builder and run in the initiative tracker. */
@@ -905,6 +920,8 @@ export interface ShopStateRecord {
   attitudePct: number
   /** Percent of an item's value the shop pays when buying from the party. */
   buyPct: number
+  /** The DM set `buyPct` for this shop; otherwise it is the campaign's default (shop selling rate rule). */
+  buyPctSet: boolean
   /** Restock every N in-game days; 0 = never. */
   restockDays: number
   /** In-game minutes of the last restock; null = not tracked yet. */
@@ -916,7 +933,7 @@ export interface ShopStateRecord {
   updatedAt: number
 }
 
-export type ShopStatePatch = Partial<Pick<ShopStateRecord, 'attitudePct' | 'buyPct' | 'restockDays'>>
+export type ShopStatePatch = Partial<Pick<ShopStateRecord, 'attitudePct' | 'buyPct' | 'buyPctSet' | 'restockDays'>>
 
 export const TRADE_KINDS = ['buy', 'sell'] as const
 export type TradeKind = (typeof TRADE_KINDS)[number]
@@ -972,6 +989,68 @@ export interface ShopTradeResult {
   characters: CharacterRecord[]
   /** New party stash when it changed. */
   stashCoins: Coins | null
+  loot: { upserted: LootItemRecord[]; removed: string[] }
+}
+
+/* ------------------------- Gathering (Phase 18) ------------------------- */
+
+/** Profession XP and field time a gather or study gave a character (undo takes it back). */
+export interface ProfessionGain {
+  characterId: string
+  profession: string
+  xp: number
+  fieldMinutes: number
+}
+
+/** Campaign content: one successful search and what it gathered. Earlier finds raise the DC. */
+export interface GatheringFindRecord {
+  id: string
+  campaignId: string
+  /** The map the party token was on (null = no map). */
+  mapId: string | null
+  /** The resource zone it came from, if any. */
+  zoneId: string | null
+  /** The area finds count in: a grid cell (`hex:r,c`, `sq:c,r`), `zone:<id>` or `map`. */
+  areaKey: string
+  resource: string
+  /** Tier id of the gathering rule. */
+  tier: string
+  profession: string
+  characterId: string | null
+  units: number
+  minutes: number
+  gains: ProfessionGain[]
+  /** The loot row the units went to, and how many (undo removes them). */
+  lootId: string | null
+  lootQty: number
+  /** In-game time of the find (minutes since year 0). */
+  foundAt: number
+  note: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface GatherInput {
+  mapId: string | null
+  zoneId: string | null
+  areaKey: string
+  resource: string
+  tier: string
+  profession: string
+  characterId: string | null
+  units: number
+  minutes: number
+  gains: ProfessionGain[]
+  /** Who carries the units: the gatherer (true) or the party stash. */
+  carry: boolean
+  note: string
+}
+
+export interface GatherResult {
+  /** The find written, or removed by an undo. */
+  find: GatheringFindRecord
+  /** Characters whose professions changed. */
+  characters: CharacterRecord[]
   loot: { upserted: LootItemRecord[]; removed: string[] }
 }
 
@@ -1098,6 +1177,18 @@ export interface TrackerTickResult {
   fired: FiredStep[]
   /** Tracker ids now fleeing. */
   fleeing: string[]
+  /** Characters whose species adjustment clock moved. */
+  characters?: CharacterRecord[]
+  /** What the clocks did, in words, per character. */
+  overlayEvents?: OverlayTickEvent[]
+}
+
+export interface OverlayTickEvent {
+  characterId: string
+  name: string
+  text: string
+  /** The outcome turned fatal, or stasis began. */
+  serious: boolean
 }
 
 /* ----------------------------- timeline ----------------------------- */
@@ -1134,6 +1225,7 @@ export interface CampaignSnapshot {
   zones: ZoneRecord[]
   links: SnapshotLink[]
   knowledge: KnowledgeRecord[]
+  finds: GatheringFindRecord[]
 }
 
 /** The campaign shown as it was at `time` (read-only) while the real clock stays at `presentTime`. */

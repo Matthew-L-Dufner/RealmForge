@@ -4,9 +4,12 @@
  * characters, imports, past-view snapshots) and the renderer (party cards, the character editor).
  */
 
+import type { WikiPageRecord } from './domain'
+import { homebrewSpell, mentionsName, parseHomebrewSpellRef, type CasterProgression, type HomebrewCaster } from './homebrew'
+
 /** One spell on a character's list. */
 export interface CharacterSpell {
-  /** Compendium id ("spell:5.2:fireball"), or null for a homebrew spell typed by name. */
+  /** Compendium id ("spell:5.2:fireball"), "wiki:<page id>" for a homebrew library spell, or null for one typed by name. */
   ref: string | null
   name: string
   /** 0 = cantrip. */
@@ -115,7 +118,7 @@ const FULL_CASTER: number[][] = [
   [4, 3, 3, 3, 3, 2, 2, 1, 1]
 ]
 
-type Progression = 'full' | 'half' | 'halfUp' | 'third' | 'pact' | 'none'
+type Progression = CasterProgression
 
 const CLASS_PROGRESSION: Record<string, Progression> = {
   bard: 'full',
@@ -142,19 +145,30 @@ export interface ClassLevel {
   progression: Progression
 }
 
-/** "Wizard 5 / Fighter (Eldritch Knight) 3" → classes with levels and spellcasting progression. */
-export function parseClasses(classes: string, totalLevel: number): ClassLevel[] {
+const named = mentionsName
+
+/**
+ * "Wizard 5 / Fighter (Eldritch Knight) 3" → classes with levels and spellcasting progression.
+ * `homebrew` adds the world's classes (matched first, so a homebrew class may replace an SRD one)
+ * and subclasses that cast (a homebrew subclass named in the part sets the progression).
+ */
+export function parseClasses(classes: string, totalLevel: number, homebrew: HomebrewCaster[] = []): ClassLevel[] {
   const parts = classes
     .split(/[/,;+&]|\band\b/i)
     .map((p) => p.trim())
     .filter(Boolean)
+  const hbClasses = homebrew.filter((h) => h.kind === 'class').sort((a, b) => b.name.length - a.name.length)
+  const hbSubclasses = homebrew.filter((h) => h.kind === 'subclass').sort((a, b) => b.name.length - a.name.length)
   const out: ClassLevel[] = []
   for (const part of parts) {
-    const key = Object.keys(CLASS_PROGRESSION).find((k) => new RegExp(`\\b${k}\\b`, 'i').test(part))
+    const hb = hbClasses.find((h) => named(h.name, part))
+    const key = hb ? hb.name.toLowerCase() : Object.keys(CLASS_PROGRESSION).find((k) => new RegExp(`\\b${k}\\b`, 'i').test(part))
     if (!key) continue
     const lvl = /\b(\d{1,2})\b/.exec(part)
-    let progression = CLASS_PROGRESSION[key]!
-    if ((key === 'fighter' || key === 'rogue') && THIRD_CASTERS.test(part)) progression = 'third'
+    let progression = hb ? hb.progression : CLASS_PROGRESSION[key]!
+    if (!hb && (key === 'fighter' || key === 'rogue') && THIRD_CASTERS.test(part)) progression = 'third'
+    const sub = hbSubclasses.find((h) => h.progression !== 'none' && named(h.name, part) && (!h.className || named(h.className, part)))
+    if (sub && progression === 'none') progression = sub.progression
     out.push({ name: key, level: lvl ? Number(lvl[1]) : 0, progression })
   }
   // "Wizard" with no level: the character's level.
@@ -204,9 +218,14 @@ function multiclassShare(c: ClassLevel, rules: SpellRules): number {
 }
 
 /** Spell slots (levels 1–9) and pact slots for a class string such as "Cleric 3 / Paladin 4". */
-export function slotsForClasses(classes: string, totalLevel: number, rules: SpellRules): { slots: number[]; pact: { level: number; max: number } | null } {
+export function slotsForClasses(
+  classes: string,
+  totalLevel: number,
+  rules: SpellRules,
+  homebrew: HomebrewCaster[] = []
+): { slots: number[]; pact: { level: number; max: number } | null } {
   if (rules === '3.5e') return { slots: Array(9).fill(0), pact: null }
-  const parsed = parseClasses(classes, totalLevel)
+  const parsed = parseClasses(classes, totalLevel, homebrew)
   const casters = parsed.filter((c) => c.progression !== 'none' && c.progression !== 'pact')
   const casterLevel =
     casters.length === 1 ? singleClassCasterLevel(casters[0]!, rules) : casters.reduce((sum, c) => sum + multiclassShare(c, rules), 0)
@@ -217,10 +236,10 @@ export function slotsForClasses(classes: string, totalLevel: number, rules: Spel
 }
 
 /** Applies the class-based slots when `autoSlots` is on, keeping spent slots within the new maximums. */
-export function withAutoSlots(sc: Spellcasting, classes: string, level: number, rules: SpellRules): Spellcasting {
+export function withAutoSlots(sc: Spellcasting, classes: string, level: number, rules: SpellRules, homebrew: HomebrewCaster[] = []): Spellcasting {
   // 3.5e spells per day depend on bonus spells and separate class pools: the DM sets them by hand.
   if (!sc.autoSlots || rules === '3.5e') return sc
-  const { slots, pact } = slotsForClasses(classes, level, rules)
+  const { slots, pact } = slotsForClasses(classes, level, rules, homebrew)
   const same = slots.every((n, i) => n === sc.slots[i]) && (pact?.max ?? 0) === (sc.pact?.max ?? 0) && (pact?.level ?? 0) === (sc.pact?.level ?? 0)
   if (same) return sc
   return {
@@ -229,6 +248,29 @@ export function withAutoSlots(sc: Spellcasting, classes: string, level: number, 
     used: sc.used.map((u, i) => Math.min(u, slots[i]!)),
     pact: pact ? { ...pact, used: Math.min(sc.pact?.used ?? 0, pact.max) } : null
   }
+}
+
+/**
+ * Keeps a character's homebrew library spells ("wiki:<id>" refs) in step with their pages: name,
+ * level and concentration as the page has them now. Spells whose page is gone stay as they are.
+ */
+export function withHomebrewSpells(sc: Spellcasting, pages: Pick<WikiPageRecord, 'id' | 'type' | 'title' | 'data'>[]): Spellcasting {
+  let changed = false
+  const spells = sc.spells.map((s) => {
+    const id = parseHomebrewSpellRef(s.ref)
+    const page = id ? pages.find((p) => p.id === id && p.type === 'spell') : undefined
+    if (!page) return s
+    const hb = homebrewSpell(page)
+    if (hb.name === s.name && hb.level === s.level && hb.concentration === s.concentration) return s
+    changed = true
+    return { ...s, name: hb.name, level: hb.level, concentration: hb.concentration }
+  })
+  const c = sc.concentration
+  const cid = c ? parseHomebrewSpellRef(c.ref) : null
+  const cpage = cid ? pages.find((p) => p.id === cid && p.type === 'spell') : undefined
+  const concentration = c && cpage && cpage.title.trim() && cpage.title.trim() !== c.name ? { ...c, name: cpage.title.trim() } : c
+  if (!changed && concentration === c) return sc
+  return { ...sc, spells: changed ? spells.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name)) : sc.spells, concentration }
 }
 
 /* -------------------------------- casting -------------------------------- */

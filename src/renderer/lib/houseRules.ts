@@ -5,11 +5,11 @@
  * Perception in dim light and turn reminders.
  */
 import type { CharacterRecord, CombatCondition, Combatant, GameRules, WikiPageRecord } from '@shared/domain'
-import type { ActiveRules, Enchantment, TermPair } from '@shared/houseRules'
+import { CRIT_MODE_LABELS, type ActiveRules, type CritHealingParams, type CritMode, type Enchantment, type TempHpParams, type TermPair } from '@shared/houseRules'
 import { emptyDeathSaves, type ArmorKind, type DeathSaves, type PcArmor, type PcAttack, type PcSheet, type ScalingFeature } from '@shared/pcSheet'
 import type { AbilityKey, StatBlock } from '@shared/statblock'
 import { roll, type Rng, type RollMode } from './diceEngine'
-import { abilityMod, applyHpChange, crValue } from './dnd'
+import { abilityMod, applyHpChange, crValue, type HpNext, type HpRuleOptions } from './dnd'
 
 export type Pc = Pick<CharacterRecord, 'level' | 'abilities' | 'sheet' | 'classes' | 'senses' | 'passivePerception'>
 
@@ -20,12 +20,71 @@ export function proficiencyBonus(level: number): number {
 
 /* --------------------------------- HP ------------------------------------ */
 
+/** The HP math options of the house rules in effect (temp HP stacking, critical shatter). */
+export function hpRuleOptions(rules: Pick<ActiveRules, 'tempHp' | 'critShatter'>): HpRuleOptions {
+  return { tempStack: rules.tempHp ? { cap: rules.tempHp.cap, lockNonStacking: rules.tempHp.lockNonStacking } : null, shatter: rules.critShatter }
+}
+
 /**
  * New temporary hit points: without stacking the larger amount wins; with the house rule they
- * add up to the cap (a single larger grant still applies, but nothing stacks past the cap).
+ * add up to the cap (a single larger grant still applies, but nothing stacks past the cap; a
+ * null cap stacks without limit).
  */
-export function stackTempHp(current: number, amount: number, cap: number | null): number {
-  return applyHpChange({ hpCurrent: 1, hpMax: 1, hpTemp: current }, { kind: 'temp', amount }, { tempCap: cap }).hpTemp
+export function stackTempHp(current: number, amount: number, rule: Pick<TempHpParams, 'cap'> | null): number {
+  return applyHpChange({ hpCurrent: 1, hpMax: 1, hpTemp: current }, { kind: 'temp', amount }, { tempStack: rule ? { cap: rule.cap, lockNonStacking: false } : null }).hpTemp
+}
+
+/* ---------------------------- critical healing --------------------------- */
+
+/**
+ * Lowest natural d20 roll that makes this healer's healing critical: the rule's threshold, or
+ * the character's own expanded range (the sheet's crit range, or a weapon's threat range with
+ * Keen) when the rule lets threat ranges count. A creature without a sheet uses the threshold.
+ */
+export function critHealThreshold(healer: { sheet: PcSheet } | null | undefined, rules: ActiveRules): number {
+  const p = rules.critHealing
+  const base = p?.threshold ?? 20
+  if (!p || !healer || !p.threatRanges) return base
+  let t = Math.min(base, healer.sheet.critRange)
+  for (const a of healer.sheet.attacks) t = Math.min(t, threatRange(a.critRange, keenSteps(a, rules), rules.keenFloor))
+  return Math.max(2, t)
+}
+
+export interface CritHealCheck {
+  /** The d20s rolled (two with advantage). */
+  d20s: number[]
+  /** The roll that counts. */
+  natural: number
+  threshold: number
+  crit: boolean
+  multiplier: number
+  base: number
+  /** Healing done: the base, multiplied on a critical heal. */
+  total: number
+}
+
+/**
+ * The critical healing check: a d20 (the higher of two with advantage) at or above the threshold
+ * multiplies the healing. It never makes healing fail: a natural 1 still heals the base amount.
+ * `d20s` are rolls entered by hand (one, or two with advantage); missing ones are rolled.
+ */
+export function rollCritHeal(input: { base: number; rule: Pick<CritHealingParams, 'multiplier'>; threshold: number; advantage?: boolean; d20s?: number[]; rng?: Rng }): CritHealCheck {
+  const count = input.advantage ? 2 : 1
+  const given = (input.d20s ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= 20).slice(0, count)
+  const d20s = [...given]
+  while (d20s.length < count) d20s.push(roll('1d20', { rng: input.rng }).total)
+  const natural = Math.max(...d20s)
+  const threshold = Math.max(2, Math.min(20, input.threshold))
+  const base = Math.max(0, input.base)
+  const crit = natural >= threshold
+  const multiplier = input.rule.multiplier
+  return { d20s, natural, threshold, crit, multiplier, base, total: crit ? base * multiplier : base }
+}
+
+/** "d20 19 (4, 19) ≥ 18: critical heal ×2" for toasts and the session log. */
+export function critHealText(c: CritHealCheck): string {
+  const dice = c.d20s.length > 1 ? ` (${c.d20s.join(', ')})` : ''
+  return c.crit ? `d20 ${c.natural}${dice}: critical heal ×${c.multiplier}` : `d20 ${c.natural}${dice}: no critical (needs ${c.threshold}${c.threshold < 20 ? '–20' : ''})`
 }
 
 /* ------------------------------ trait save DC ---------------------------- */
@@ -232,7 +291,7 @@ export function damageBonus(pc: Pick<Pc, 'abilities'>, attack: PcAttack): number
   return abilityMod(pc.abilities[attack.ability]) + attack.bonus
 }
 
-interface DiceParts {
+export interface DiceParts {
   count: number
   sides: number
   flat: number
@@ -291,6 +350,34 @@ const d20 = (rng: Rng | undefined, mode: RollMode = 'normal') => {
 const rollExpr = (expr: string, rng?: Rng) => (expr === '0' ? 0 : Math.max(0, roll(expr, { rng }).total))
 
 /**
+ * Damage dice of a critical hit (5e) by the critical hit rule: the dice rolled twice (the
+ * standard), the maximum of the dice plus a roll, or the whole total doubled.
+ */
+export function critDamageRoll(parts: DiceParts, mode: CritMode, rng?: Rng): { expr: string; total: number } {
+  const plain = diceExpr(parts.count, parts.sides, parts.flat)
+  if (parts.count <= 0) return { expr: plain, total: rollExpr(plain, rng) }
+  switch (mode) {
+    case 'maxPlusRoll': {
+      const max = parts.count * parts.sides
+      return { expr: `${plain}+${max}`, total: rollExpr(plain, rng) + max }
+    }
+    case 'doubleTotal':
+      return { expr: `2×(${plain})`, total: 2 * rollExpr(plain, rng) }
+    default: {
+      const expr = diceExpr(parts.count * 2, parts.sides, parts.flat)
+      return { expr, total: rollExpr(expr, rng) }
+    }
+  }
+}
+
+/** Advantage and disadvantage cancel out. */
+export function combineModes(a: RollMode, b: RollMode): RollMode {
+  if (a === 'normal') return b
+  if (b === 'normal' || a === b) return a
+  return 'normal'
+}
+
+/**
  * Rolls an attack with the house rules: Keen threat ranges, masterwork, adamantine against
  * constructs, sharpness and bleeding on critical hits, concussive damage on hits and near
  * misses. 5e: a threat is a critical hit (dice doubled); 3.5e: a threat is confirmed with a
@@ -303,14 +390,26 @@ export function resolveAttack(input: {
   rules: ActiveRules
   target: AttackTarget
   mode?: RollMode
+  /** An ally flanks the target (the flanking rule gives advantage or a bonus). */
+  flanking?: boolean
   rng?: Rng
 }): AttackOutcome {
   const { pc, attack, edition, rules, target, rng } = input
   const notes: string[] = []
-  const toHit = attackBonus(pc, attack, edition, rules).total
+  let toHit = attackBonus(pc, attack, edition, rules).total
+  let mode: RollMode = input.mode ?? 'normal'
+  if (input.flanking && rules.flanking) {
+    if (rules.flanking.mode === 'advantage') {
+      mode = combineModes(mode, 'advantage')
+      notes.push('Flanking: advantage')
+    } else if (rules.flanking.bonus) {
+      toHit += rules.flanking.bonus
+      notes.push(`Flanking: +${rules.flanking.bonus} to hit`)
+    }
+  }
   const range = threatRange(attack.critRange, keenSteps(attack, rules), rules.keenFloor)
   if (range < attack.critRange) notes.push(`Keen: threat range ${range}–20`)
-  const natural = d20(rng, input.mode)
+  const natural = d20(rng, mode)
   const total = natural + toHit
   const hit = natural !== 1 && (natural === 20 || total >= target.ac || (edition !== '3.5e' && natural >= range))
   let threat = hit && natural >= range
@@ -341,20 +440,30 @@ export function resolveAttack(input: {
   if (hit) {
     const base = parseDamage(attack.damage)
     const mod = damageBonus(pc, attack) + base.flat
-    let expr: string
     if (crit && edition === '3.5e') {
       const mult = Math.max(2, attack.critMult)
-      expr = diceExpr(base.count * mult, base.sides, mod * mult)
-    } else expr = diceExpr(crit ? base.count * 2 : base.count, base.sides, mod)
-    damage.push({ label: attack.name, expr, total: rollExpr(expr, rng), type })
+      const expr = diceExpr(base.count * mult, base.sides, mod * mult)
+      damage.push({ label: attack.name, expr, total: rollExpr(expr, rng), type })
+    } else if (crit) {
+      const mode = rules.critDamage?.mode ?? 'doubleDice'
+      if (mode !== 'doubleDice') notes.push(`Critical hit: ${CRIT_MODE_LABELS[mode].toLowerCase()}`)
+      damage.push({ label: attack.name, ...critDamageRoll({ count: base.count, sides: base.sides, flat: mod }, mode, rng), type })
+    } else {
+      const expr = diceExpr(base.count, base.sides, mod)
+      damage.push({ label: attack.name, expr, total: rollExpr(expr, rng), type })
+    }
   }
   const conditions: CombatCondition[] = []
   for (const e of fitting) {
     if (e.effect === 'sharpness' && crit && e.bonus) damage.push({ label: e.name, expr: String(e.bonus), total: e.bonus, type })
     if (e.effect === 'concussive' && (hit || nearMiss) && e.dice) {
       const p = parseDamage(e.dice)
-      const expr = diceExpr(crit && edition !== '3.5e' ? p.count * 2 : p.count, p.sides, p.flat)
-      damage.push({ label: nearMiss ? `${e.name} (near miss)` : e.name, expr, total: rollExpr(expr, rng), type: 'bludgeoning' })
+      const label = nearMiss ? `${e.name} (near miss)` : e.name
+      if (crit && edition !== '3.5e') damage.push({ label, ...critDamageRoll(p, rules.critDamage?.mode ?? 'doubleDice', rng), type: 'bludgeoning' })
+      else {
+        const expr = diceExpr(p.count, p.sides, p.flat)
+        damage.push({ label, expr, total: rollExpr(expr, rng), type: 'bludgeoning' })
+      }
     }
     if (e.effect === 'bleed' && crit && e.dice) {
       conditions.push({ name: 'Bleeding', rounds: e.rounds || null, damage: e.dice, damageType: 'bleed' })
@@ -418,13 +527,14 @@ export interface DeathSaveRoll {
   result: 'stable' | 'dead' | 'conscious' | null
 }
 
-export function rollDeathSave(ds: DeathSaves, natural: number): DeathSaveRoll {
+/** A death save: success on `dc` or higher (10, or the death saves rule's DC). */
+export function rollDeathSave(ds: DeathSaves, natural: number, dc = 10): DeathSaveRoll {
   if (natural >= 20) return { saves: emptyDeathSaves(), regain: 1, outcome: 'nat20', result: 'conscious' }
   if (natural <= 1) {
     const fail = Math.min(3, ds.fail + 2)
     return { saves: { ...ds, fail }, regain: 0, outcome: 'nat1', result: fail >= 3 ? 'dead' : null }
   }
-  if (natural >= 10) {
+  if (natural >= dc) {
     const success = Math.min(3, ds.success + 1)
     return { saves: { ...ds, success, stable: success >= 3 }, regain: 0, outcome: 'success', result: success >= 3 ? 'stable' : null }
   }
@@ -459,13 +569,16 @@ const sameSaves = (a: DeathSaves, b: DeathSaves) => a.success === b.success && a
  */
 export function pcHpPatch(
   pc: Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>,
-  next: { hpCurrent: number; hpTemp: number },
+  next: HpNext,
   crit = false
 ): Partial<Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>> {
-  const damage = pc.hpCurrent + pc.hpTemp - (next.hpCurrent + next.hpTemp)
-  const patch: Partial<Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>> = { ...next }
+  const { tempLock, ...hp } = next
+  const damage = pc.hpCurrent + pc.hpTemp - (hp.hpCurrent + hp.hpTemp)
+  const patch: Partial<Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>> = { ...hp }
   const ds = deathSavesAfterHp(pc.sheet.deathSaves, pc.hpCurrent, next.hpCurrent, damage, crit)
   if (!sameSaves(ds, pc.sheet.deathSaves)) patch.sheet = { ...pc.sheet, deathSaves: ds }
+  // Temp HP from a grant that doesn't stack (the temp HP stacking rule) is kept on the sheet.
+  if (tempLock !== undefined && tempLock !== pc.sheet.tempHpLock) patch.sheet = { ...(patch.sheet ?? pc.sheet), tempHpLock: tempLock }
   if (next.hpCurrent === 0 && !pc.conditions.includes('Unconscious')) patch.conditions = [...pc.conditions, 'Unconscious']
   if (pc.hpCurrent === 0 && next.hpCurrent > 0 && pc.conditions.includes('Unconscious')) patch.conditions = pc.conditions.filter((c) => c !== 'Unconscious')
   return patch
@@ -713,6 +826,13 @@ export function turnReminders(rules: ActiveRules, combatants: readonly Combatant
     out.push(who.length ? `A charge provokes only from ${feat}: ${who.join(', ')}.` : `A charge provokes no opportunity attacks here (nobody has ${feat || 'the feat'}).`)
   }
   if (rules.freeSpeech) out.push('Speaking is a free action, on anyone’s turn.')
+  if (rules.flanking)
+    out.push(
+      rules.flanking.mode === 'advantage'
+        ? 'Flanking: melee attacks have advantage against an enemy with an ally directly across from the attacker.'
+        : `Flanking: melee attacks get +${rules.flanking.bonus} against an enemy with an ally directly across from the attacker.`
+    )
+  if (rules.initiative?.reroll) out.push('Initiative is rolled again at the start of every round.')
   if (rules.delay) out.push('Delay to act later this round; the order stays the same next round.')
   return out
 }
@@ -784,11 +904,20 @@ export function ruleTextBlocks(text: string): RuleTextBlock[] {
 
 type AcFields = Pick<CharacterRecord, 'abilities' | 'sheet' | 'ac'>
 
-/** Adds the worked-out Armor Class to a character patch when the armor is set to automatic. */
-export function withArmorAc<P extends Partial<AcFields>>(pc: AcFields, patch: P, edition: GameRules, rules: ActiveRules): P & { ac?: number } {
-  const next = { ...pc, ...patch }
+/**
+ * Adds the worked-out Armor Class to a character patch when the armor is set to automatic.
+ * `acOf` works it out instead of `armorClass` (a species adjustment overlay changes it).
+ */
+export function withArmorAc<T extends AcFields, P extends Partial<T>>(
+  pc: T,
+  patch: P,
+  edition: GameRules,
+  rules: ActiveRules,
+  acOf?: (next: T) => number
+): P & { ac?: number } {
+  const next: T = { ...pc, ...patch }
   if (!next.sheet.armor.auto) return patch
-  const ac = armorClass(next, edition, rules).ac
+  const ac = acOf ? acOf(next) : armorClass(next, edition, rules).ac
   return ac === next.ac ? patch : { ...patch, ac }
 }
 

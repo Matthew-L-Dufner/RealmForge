@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Dices,
+  Dna,
   ExternalLink,
   FileUp,
   FolderOpen,
@@ -30,6 +31,8 @@ import {
 import { useMemo, useState, type DragEvent } from 'react'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { BUNDLE_EXTENSION, type BundleApplyResult } from '@shared/importBundle'
+import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
+import { CATEGORY_LABELS } from '../../lib/speciesOverlays'
 import { approxTokens } from '../../lib/folderImport'
 import { kindOptions, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, type ReviewItem, type ReviewKind } from '../../lib/importReview'
 import { cn } from '../../lib/utils'
@@ -38,6 +41,7 @@ import { CLAUDE_PART_CHARS, useImport } from '../../stores/importStore'
 import { useUi } from '../../stores/uiStore'
 import { StatBlockView } from '../creatures/StatBlockView'
 import { Button } from '../ui/button'
+import { WIKI_META } from '../../lib/wiki'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog'
 import { Input, NativeSelect, Textarea } from '../ui/input'
 
@@ -47,6 +51,11 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   lore: BookMarked,
   shop: Store,
   item: Gem,
+  spell: WIKI_META.spell.icon,
+  class: WIKI_META.class.icon,
+  subclass: WIKI_META.subclass.icon,
+  species: WIKI_META.species.icon,
+  feat: WIKI_META.feat.icon,
   npc: UserRound,
   monster: Skull,
   quest: ScrollText,
@@ -57,7 +66,8 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   event: CalendarDays,
   handout: FileImage,
   reaction: Sparkles,
-  houseRule: Gavel
+  houseRule: Gavel,
+  overlay: Dna
 }
 
 /** Import from PDF/Word documents and RealmForge bundles, with a review step before anything is saved. */
@@ -455,7 +465,10 @@ function Detail({ it }: { it: ReviewItem }) {
           {it.reason}
           {it.exists && <span className="ml-1 text-amber-300">An entry with this name already exists; importing adds a second one.</span>}
           {it.duplicateOf && <span className="ml-1 text-amber-300">Same name as an entry from {it.duplicateOf}; tick it to import both.</span>}
-          {it.updates && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
+          {it.updates && it.kind === 'overlay' && (
+            <span className="ml-1 text-amber-300">Importing replaces the world's overlay “{it.updates}” (same id); characters using it keep their state.</span>
+          )}
+          {it.updates && it.kind !== 'overlay' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
         </p>
       )}
 
@@ -510,9 +523,11 @@ function Detail({ it }: { it: ReviewItem }) {
         <p className="text-xs text-muted-foreground">{Object.entries(wiki.fields).map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
       )}
 
+      {it.kind === 'overlay' && it.source.overlay && <OverlayImportPreview overlay={it.source.overlay} />}
+
       {it.kind !== 'map' && (
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : it.kind === 'houseRule' ? 'Rule text' : it.kind === 'handout' && imageOnly ? 'Caption (shown to the players)' : 'Notes'}</span>
+          <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : it.kind === 'houseRule' ? 'Rule text' : it.kind === 'overlay' ? 'Lore summary' : it.kind === 'handout' && imageOnly ? 'Caption (shown to the players)' : 'Notes'}</span>
           <Textarea
             value={it.text}
             onChange={(e) => update(it.uid, { text: e.target.value })}
@@ -523,6 +538,37 @@ function Detail({ it }: { it: ReviewItem }) {
             Markdown: blank line = new paragraph, “- ” lists, “&gt; ” read-aloud box, “&gt;! ” DM secret, [[Name]] link.
           </span>
         </label>
+      )}
+    </div>
+  )
+}
+
+/** What an overlay pack brings, level by level (the full view is on the Species Adjustments page). */
+function OverlayImportPreview({ overlay: o }: { overlay: SpeciesOverlayDefinition }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-lg border border-border p-2 text-xs" data-testid="import-overlay-preview">
+      <p>
+        <span className="text-muted-foreground">{CATEGORY_LABELS[o.category]}</span> · save DC {o.saveDcFormula.base} + {o.saveDcFormula.levelScaling.replace('_', ' ')} + {o.saveDcFormula.ability}
+        {o.resourcePool && ` · ${o.resourcePool.name} (${o.resourcePool.tiers.length} tier${o.resourcePool.tiers.length === 1 ? '' : 's'})`}
+        {o.exhaustionClock && ` · ${o.exhaustionClock.name} (${o.exhaustionClock.maxLevelOutcome?.type === 'soul_consumption' ? 'fatal at the last level' : 'stasis at the last level'})`}
+      </p>
+      <ol className="flex flex-col gap-0.5">
+        {o.baseProgression.map((st) => (
+          <li key={st.level} className="flex gap-2">
+            <span className="w-10 shrink-0 text-right font-mono text-muted-foreground">L{st.level}</span>
+            <span>{[st.title, ...st.features.map((f) => f.name)].filter(Boolean).join(' · ') || '—'}</span>
+          </li>
+        ))}
+      </ol>
+      {o.variants.length > 0 && (
+        <p>
+          <span className="text-muted-foreground">Variants from level {o.forkLevel}:</span> {o.variants.map((v) => v.name).join(', ')}
+        </p>
+      )}
+      {o.weaknesses.length > 0 && (
+        <p>
+          <span className="text-muted-foreground">Weaknesses:</span> {o.weaknesses.map((w) => w.name).join(', ')}
+        </p>
       )}
     </div>
   )
@@ -562,7 +608,8 @@ function DoneStage() {
     [c.events, 'calendar event'],
     [c.handouts, 'handout'],
     [c.reactions, 'lore reaction'],
-    [c.houseRules, 'house rule']
+    [c.houseRules, 'house rule'],
+    [c.overlays ?? 0, 'species adjustment']
   ] as const
   return (
     <>

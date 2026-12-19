@@ -128,6 +128,8 @@ export interface PlayerPartyMember {
   conditions: string[]
   /** The spell the character is concentrating on. */
   concentration: string | null
+  /** Death saving throws while at 0 HP (5e), unless a house rule keeps them secret. */
+  deathSaves?: { success: number; fail: number; stable: boolean } | null
 }
 
 export interface PlayerFrame {

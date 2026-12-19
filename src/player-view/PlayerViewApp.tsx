@@ -344,7 +344,15 @@ function PartyMemberCard({ member: m }: { member: PlayerPartyMember }) {
         </div>
         {(m.conditions.length > 0 || m.concentration || m.health === 'down') && (
           <div className="mt-1 flex flex-wrap gap-1">
-            {m.health === 'down' && <span className="rounded bg-red-500/20 px-1.5 text-[11px] text-red-200">Down</span>}
+            {m.health === 'down' && (
+              <span className="rounded bg-red-500/20 px-1.5 text-[11px] text-red-200">{m.deathSaves?.stable ? 'Stable' : 'Down'}</span>
+            )}
+            {m.deathSaves && !m.deathSaves.stable && (
+              <span className="flex items-center gap-1 rounded bg-white/10 px-1.5 text-[11px] text-white/80" data-testid="player-death-saves" title="Death saving throws">
+                <Marks n={m.deathSaves.success} on="bg-emerald-400" />
+                <Marks n={m.deathSaves.fail} on="bg-red-500" />
+              </span>
+            )}
             {m.concentration && (
               <span className="flex items-center gap-0.5 rounded bg-violet-500/20 px-1.5 text-[11px] text-violet-200" title="Concentrating">
                 <Sparkles className="size-3" /> {m.concentration}
@@ -359,6 +367,16 @@ function PartyMemberCard({ member: m }: { member: PlayerPartyMember }) {
         )}
       </div>
     </div>
+  )
+}
+
+function Marks({ n, on }: { n: number; on: string }) {
+  return (
+    <span className="flex gap-0.5">
+      {[0, 1, 2].map((i) => (
+        <span key={i} className={cn('size-2 rounded-full', i < n ? on : 'bg-white/20')} />
+      ))}
+    </span>
   )
 }
 

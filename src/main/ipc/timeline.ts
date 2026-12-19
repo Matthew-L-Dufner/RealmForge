@@ -2,6 +2,7 @@ import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, ShopSta
 import { harptos, normalizeCalendar } from '../../shared/calendar'
 import { normalizeSpellcasting } from '../../shared/spellcasting'
 import { normalizeSheet } from '../../shared/pcSheet'
+import { normalizeOverlayState } from '../../shared/speciesOverlay'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
@@ -30,7 +31,8 @@ const CAMPAIGN_DOMAINS = new Set([
   'pins',
   'zones',
   'portrait',
-  'knowledge'
+  'knowledge',
+  'gathering'
 ])
 
 /** Other channels that change campaign content. */
@@ -43,12 +45,14 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
   // Snapshots from before Phase 10 have no player_visible column.
   'quests:list': (s) => s.quests.map((q) => ({ ...q, playerVisible: q.playerVisible ?? false })),
   'knowledge:list': (s) => s.knowledge,
-  // Snapshots from before Phase 9 have no spellcasting column, those from before Phase 15 no sheet.
+  // Snapshots from before Phase 9 have no spellcasting column, those from before Phase 15 no sheet,
+  // those from before Phase 17 no overlay.
   'characters:list': (s) =>
     s.characters.map((c) => ({
       ...c,
       spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting),
-      sheet: normalizeSheet((c as { sheet?: unknown }).sheet)
+      sheet: normalizeSheet((c as { sheet?: unknown }).sheet),
+      overlay: normalizeOverlayState((c as { overlay?: unknown }).overlay)
     })),
   'encounters:list': (s) => s.encounters,
   'loot:list': (s) => s.loot,
@@ -61,10 +65,12 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
     ...repo.listPins(connection.db, String(mapId), null),
     ...s.pins.filter((p) => p.mapId === mapId)
   ].sort((a, b) => a.createdAt - b.createdAt),
+  // Snapshots from before Phase 18 have no zone resources or finds.
   'zones:list': (s, [mapId]) => [
     ...repo.listZones(connection.db, String(mapId), null),
-    ...s.zones.filter((z) => z.mapId === mapId)
+    ...s.zones.filter((z) => z.mapId === mapId).map((z) => ({ ...z, resources: z.resources ?? [] }))
   ],
+  'gathering:list': (s) => [...s.finds].sort((a, b) => b.foundAt - a.foundAt || b.createdAt - a.createdAt),
   'mapState:get': (s, [mapId]): MapStateRecord =>
     s.mapStates.find((m) => m.mapId === mapId) ?? {
       campaignId: '',
@@ -75,18 +81,23 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
       partyY: null,
       updatedAt: 0
     },
-  'shops:state': (s, [shopId]): ShopStateRecord =>
-    s.shopStates.find((x) => x.shopId === shopId) ?? {
+  'shops:state': (s, [shopId]): ShopStateRecord => {
+    const found = s.shopStates.find((x) => x.shopId === shopId)
+    // Snapshots from before Phase 16 have no buyPctSet: a rate other than 50 % was set by the DM.
+    if (found) return { ...found, buyPctSet: found.buyPctSet ?? found.buyPct !== 50 }
+    return {
       campaignId: '',
       shopId: String(shopId),
       attitudePct: 100,
       buyPct: 50,
+      buyPctSet: false,
       restockDays: 0,
       lastRestock: null,
       sold: {},
       extra: [],
       updatedAt: 0
-    },
+    }
+  },
   'shops:transactions': (s, [shopId]) =>
     s.shopTransactions
       .filter((t) => t.shopId === shopId)
@@ -137,7 +148,7 @@ export function registerTimelineIpc(ctx: MainContext): void {
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Expected two in-game times')
     const campaignId = requireCampaign()
     if (to > from) timeline.recordCheckpoint(connection.db, campaignId, from)
-    return repo.tickTrackers(connection.db, campaignId, from, to)
+    return { ...repo.tickTrackers(connection.db, campaignId, from, to), ...repo.tickOverlayClocks(connection.db, campaignId, from, to) }
   })
 
   handle('timeline:view', (_e, time) => {

@@ -1,0 +1,1387 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://realmforge.app/schemas/species_overlay/1",
+  "title": "RealmForge species adjustment overlay",
+  "description": "A species adjustment overlay (realmforge.species_overlay/1): a progression on top of a character's species and classes that scales with total character level (1–20), with a variant chosen at the fork level. A .overlay.json file holds one overlay, a list of overlays or { \"overlays\": [...] }. Fields not listed here are ignored by RealmForge (it warns about them).",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "category",
+    "loreSummary",
+    "saveDcFormula",
+    "weaknesses",
+    "baseProgression",
+    "forkLevel",
+    "variants"
+  ],
+  "properties": {
+    "schema": {
+      "const": "realmforge.species_overlay/1"
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "category": {
+      "enum": [
+        "cursed",
+        "planar",
+        "spiritual",
+        "template"
+      ]
+    },
+    "loreSummary": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "labels": {
+      "type": "object",
+      "description": "What the pack calls its choices on character sheets.",
+      "properties": {
+        "variant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "breed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "archetype": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      }
+    },
+    "languagesAdded": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 60,
+        "pattern": "\\S"
+      },
+      "maxItems": 20
+    },
+    "abilityChoice": {
+      "type": "object",
+      "description": "An ability bonus the character places: the whole single bonus on one ability, or split over two different abilities, plus an optional bonus at a level to an ability they pick.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Shown on character sheets (default \"Ability choice\")."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "single": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The bonus on one ability (default 2)."
+        },
+        "split": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The bonuses on two different abilities (default [1, 1])."
+        },
+        "levelBonus": {
+          "type": "object",
+          "required": [
+            "level",
+            "value"
+          ],
+          "properties": {
+            "level": {
+              "$ref": "#/$defs/level"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          }
+        }
+      }
+    },
+    "breeds": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Breeds chosen when the overlay is taken; a breed's steps add to the base progression.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "progression"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "progression": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/breedStep"
+            },
+            "maxItems": 40
+          }
+        }
+      }
+    },
+    "archetypes": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Class archetypes; features and exhaustion thresholds can work differently for each (byArchetype).",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "classes": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "\\S"
+            },
+            "description": "Class names that suggest it (the character's class with the most levels counts)."
+          }
+        }
+      }
+    },
+    "saveDcFormula": {
+      "type": "object",
+      "required": [
+        "base",
+        "levelScaling",
+        "ability"
+      ],
+      "properties": {
+        "base": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "levelScaling": {
+          "enum": [
+            "total_level",
+            "half_level",
+            "proficiency"
+          ]
+        },
+        "ability": {
+          "$ref": "#/$defs/ability"
+        }
+      }
+    },
+    "abilityRules": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "locks": {
+          "$ref": "#/$defs/abilityLocks"
+        },
+        "substitutions": {
+          "type": "object",
+          "required": [
+            "unlockAtLevel"
+          ],
+          "properties": {
+            "hpPerLevelAbility": {
+              "$ref": "#/$defs/substituteAbility"
+            },
+            "concentrationAbility": {
+              "$ref": "#/$defs/substituteAbility"
+            },
+            "conSaveAbility": {
+              "$ref": "#/$defs/substituteAbility"
+            },
+            "unlockAtLevel": {
+              "$ref": "#/$defs/level"
+            },
+            "removesConScore": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "resourcePool": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "decayRule",
+        "baseCapsByLevel",
+        "tiers"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "decayRule": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "baseCapsByLevel": {
+          "type": "object",
+          "description": "Resource cap by total level; the highest level at or below the character's counts.",
+          "propertyNames": {
+            "pattern": "^(?:[1-9]|1[0-9]|20)$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        },
+        "tiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "minPoints",
+              "unlockAtLevel",
+              "modifiers",
+              "description"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "minPoints": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "maxPoints": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "unlockAtLevel": {
+                "$ref": "#/$defs/level"
+              },
+              "modifiers": {
+                "$ref": "#/$defs/modifiers"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 8000
+              }
+            }
+          },
+          "maxItems": 20
+        }
+      }
+    },
+    "exhaustionClock": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "initialGraceHours",
+        "stepHours",
+        "clearedByLongRest",
+        "clearRule",
+        "maxLevelBeforeStasis",
+        "thresholdEffects"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "initialGraceHours": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "stepHours": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "clearedByLongRest": {
+          "const": false
+        },
+        "clearRule": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "maxLevelBeforeStasis": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "thresholdEffects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "minExhaustionLevel",
+              "suppressesTags",
+              "description"
+            ],
+            "properties": {
+              "minExhaustionLevel": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "suppressesTags": {
+                "$ref": "#/$defs/tags"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 8000
+              },
+              "byArchetype": {
+                "$ref": "#/$defs/byArchetype"
+              }
+            }
+          },
+          "maxItems": 20
+        },
+        "frenzyRule": {
+          "type": "object",
+          "required": [
+            "triggerSummary",
+            "restraintRoll",
+            "failEffect"
+          ],
+          "properties": {
+            "triggerSummary": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "restraintRoll": {
+              "type": "object",
+              "required": [
+                "die",
+                "failMax",
+                "passMin"
+              ],
+              "properties": {
+                "die": {
+                  "const": "1d20"
+                },
+                "failMax": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                },
+                "passMin": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 21
+                }
+              }
+            },
+            "failEffect": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          }
+        },
+        "maxLevelOutcome": {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "torpor",
+                "soul_consumption"
+              ],
+              "description": "torpor: stasis at the last level. soul_consumption: fatal after graceHoursBeforeFatal hours at the last level (at once without it)."
+            },
+            "graceHoursBeforeFatal": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "recoveryRequirement": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "fatalNote": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          }
+        }
+      }
+    },
+    "weaknesses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "triggerTag",
+          "suppressesTags",
+          "duration",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "triggerTag": {
+            "$ref": "#/$defs/tag"
+          },
+          "suppressesTags": {
+            "$ref": "#/$defs/tags"
+          },
+          "duration": {
+            "enum": [
+              "while_exposed",
+              "until_next_turn",
+              "instant"
+            ]
+          },
+          "damageByLevel": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "minLevel",
+                "maxLevel",
+                "formula",
+                "damageType"
+              ],
+              "properties": {
+                "minLevel": {
+                  "$ref": "#/$defs/level"
+                },
+                "maxLevel": {
+                  "$ref": "#/$defs/level"
+                },
+                "formula": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "pattern": "^\\s*\\d{0,3}[dD]\\d{1,4}(\\s*[+-]\\s*\\d{1,4})?\\s*$|^\\s*\\d{1,4}\\s*$"
+                },
+                "damageType": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              }
+            },
+            "maxItems": 20
+          },
+          "planeExceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "planeTag",
+                "note"
+              ],
+              "properties": {
+                "planeTag": {
+                  "$ref": "#/$defs/tag"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 8000
+                }
+              }
+            },
+            "maxItems": 20
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          }
+        }
+      },
+      "maxItems": 40
+    },
+    "baseProgression": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "spikeType",
+          "features"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/$defs/level"
+          },
+          "spikeType": {
+            "enum": [
+              "major",
+              "minor",
+              "fork"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "abilityBonuses": {
+            "$ref": "#/$defs/abilityBonuses"
+          },
+          "naturalArmorBase": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30,
+            "description": "Natural armor: this base + the full DEX modifier (no cap)."
+          },
+          "dr": {
+            "type": "object",
+            "required": [
+              "value",
+              "bypass"
+            ],
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              },
+              "bypass": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "apexBonus": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              }
+            }
+          },
+          "fastHealingOrRegen": {
+            "type": "object",
+            "required": [
+              "value",
+              "tag"
+            ],
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "tag": {
+                "enum": [
+                  "fast_healing",
+                  "regeneration"
+                ]
+              }
+            }
+          },
+          "features": {
+            "$ref": "#/$defs/features"
+          }
+        }
+      },
+      "maxItems": 40
+    },
+    "forkLevel": {
+      "$ref": "#/$defs/level"
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "role",
+          "milestones"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "resourceCapBonusPerLevelAbove8": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "resourceCapMax": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "level",
+                "title",
+                "features"
+              ],
+              "properties": {
+                "level": {
+                  "enum": [
+                    9,
+                    12,
+                    15,
+                    18,
+                    20
+                  ]
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "features": {
+                  "$ref": "#/$defs/features"
+                }
+              }
+            },
+            "maxItems": 20
+          }
+        }
+      },
+      "maxItems": 12
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "Lower case letters, digits, _ and -."
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "A tag such as \"direct_sunlight\" or \"fast_healing\"."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/tag"
+      },
+      "maxItems": 100
+    },
+    "level": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+    },
+    "ability": {
+      "enum": [
+        "STR",
+        "DEX",
+        "CON",
+        "INT",
+        "WIS",
+        "CHA"
+      ]
+    },
+    "substituteAbility": {
+      "enum": [
+        "CHA",
+        "WIS",
+        "INT"
+      ]
+    },
+    "abilityBonuses": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "STR",
+          "DEX",
+          "CON",
+          "INT",
+          "WIS",
+          "CHA"
+        ]
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": -10,
+        "maximum": 10
+      }
+    },
+    "abilityLocks": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "STR",
+          "DEX",
+          "CON",
+          "INT",
+          "WIS",
+          "CHA"
+        ]
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/feature"
+      },
+      "maxItems": 40
+    },
+    "feature": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "description"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "tags": {
+          "$ref": "#/$defs/tags"
+        },
+        "activation": {
+          "enum": [
+            "passive",
+            "action",
+            "bonus_action",
+            "reaction",
+            "free",
+            "special"
+          ]
+        },
+        "cost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "Resource points it costs."
+        },
+        "uses": {
+          "type": "object",
+          "required": [
+            "count",
+            "per"
+          ],
+          "properties": {
+            "count": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                {
+                  "enum": [
+                    "proficiency",
+                    "STR",
+                    "DEX",
+                    "CON",
+                    "INT",
+                    "WIS",
+                    "CHA"
+                  ]
+                }
+              ],
+              "description": "A number, the proficiency bonus or an ability modifier (at least 1)."
+            },
+            "per": {
+              "enum": [
+                "turn",
+                "round",
+                "encounter",
+                "short_rest",
+                "long_rest",
+                "day"
+              ]
+            }
+          }
+        },
+        "save": {
+          "type": "object",
+          "required": [
+            "ability"
+          ],
+          "properties": {
+            "ability": {
+              "$ref": "#/$defs/ability"
+            },
+            "onSuccess": {
+              "type": "string",
+              "maxLength": 400
+            }
+          }
+        },
+        "damage": {
+          "type": "object",
+          "required": [
+            "formula",
+            "damageType"
+          ],
+          "properties": {
+            "formula": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^\\s*\\d{0,3}[dD]\\d{1,4}(\\s*[+-]\\s*\\d{1,4})?\\s*$|^\\s*\\d{1,4}\\s*$"
+            },
+            "damageType": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        },
+        "range": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "modifiers": {
+          "$ref": "#/$defs/modifiers"
+        },
+        "replaces": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Id of an earlier feature this one improves."
+        },
+        "byArchetype": {
+          "$ref": "#/$defs/byArchetype"
+        }
+      }
+    },
+    "modifiers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/modifier"
+      },
+      "maxItems": 40
+    },
+    "modifier": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "ability",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "ability"
+            },
+            "ability": {
+              "$ref": "#/$defs/ability"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -30,
+              "maximum": 30
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "ac"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "speed"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -120,
+              "maximum": 500
+            },
+            "mode": {
+              "enum": [
+                "walk",
+                "fly",
+                "climb",
+                "swim",
+                "burrow"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "ability",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "save"
+            },
+            "ability": {
+              "enum": [
+                "STR",
+                "DEX",
+                "CON",
+                "INT",
+                "WIS",
+                "CHA",
+                "all"
+              ]
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "attack"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "formula"
+          ],
+          "properties": {
+            "type": {
+              "const": "damage"
+            },
+            "formula": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^\\s*\\d{0,3}[dD]\\d{1,4}(\\s*[+-]\\s*\\d{1,4})?\\s*$|^\\s*\\d{1,4}\\s*$"
+            },
+            "damageType": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "damageType"
+          ],
+          "properties": {
+            "type": {
+              "const": "resistance"
+            },
+            "damageType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "damageType"
+          ],
+          "properties": {
+            "type": {
+              "const": "immunity"
+            },
+            "damageType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "damageType"
+          ],
+          "properties": {
+            "type": {
+              "const": "vulnerability"
+            },
+            "damageType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "condition"
+          ],
+          "properties": {
+            "type": {
+              "const": "condition_immunity"
+            },
+            "condition": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "sense",
+            "range"
+          ],
+          "properties": {
+            "type": {
+              "const": "sense"
+            },
+            "sense": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "range": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5280
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "skill",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "skill"
+            },
+            "skill": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "on"
+          ],
+          "properties": {
+            "type": {
+              "const": "advantage"
+            },
+            "on": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "on"
+          ],
+          "properties": {
+            "type": {
+              "const": "disadvantage"
+            },
+            "on": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "hp_max"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -100,
+              "maximum": 500
+            },
+            "perLevel": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "save_dc"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "text"
+          ],
+          "properties": {
+            "type": {
+              "const": "note"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000
+            }
+          }
+        }
+      ]
+    },
+    "byArchetype": {
+      "type": "object",
+      "description": "How it works for each archetype: text shown with it and modifiers added while it is in force. Keys are the overlay's archetype ids.",
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "maxProperties": 20,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "modifiers": {
+            "$ref": "#/$defs/modifiers"
+          }
+        }
+      }
+    },
+    "breedStep": {
+      "type": "object",
+      "required": [
+        "level",
+        "features"
+      ],
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/level"
+        },
+        "spikeType": {
+          "enum": [
+            "major",
+            "minor",
+            "fork"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "abilityBonuses": {
+          "$ref": "#/$defs/abilityBonuses"
+        },
+        "naturalArmorBase": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Natural armor: this base + the full DEX modifier (no cap)."
+        },
+        "dr": {
+          "type": "object",
+          "required": [
+            "value",
+            "bypass"
+          ],
+          "properties": {
+            "value": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50
+            },
+            "bypass": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "apexBonus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50
+            }
+          }
+        },
+        "fastHealingOrRegen": {
+          "type": "object",
+          "required": [
+            "value",
+            "tag"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "tag": {
+              "enum": [
+                "fast_healing",
+                "regeneration"
+              ]
+            }
+          }
+        },
+        "features": {
+          "$ref": "#/$defs/features"
+        }
+      },
+      "description": "A breed's progression step: like a base step, the spike type is optional."
+    }
+  }
+}

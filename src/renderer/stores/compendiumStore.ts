@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { parseHomebrewSpellRef } from '@shared/homebrew'
 import { compendiumId, parseCompendiumId, type Compendium, type SrdEdition, type SrdMagicItem, type SrdSpell } from '@shared/compendium'
 
 export interface CompendiumFilters {
@@ -26,7 +27,7 @@ interface CompendiumState {
   edition: SrdEdition | null
   selected: string | null
   filters: CompendiumFilters
-  /** Selects an entry (and shows its tab and edition). */
+  /** Selects an entry (and shows its tab and edition); `wiki:<page id>` selects a homebrew spell or item. */
   select(id: string | null): void
   setTab(tab: 'spell' | 'item'): void
   setEdition(edition: SrdEdition | null): void
@@ -44,7 +45,9 @@ export const useCompendium = create<CompendiumState>((set, get) => {
     filters: EMPTY_FILTERS,
     select: (id) => {
       const key = id ? parseCompendiumId(id) : null
-      set(key ? { selected: id, tab: key.type, edition: key.edition } : { selected: null })
+      // Homebrew entries are wiki pages (`wiki:<page id>`): they show in either tab and every edition.
+      const page = id ? parseHomebrewSpellRef(id) : null
+      set(key ? { selected: id, tab: key.type, edition: key.edition } : page ? { selected: id } : { selected: null })
     },
     setTab: (tab) => set({ tab }),
     setEdition: (edition) => set({ edition }),

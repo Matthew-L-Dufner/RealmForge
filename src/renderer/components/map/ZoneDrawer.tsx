@@ -13,6 +13,7 @@ import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
+import { ZoneResources } from './ZoneResources'
 
 /** Details of a polygon encounter zone: name, color, linked random table, notes. */
 export function ZoneDrawer({ zoneId }: { zoneId: string }) {
@@ -125,6 +126,8 @@ export function ZoneDrawer({ zoneId }: { zoneId: string }) {
           )}
           <p className="text-[11px] text-muted-foreground">Roll when the party enters or travels through this area.</p>
         </div>
+
+        <ZoneResources resources={zone.resources ?? []} onChange={(resources) => set({ resources })} />
 
         <div className="flex items-center justify-between rounded-lg border border-border bg-background/40 px-3 py-2.5">
           <div className="flex items-center gap-2 text-sm">

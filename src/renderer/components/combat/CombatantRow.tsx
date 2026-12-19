@@ -22,6 +22,7 @@ import { actionCount, actionPips } from '../../lib/houseRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { DeathSavesControl } from '../party/DeathSaves'
 import { AttackRoller, type AttackTargetOption } from './AttackRoller'
+import { DrinkPotion } from '../party/DrinkPotion'
 import { CONDITIONS, fmtMod } from '../../lib/dnd'
 import { cn } from '../../lib/utils'
 import { useCreatures, useParty } from '../../stores/codexStores'
@@ -29,7 +30,12 @@ import { openEntity } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
 import { concentrationCheck, endConcentration } from '../../stores/compendiumActions'
 import { StatBlockView } from '../creatures/StatBlockView'
-import { HpBar, HpInput } from '../party/HpControl'
+import { OverlayLine } from '../overlays/OverlayLine'
+import { OverlayPanel } from '../overlays/OverlayPanel'
+import { combatantOverlay, currentOverlayView, useOverlayView } from '../../stores/overlayStore'
+import { conSaveAbility } from '../../lib/speciesOverlays'
+import { applyHpChange, type HpNext } from '../../lib/dnd'
+import { HpBar, HpInput, TempHpBadge, type HpApplied } from '../party/HpControl'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,7 +50,9 @@ import { Input } from '../ui/input'
 
 /** HP/AC for a combatant: PCs read live from the party. */
 export function combatantVitals(c: Combatant, pc: CharacterRecord | undefined) {
-  return pc ? { ac: pc.ac, hpMax: pc.hpMax, hpCurrent: pc.hpCurrent, hpTemp: pc.hpTemp } : { ac: c.ac, hpMax: c.hpMax, hpCurrent: c.hpCurrent, hpTemp: c.hpTemp }
+  return pc
+    ? { ac: pc.ac, hpMax: pc.hpMax, hpCurrent: pc.hpCurrent, hpTemp: pc.hpTemp, tempLock: pc.sheet.tempHpLock }
+    : { ac: c.ac, hpMax: c.hpMax, hpCurrent: c.hpCurrent, hpTemp: c.hpTemp, tempLock: c.tempLock ?? false }
 }
 
 function ConditionChip({ condition, onChange, onRemove }: { condition: CombatCondition; onChange(c: CombatCondition): void; onRemove(): void }) {
@@ -144,6 +152,9 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
   const vitals = combatantVitals(c, pc)
   const stats = creature?.stats ?? c.stats
   const missingPc = c.kind === 'pc' && !pc
+  const ov = combatantOverlay(c, pc, creature, stats)
+  const overlayView = useOverlayView(ov.state, ov.bearer)
+  const setOverlay = (overlay: Combatant['overlay']) => (pc ? updatePc(pc.id, { overlay: overlay ?? null }, true) : onChange({ overlay: overlay ?? null }))
 
   // A PC's concentration lives on the character (party card, spell list); monsters keep theirs here.
   const concentration = pc ? (pc.spellcasting.concentration?.name ?? null) : c.concentration
@@ -154,11 +165,12 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
     updatePc(pc.id, { spellcasting: { ...pc.spellcasting, concentration: { name: value, ref: prev && prev.name === value ? prev.ref : null, since: prev?.since ?? null } } }, immediate)
   }
 
-  const applyHp = (next: { hpCurrent: number; hpTemp: number }) => {
-    const damage = vitals.hpCurrent + vitals.hpTemp - (next.hpCurrent + next.hpTemp)
+  const applyHp = (next: HpNext, info?: HpApplied) => {
+    // The hit's damage (temp HP shattered by a critical hit isn't damage taken).
+    const damage = info?.damage || vitals.hpCurrent + vitals.hpTemp - (next.hpCurrent + next.hpTemp)
     // PCs: death saves, Unconscious and concentration follow the HP change.
-    if (pc) return applyPcHp(pc, next)
-    concentrationCheck(c.name, c.concentration, damage)
+    if (pc) return applyPcHp(pc, next, info?.crit ?? false, info?.damage || undefined)
+    concentrationCheck(c.name, c.concentration, damage, conSaveAbility(currentOverlayView(ov.state, ov.bearer), true))
     // Monsters drop at 0 HP; healing brings them back.
     onChange({ ...next, defeated: next.hpCurrent <= 0 ? true : c.defeated && next.hpCurrent > 0 ? false : c.defeated })
   }
@@ -254,7 +266,7 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
               <span className="font-semibold">{vitals.hpCurrent}</span>
               <span className="text-muted-foreground">/{vitals.hpMax}</span>
             </span>
-            {vitals.hpTemp > 0 && <span className="text-[#60a5fa]">+{vitals.hpTemp} temp</span>}
+            <TempHpBadge temp={vitals.hpTemp} locked={vitals.tempLock} />
           </div>
           <HpBar {...vitals} />
         </div>
@@ -281,6 +293,7 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
           </Button>
         )}
         {pc && rules && onHit && pc.sheet.attacks.length > 0 && targets.length > 0 && <AttackRoller pc={pc} edition={edition} rules={rules} targets={targets} onHit={onHit} />}
+        {pc && !c.defeated && <DrinkPotion pc={pc} edition={edition} compact />}
 
         <button
           onClick={() => setConcentration(concentration === null ? '' : null)}
@@ -350,6 +363,12 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
         </div>
       )}
 
+      {overlayView && !expanded && (
+        <div className="border-t border-border/60 px-3 py-1">
+          <OverlayLine view={overlayView} onOpen={() => setExpanded(true)} />
+        </div>
+      )}
+
       {(c.conditions.length > 0 || concentration !== null || expanded) && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 px-3 py-1.5">
           {concentration !== null && (
@@ -407,6 +426,18 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
             aria-label={`Notes for ${c.name}`}
             className="min-h-14 rounded-md border border-input bg-background/60 p-2 text-sm outline-none focus:border-ring"
           />
+          {(ov.state || c.kind !== 'pc') && (
+            <OverlayPanel
+              state={ov.state}
+              onChange={setOverlay}
+              name={c.name}
+              abilities={ov.bearer.abilities}
+              {...(ov.bearer.level !== undefined ? { level: ov.bearer.level } : {})}
+              bearerId={c.id}
+              compact
+              onDamage={(amount) => applyHp(applyHpChange(vitals, { kind: 'damage', amount }))}
+            />
+          )}
           {stats && <StatBlockView name={c.name} stats={stats} />}
           {!stats && c.kind !== 'pc' && <p className="text-xs text-muted-foreground">No stat block. Give the creature stats on the NPCs &amp; Monsters page.</p>}
         </div>

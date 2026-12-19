@@ -14,6 +14,7 @@ import type {
   TrackerRoutine,
   Coins,
   LootItemRecord,
+  ProfessionGain,
   ShopItem,
   TradeKind,
   FogShape,
@@ -38,9 +39,11 @@ import type {
   WikiType
 } from '../../shared/domain'
 import type { EntityKind, RichDoc } from '../../shared/richtext'
+import type { CharacterOverlayState, SpeciesOverlayDefinition } from '../../shared/speciesOverlay'
 import type { Spellcasting } from '../../shared/spellcasting'
 import type { HouseRuleKind, HouseRuleParams } from '../../shared/houseRules'
 import type { PcSheet } from '../../shared/pcSheet'
+import type { ZoneResource } from '../../shared/professions'
 import type { AbilityKey, StatBlock } from '../../shared/statblock'
 
 const timestamps = {
@@ -152,6 +155,8 @@ export const mapZones = sqliteTable(
     playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
     randomTableId: text('random_table_id'),
     notes: text('notes').notNull().default(''),
+    /** Resources gathered in the zone (Phase 18). */
+    resources: text('resources', { mode: 'json' }).$type<ZoneResource[]>().notNull().default(sql`'[]'`),
     /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
     campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
     ...timestamps
@@ -194,6 +199,8 @@ export const creatures = sqliteTable(
     notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
     tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
     portraitPath: text('portrait_path'),
+    /** Species adjustment overlay on this NPC or monster, with its level (Phase 17). */
+    overlay: text('overlay', { mode: 'json' }).$type<CharacterOverlayState>(),
     ...timestamps
   },
   (t) => [index('creatures_world_idx').on(t.worldId)]
@@ -265,6 +272,8 @@ export const characters = sqliteTable(
       .default(sql`'{"autoSlots":true,"slots":[0,0,0,0,0,0,0,0,0],"used":[0,0,0,0,0,0,0,0,0],"pact":null,"spells":[],"concentration":null}'`),
     /** Languages, saves, armor, attacks, scaling features, renown and death saves (Phase 15). */
     sheet: text('sheet', { mode: 'json' }).$type<PcSheet>().notNull().default(sql`'{}'`),
+    /** Species adjustment overlay: variant, resource points, exhaustion clock, environment (Phase 17). */
+    overlay: text('overlay', { mode: 'json' }).$type<CharacterOverlayState>(),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
@@ -302,6 +311,8 @@ export const lootItems = sqliteTable(
     name: text('name').notNull(),
     qty: integer('qty').notNull().default(1),
     valueGp: real('value_gp').notNull().default(0),
+    /** Weight of one item in pounds (encumbrance). */
+    weightLb: real('weight_lb').notNull().default(0),
     /** null = party stash. */
     ownerId: text('owner_id').references(() => characters.id, { onDelete: 'set null' }),
     requiresAttunement: integer('requires_attunement', { mode: 'boolean' }).notNull().default(false),
@@ -488,6 +499,8 @@ export const shopStates = sqliteTable(
       .references(() => wikiPages.id, { onDelete: 'cascade' }),
     attitudePct: integer('attitude_pct').notNull().default(100),
     buyPct: integer('buy_pct').notNull().default(50),
+    /** The DM set this shop's buy rate; otherwise it follows the shop selling rate rule (50 %). */
+    buyPctSet: integer('buy_pct_set', { mode: 'boolean' }).notNull().default(false),
     restockDays: integer('restock_days').notNull().default(0),
     lastRestock: integer('last_restock'),
     sold: text('sold', { mode: 'json' }).$type<Record<string, number>>().notNull().default(sql`'{}'`),
@@ -713,4 +726,49 @@ export const houseRules = sqliteTable(
     ...timestamps
   },
   (t) => [index('house_rules_world_idx').on(t.worldId)]
+)
+
+/** World content: species adjustment overlays imported from `.overlay.json` packs (Phase 17). */
+export const speciesOverlays = sqliteTable(
+  'species_overlays',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    /** The definition's own id, which characters refer to. */
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    definition: text('definition', { mode: 'json' }).$type<SpeciesOverlayDefinition>().notNull(),
+    ...timestamps
+  },
+  (t) => [uniqueIndex('species_overlays_key_idx').on(t.worldId, t.key)]
+)
+
+/** Campaign content: successful searches and what they gathered (Phase 18). Earlier finds raise the DC. */
+export const gatheringFinds = sqliteTable(
+  'gathering_finds',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    mapId: text('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    /** A world or campaign zone; no foreign key, so finds outlive a redrawn zone. */
+    zoneId: text('zone_id'),
+    areaKey: text('area_key').notNull(),
+    resource: text('resource').notNull(),
+    tier: text('tier').notNull(),
+    profession: text('profession').notNull().default(''),
+    characterId: text('character_id').references(() => characters.id, { onDelete: 'set null' }),
+    units: integer('units').notNull().default(0),
+    minutes: integer('minutes').notNull().default(0),
+    gains: text('gains', { mode: 'json' }).$type<ProfessionGain[]>().notNull(),
+    lootId: text('loot_id'),
+    lootQty: integer('loot_qty').notNull().default(0),
+    foundAt: integer('found_at').notNull(),
+    note: text('note').notNull().default(''),
+    ...timestamps
+  },
+  (t) => [index('gathering_finds_campaign_idx').on(t.campaignId, t.mapId)]
 )

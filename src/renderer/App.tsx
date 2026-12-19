@@ -1,4 +1,5 @@
 import { TrackerPage } from './pages/TrackerPage'
+import { GatheringPage } from './pages/GatheringPage'
 import { TrackerDrawer } from './components/tracker/TrackerDrawer'
 import { ShopCounterDrawer } from './components/shops/ShopCounterDrawer'
 import { useEffect } from 'react'
@@ -20,6 +21,7 @@ import { PlayerViewSync } from './components/playerView/PlayerViewSync'
 import { LoreAlertCard, LoreInboxDrawer } from './components/lore/LoreInbox'
 import { LoreWatcher } from './components/lore/LoreWatcher'
 import { ArmorSync } from './components/rules/ArmorSync'
+import { HomebrewSync } from './components/homebrew/HomebrewSync'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
 import { CompendiumPage } from './pages/CompendiumPage'
@@ -32,6 +34,8 @@ import { TablesPage } from './pages/TablesPage'
 import { CalendarPage } from './pages/CalendarPage'
 import { SavesPage } from './pages/SavesPage'
 import { HouseRulesPage } from './pages/HouseRulesPage'
+import { SpeciesPage } from './pages/SpeciesPage'
+import { HomebrewPage } from './pages/HomebrewPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -84,10 +88,13 @@ function Shell() {
           {page === 'loot' && <LootPage />}
           {page === 'tables' && <TablesPage />}
           {page === 'compendium' && <CompendiumPage />}
+          {page === 'homebrew' && <HomebrewPage />}
           {page === 'calendar' && <CalendarPage />}
           {page === 'sessions' && <SessionsPage />}
           {page === 'tracker' && <TrackerPage />}
+          {page === 'gathering' && <GatheringPage />}
           {page === 'rules' && <HouseRulesPage />}
+          {page === 'species' && <SpeciesPage />}
           {page === 'saves' && <SavesPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}
@@ -106,6 +113,7 @@ function Shell() {
       <PlayerViewSync />
       <LoreWatcher />
       <ArmorSync />
+      <HomebrewSync />
       <LoreAlertCard />
       <ImportDialog />
       <LinkSuggestMenu />

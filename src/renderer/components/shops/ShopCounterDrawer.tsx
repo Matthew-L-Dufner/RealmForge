@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils'
 import { useLoot, useParty, useWiki } from '../../stores/codexStores'
 import { openEntityPage } from '../../stores/entityIndex'
 import { useShopCounter } from '../../stores/shopStore'
+import { useActiveRules } from '../../stores/houseRulesStore'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
@@ -20,6 +21,7 @@ export function ShopCounterDrawer({ shopId }: { shopId: string }) {
   const page = useWiki((s) => s.items.find((p) => p.id === shopId))
   const closeDrawer = useUi((s) => s.closeDrawer)
   const counter = useShopCounter()
+  const rules = useActiveRules()
   const campaign = useActiveCampaign()
   const party = useParty((s) => s.items)
   const loot = useLoot((s) => s.items)
@@ -112,6 +114,13 @@ export function ShopCounterDrawer({ shopId }: { shopId: string }) {
               />
               <span>%</span>
             </div>
+            {state && (state.buyPctSet ? (
+              <button className="cursor-pointer text-left text-[10px] text-primary hover:underline" onClick={() => void counter.updateSettings({ buyPctSet: false })} title="Pay the campaign's default rate again">
+                Use the default rate
+              </button>
+            ) : (
+              <span className="text-[10px]">Default rate{rules.shopRates ? ' (house rule)' : ''}</span>
+            ))}
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
             Restocks every

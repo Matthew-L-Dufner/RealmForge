@@ -1,9 +1,11 @@
 /**
  * The parts of a player character the house rules work with (Phase 15): languages, saves,
- * armor, attacks, trait save ability, scaling features, faction renown and death saves.
+ * armor, attacks, trait save ability, scaling features, faction renown and death saves, and the
+ * character's professions (Phase 18).
  * Stored as JSON in `characters.sheet`; `normalizeSheet` cleans anything read or written.
  */
 import type { AbilityKey } from './statblock'
+import { normalizeCharacterProfessions, type CharacterProfession } from './professions'
 
 const ABILITY_KEYS: AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha']
 
@@ -90,6 +92,17 @@ export interface PcSheet {
   features: ScalingFeature[]
   renown: RenownEntry[]
   deathSaves: DeathSaves
+  /** Pounds of gear not tracked as loot (encumbrance rule). */
+  otherGearLb: number
+  /**
+   * Lowest natural d20 roll that's a critical for this character's healing (critical healing
+   * rule): features, feats and items that expand the critical range.
+   */
+  critRange: number
+  /** The character's temp HP came from a grant that doesn't stack (temp HP stacking rule). */
+  tempHpLock: boolean
+  /** Professions with mastery XP, gear and book learning (professions rule). */
+  professions: CharacterProfession[]
 }
 
 export function emptyDeathSaves(): DeathSaves {
@@ -106,7 +119,11 @@ export function emptySheet(): PcSheet {
     traitAbility: null,
     features: [],
     renown: [],
-    deathSaves: emptyDeathSaves()
+    deathSaves: emptyDeathSaves(),
+    otherGearLb: 0,
+    critRange: 20,
+    tempHpLock: false,
+    professions: []
   }
 }
 
@@ -208,7 +225,11 @@ export function normalizeSheet(raw: unknown): PcSheet {
       fail: int(ds.fail, 0, 0, 3),
       stable: ds.stable === true,
       optionUsed: ds.optionUsed === true
-    }
+    },
+    otherGearLb: Math.max(0, Math.min(100000, Number.isFinite(Number(r.otherGearLb)) ? Math.round(Number(r.otherGearLb) * 100) / 100 : 0)),
+    critRange: int(r.critRange, 20, 2, 20),
+    tempHpLock: r.tempHpLock === true,
+    professions: normalizeCharacterProfessions(r.professions)
   }
 }
 

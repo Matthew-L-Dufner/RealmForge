@@ -3,8 +3,9 @@
  * NPCs, quests made in a conversation), the system prompt for the optional API analysis of
  * PDF/DOCX files, and the JSON schema that constrains the API's output.
  */
-import { defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META } from './houseRules'
+import { CRIT_MODES, defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META, INITIATIVE_GROUPINGS, REST_PRESETS } from './houseRules'
 import { BUNDLE_EXTENSION } from './importBundle'
+import { HOMEBREW_FIELD_KEYS } from './homebrew'
 
 const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
 - Blank lines separate paragraphs. "## Heading" / "### Heading" for headings.
@@ -28,20 +29,28 @@ function paramsExample(kind: (typeof HOUSE_RULE_KINDS)[number]): string {
 /** The house rule kinds the app runs, each with its settings ("params"). */
 export const HOUSE_RULE_SHAPES = [
   ...HOUSE_RULE_KINDS.map((k) => `- ${k} (${HOUSE_RULE_META[k].label}): ${paramsExample(k)}`),
-  `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`
+  `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`,
+  `professions: "ranks" are cumulative XP thresholds from rank 0 (XP 0) with a "bonus" each and "gate": true where a rank also needs a breakthrough; "gear" tiers have a "bonus" and the lowest "minRank"; "bookStart" null or { "penalty", "fieldHours" }; "unfamiliarBelow", "mentorCap" and study "capRank" null mean never. gathering: "tiers" have a search "dc", "pointsPerUnit" (used when "yield" is "points": units = gather total ÷ points), "minutesPerUnit" and "xpPerUnit"; "yield" "margin" gives 1 unit on a success and 1 more per "marginStep" over the DC; "outOfArea" lists DC penalties; "escalation" is +DC per earlier find in the same "escalationArea" ("cell" or "zone") until "respawnDays" (null = never); "pace" lists searches per day by travel pace; crits.nat20Tier is a tier id, nat20Gather { "units", "minutes" or null, "tiers": [] = every tier }, double20 { "units", "minutes" } or null.`,
+  `critDamage "mode" is one of ${CRIT_MODES.join(', ')}; initiative "grouping" is one of ${INITIATIVE_GROUPINGS.join(', ')}; monsterHp and levelUpHp "mode" is average, rolled or max; flanking "mode" is advantage or bonus; resting "preset" is one of ${REST_PRESETS.join(', ')} (minutes used only for custom); levelling "mode" is xp or milestone and "split" even or full; encumbrance "mode" is standard or variant; exhaustion "mode" is "2014" or "2024"; concentration "max" null means no cap; tempHp "cap" null means temp HP stack without a cap; critHealing "threshold" is the natural d20 roll (2–20) that doubles healing (times "multiplier").`
 ].join('\n')
 
 const ENTRY_SHAPES = `{
   "format": "realmforge", "version": 1, "name": "<adventure or set name>",
   "wiki": [ {
-    "title": "...", "type": "location" | "faction" | "lore" | "shop" | "item",
+    "title": "...", "type": "location" | "faction" | "lore" | "shop" | "item" | "spell" | "class" | "subclass" | "species" | "feat",
     "parent": "<title of the containing page, e.g. the town a tavern is in> or null",
     "fields": { /* optional, by type:
        location: kind (Region|City|Town|Village|Dungeon|Wilderness|Landmark|Building|Plane), region, population, ruler
        faction:  leader, headquarters, alignment, goals
        lore:     category (History|Religion|Legend|Culture|Magic|Prophecy), era
        shop:     owner, location, prices (Cheap (×0.8)|Standard|Expensive (×1.5))
-       item:     itemType (Armor|Potion|Ring|Rod|Scroll|Staff|Wand|Weapon|Wondrous Item), rarity (Common|Uncommon|Rare|Very Rare|Legendary|Artifact), attunement, value */ },
+       item:     itemType (Armor|Potion|Ring|Rod|Scroll|Staff|Wand|Weapon|Wondrous Item), rarity (Common|Uncommon|Rare|Very Rare|Legendary|Artifact), attunement, value
+       homebrew (the world's own rules content; the description goes in "content"):
+       spell:    level ("Cantrip" or 1–9), school, castingTime, range, components, duration, concentration ("yes"), ritual ("yes"), classes, damage (types, e.g. "fire, radiant"), save
+       class:    hitDie ("d8"), caster (Full caster|Half caster|Half caster (rounded up)|Third caster|Pact magic|None), spellAbility, primaryAbility, saves, armor, weapons, skills
+       subclass: className (the class it belongs to), gainedAt (level), caster (for a subclass that gives a non-caster class spells, e.g. "Third caster")
+       species:  size, speed, creatureType, darkvision, languages, abilityScores
+       feat:     category, prerequisite, abilityIncrease, repeatable ("yes") */ },
     "tags": ["..."],
     "content": "<markdown>",
     "inventory": [ { "name": "Rope (50 ft)", "price": "1 gp", "qty": "", "notes": "" } ]   // shops only
@@ -69,7 +78,8 @@ const ENTRY_SHAPES = `{
         "advancement": "5–6 HD (Medium)", "levelAdjustment": "—", "nonabilities": ["con"], "description": ""
       }
     },
-    "notes": "<markdown>", "tags": []
+    "notes": "<markdown>", "tags": [],
+    "overlay": { "id": "<a species adjustment overlay's id>", "level": 7, "variant": "<variant id> or null", "breed": "<breed id> or null", "archetype": "<archetype id> or null", "resourcePoints": 0 }   // optional
   } ],
   "quests": [ {
     "title": "...", "status": "rumor" | "active" | "on-hold" | "completed" | "failed",
@@ -89,7 +99,8 @@ const ENTRY_SHAPES = `{
     "pins": [ { "x": 640, "y": 410, "title": "Stonehill Inn", "category": "location|quest|encounter|npc|shop|trap",
                 "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>" } ],
     "zones": [ { "name": "Wolf Woods", "points": [100,100, 400,80, 420,300, 90,320], "color": "#f59e0b",
-                 "notes": "", "playerVisible": false, "table": "<name of a random table>" } ]
+                 "notes": "", "playerVisible": false, "table": "<name of a random table>",
+                 "resources": [ { "name": "Silverleaf", "profession": "Herbalism", "tier": "<tier id or name of the gathering rule>", "respawnDays": null } ] } ]
   } ],
   "encounters": [ {                                // prepared fights for the open campaign
     "name": "Goblin Ambush", "notes": "<markdown: tactics, terrain, treasure>",
@@ -101,7 +112,9 @@ const ENTRY_SHAPES = `{
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
     "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
-    "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ]   // SRD names are matched to the compendium
+    "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ],   // SRD names are matched to the compendium
+    "professions": [ { "name": "Herbalism", "xp": 120, "gear": "<gear tier id>", "unlocked": [] } ],   // optional (professions house rule)
+    "overlay": "<a species adjustment overlay's id>"   // optional; or { "id", "variant", "breed", "archetype", "resourcePoints", "abilityChoice": { "mode": "single" | "split", "primaryAbility": "WIS", "secondaryAbility": "CON", "levelBonusAbility": "STR" } }
   } ],
   "reactions": [ {                                  // lore reactions: the DM is notified when the two meet in play
     "source": "<exact name of the NPC, wiki page (place, faction…) or quest that reacts>",
@@ -116,7 +129,9 @@ const ENTRY_SHAPES = `{
     "title": "...", "text": "<the rule as written; '- ' lists and '| a | b |' table rows are kept>",
     "params": { },                                  // the kind's settings, as in the list below
     "editions": [ "3.5e", "5e", "5.5e" ]            // the game rules it applies to; [] = every campaign
-  } ]
+  } ],
+  "overlays": [ ]                                   // species adjustment overlays: full realmforge.species_overlay/1 definitions
+                                                    // (RealmForge saves the JSON Schema from its Species Adjustments page)
 }
 
 House rule kinds and their settings:
@@ -132,6 +147,8 @@ Rules for the bundle:
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
 - When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.
+- Homebrew spells, classes, subclasses, species and feats are wiki entries of those types with the fields below; a homebrew class's caster type and hit die give characters spell slots and level-up hit points.
+- Species adjustment overlays (a curse, a planar or spiritual change, a template laid over a species) follow the realmforge.species_overlay/1 JSON Schema, which I can give you: put each one in "overlays", or in its own .overlay.json file, and give characters and NPCs who have it an "overlay" with its id.
 - When an NPC, place, faction or quest would react to a player character, an item they carry (a holy symbol, a stolen sword), magic they use (a spell, a school such as Necromancy, a damage type such as fire), their class, species or a trait (a background, a faction, a deity), add a lore reaction: RealmForge notifies me when the two meet in play.
 
 ${CONVENTIONS}
@@ -150,7 +167,7 @@ Extract every distinct, reusable entry the text describes:
 - tables: every random/rollable table, with weights equal to the number of die faces each row covers.
 - encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
-- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore.
+- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore; and the homebrew spells, classes, subclasses, species and feats the text defines (types spell, class, subclass, species, feat, with their fields; the rules text goes in "content").
 - reactions: how an NPC, place, faction or quest reacts to a kind of character or what they carry or cast, when the text says so ("the priests attack anyone bearing the symbol of Bane", "the dryad flees from fire", "elves are refused entry"). "source" is the exact name of the NPC, wiki entry or quest; "trigger" is item, spell, school (of magic), damage (type), class, species or trait; "target" is what they react to; "check" a DC the text gives.
 - houseRules: rule changes the text states (house rules, variant or setting rules). "kind" is the matching kind from the list below and "params" its settings as a JSON object written as a string, read from the text; a rule no kind covers is "reference" with "params": "{}". "text" is the rule as written. "editions" lists the game rules it is limited to ("3.5e", "5e", "5.5e"), or [] for all. A document that is a set of rules gives only houseRules.
 
@@ -189,11 +206,16 @@ export const ANALYSIS_JSON_SCHEMA = obj({
   wiki: list(
     obj({
       title: S,
-      type: enumOf(['location', 'faction', 'lore', 'shop', 'item']),
+      type: enumOf(['location', 'faction', 'lore', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat']),
       parent: NS,
       fields: obj(
         Object.fromEntries(
-          ['kind', 'region', 'population', 'ruler', 'leader', 'headquarters', 'alignment', 'goals', 'category', 'era', 'owner', 'location', 'prices', 'itemType', 'rarity', 'attunement', 'value'].map((k) => [k, NS])
+          [
+            ...new Set([
+              ...['kind', 'region', 'population', 'ruler', 'leader', 'headquarters', 'alignment', 'goals', 'category', 'era', 'owner', 'location', 'prices', 'itemType', 'rarity', 'attunement', 'value'],
+              ...Object.values(HOMEBREW_FIELD_KEYS).flat()
+            ])
+          ].map((k) => [k, NS])
         )
       ),
       tags: list(S),

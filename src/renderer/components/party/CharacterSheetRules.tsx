@@ -1,4 +1,4 @@
-import { Award, Crosshair, Languages, Plus, Shield, ShieldCheck, Sparkle, TrendingUp, TriangleAlert, Wand2, X } from 'lucide-react'
+import { Award, Crosshair, HeartPulse, Languages, Plus, Shield, ShieldCheck, Sparkle, TrendingUp, TriangleAlert, Wand2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { CharacterPatch, CharacterRecord, GameRules } from '@shared/domain'
 import type { ActiveRules } from '@shared/houseRules'
@@ -8,9 +8,9 @@ import { ABILITY_SHORT, fmtMod } from '../../lib/dnd'
 import {
   ARMOR_35,
   ARMOR_5E,
-  armorClass,
   attackBonus,
   attackEnchantments,
+  critHealThreshold,
   damageBonus,
   factionsOf,
   featureValue,
@@ -18,15 +18,17 @@ import {
   languageNames,
   renamedLanguage,
   renownIssues,
-  savingThrows,
   threatRange,
   threatText,
   traitSaveDc
 } from '../../lib/houseRules'
 import { cn } from '../../lib/utils'
 import { useWiki } from '../../stores/codexStores'
+import { useOverlayView } from '../../stores/overlayStore'
+import { characterSaves, overlayArmorBreakdown } from '../../lib/speciesOverlays'
 import { openEntity } from '../../stores/entityIndex'
 import { Button } from '../ui/button'
+import { ProfessionsSection } from './ProfessionsSection'
 import { Input, NativeSelect } from '../ui/input'
 import { Switch } from '../ui/switch'
 
@@ -135,7 +137,8 @@ function LanguagesSection({ pc, rules, setSheet }: { pc: CharacterRecord; rules:
 function ArmorSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; edition: GameRules; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
   const a = pc.sheet.armor
   const setArmor = (patch: Partial<PcArmor>) => setSheet({ armor: { ...a, ...patch } })
-  const result = armorClass(pc, edition, rules)
+  const view = useOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level })
+  const { base: result, ac, note } = overlayArmorBreakdown(pc, edition, rules, view)
   const presets = edition === '3.5e' ? ARMOR_35 : ARMOR_5E
   const worn = a.kind === 'light' || a.kind === 'medium' || a.kind === 'heavy'
   const materials: Material[] = ['', 'masterwork', 'lightMetal', 'adamantine']
@@ -236,9 +239,10 @@ function ArmorSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; e
         </Small>
       </div>
       <p className="text-xs" data-testid="armor-ac">
-        <span className={cn('font-semibold', a.auto ? 'text-primary' : 'text-foreground')}>AC {result.ac}</span>
+        <span className={cn('font-semibold', a.auto ? 'text-primary' : 'text-foreground')}>AC {ac}</span>
         <span className="text-muted-foreground"> = {result.parts.map((p) => `${p.label} ${p.value >= 0 && p !== result.parts[0] ? '+' : ''}${p.value}`).join(' ')}</span>
-        {!a.auto && result.ac !== pc.ac && <span className="text-muted-foreground"> · the sheet says {pc.ac} (switch on “From armor” to use this)</span>}
+        {note && <span className="text-muted-foreground"> · {note}</span>}
+        {!a.auto && ac !== pc.ac && <span className="text-muted-foreground"> · the sheet says {pc.ac} (switch on “From armor” to use this)</span>}
       </p>
       {result.notes.map((n) => (
         <p key={n} className="text-[11px] text-muted-foreground">
@@ -252,7 +256,8 @@ function ArmorSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; e
 /* ---------------------------------- saves -------------------------------- */
 
 function SavesSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; edition: GameRules; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
-  const saves = savingThrows(pc, edition, rules)
+  const view = useOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level })
+  const saves = characterSaves(pc, edition, rules, view)
   const dcAbility = pc.sheet.traitAbility
   const trait = rules.traitSaveDc ? (dcAbility ? traitSaveDc(pc, dcAbility, rules) : null) : null
   return (
@@ -473,6 +478,44 @@ function AttacksSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord;
   )
 }
 
+/* ---------------------------- critical healing ---------------------------- */
+
+function CritHealingSection({ pc, rules, setSheet }: { pc: CharacterRecord; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
+  const rule = rules.critHealing!
+  const effective = critHealThreshold(pc, rules)
+  const fromWeapon = rule.threatRanges && effective < Math.min(rule.threshold, pc.sheet.critRange)
+  return (
+    <Section icon={<HeartPulse />} title="Critical healing" label="Critical healing">
+      <div className="flex flex-wrap items-end gap-3">
+        <Small label="Critical range (features, feats, items)">
+          <span className="flex items-center gap-1">
+            <Input
+              type="number"
+              min={2}
+              max={20}
+              value={pc.sheet.critRange}
+              onChange={(e) => setSheet({ critRange: Math.max(2, Math.min(20, int(e.target.value, 20))) })}
+              className="h-8 w-16 text-center"
+              aria-label="Critical range"
+              disabled={!rule.threatRanges}
+            />
+            <span className="text-sm">–20</span>
+          </span>
+        </Small>
+        <p className="pb-1.5 text-xs text-muted-foreground" data-testid="heal-crit">
+          This character’s healing crits on{' '}
+          <span className="font-semibold text-primary">
+            {effective}
+            {effective < 20 ? '–20' : ''}
+          </span>{' '}
+          (×{rule.multiplier}){fromWeapon ? ', from a weapon’s threat range' : ''}
+          {!rule.threatRanges ? '; expanded ranges don’t count in this setting' : ''}.
+        </p>
+      </div>
+    </Section>
+  )
+}
+
 /* --------------------------------- scaling ------------------------------- */
 
 function ScalingSection({ pc, rules, setSheet }: { pc: CharacterRecord; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
@@ -608,8 +651,10 @@ export function CharacterSheetRules({ pc, edition, rules, set }: { pc: Character
       <ArmorSection pc={pc} edition={edition} rules={rules} setSheet={setSheet} />
       <SavesSection pc={pc} edition={edition} rules={rules} setSheet={setSheet} />
       <AttacksSection pc={pc} edition={edition} rules={rules} setSheet={setSheet} />
+      {rules.critHealing && <CritHealingSection pc={pc} rules={rules} setSheet={setSheet} />}
       {(rules.scaling || pc.sheet.features.length > 0) && <ScalingSection pc={pc} rules={rules} setSheet={setSheet} />}
       {(rules.renown || pc.sheet.renown.length > 0) && <RenownSection pc={pc} rules={rules} setSheet={setSheet} />}
+      {(rules.professions || pc.sheet.professions.length > 0) && <ProfessionsSection pc={pc} rules={rules} setSheet={setSheet} />}
       <LanguagesSection pc={pc} rules={rules} setSheet={setSheet} />
       {rules.ids.length > 0 && (
         <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">

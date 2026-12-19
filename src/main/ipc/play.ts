@@ -46,6 +46,11 @@ export function registerPlayIpc(ctx: MainContext): void {
   })
   handle('shops:undo', (_e, id) => repo.undoShopTransaction(connection.db, requireCampaign(), id))
 
+  handle('gathering:list', () => repo.listGatheringFinds(connection.db, requireCampaign()))
+  handle('gathering:record', (_e, input) => repo.recordGather(connection.db, requireCampaign(), input))
+  handle('gathering:undo', (_e, id) => repo.undoGather(connection.db, requireCampaign(), id))
+  handle('gathering:gain', (_e, gains) => repo.addProfessionGains(connection.db, requireCampaign(), gains))
+
   handle('trackers:list', () => repo.listTrackers(connection.db, requireCampaign()))
   handle('trackers:create', (_e, input) => repo.createTracker(connection.db, requireCampaign(), input))
   handle('trackers:update', (_e, id, patch) => repo.updateTracker(connection.db, id, patch))

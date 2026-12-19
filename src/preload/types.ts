@@ -9,6 +9,7 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '../shared/houseRules'
+import type { OverlayPackResult, SpeciesOverlayRecord } from '../shared/speciesOverlay'
 import type {
   LoreAlertCreate,
   LoreAlertRecord,
@@ -30,6 +31,10 @@ import type {
   TrackerTickResult,
   ShopBuyInput,
   ShopSellInput,
+  GatherInput,
+  GatherResult,
+  GatheringFindRecord,
+  ProfessionGain,
   ShopStatePatch,
   ShopStateRecord,
   ShopTradeResult,
@@ -262,6 +267,18 @@ export interface IpcContract {
   'houseRules:update': (id: string, patch: HouseRulePatch) => HouseRuleRecord
   'houseRules:delete': (id: string) => void
 
+  /** Species adjustment overlays (world content). */
+  'overlays:list': () => SpeciesOverlayRecord[]
+  /** Replaces an overlay's definition (checked against the format; refused with the problems). */
+  'overlays:update': (id: string, definition: unknown) => SpeciesOverlayRecord
+  'overlays:delete': (id: string) => void
+  /** Saves overlays in one transaction; one with the same id is replaced. */
+  'overlays:import': (definitions: unknown[]) => { saved: SpeciesOverlayRecord[]; replaced: string[] }
+  /** Opens and checks a `.overlay.json` file (null when cancelled); nothing is saved yet. */
+  'overlays:openPack': () => (OverlayPackResult & { fileName: string }) | null
+  'overlays:exportPack': (id: string) => string | null
+  'overlays:saveSchema': () => string | null
+
   'calendarEvents:list': () => CalendarEventRecord[]
   'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
   'calendarEvents:update': (id: string, patch: CalendarEventPatch) => CalendarEventRecord
@@ -326,6 +343,10 @@ export interface IpcContract {
   'shops:buy': (input: ShopBuyInput) => ShopTradeResult
   'shops:sell': (input: ShopSellInput) => ShopTradeResult
   'shops:undo': (transactionId: string) => ShopTradeResult
+  'gathering:list': () => GatheringFindRecord[]
+  'gathering:record': (input: GatherInput) => GatherResult
+  'gathering:undo': (id: string) => GatherResult
+  'gathering:gain': (gains: ProfessionGain[]) => CharacterRecord[]
 
   /** NPC & monster tracker tokens of the active campaign (all maps). */
   'trackers:list': () => TrackerRecord[]
@@ -526,6 +547,15 @@ export interface RealmForgeApi {
     dismiss(ids: string[] | null): Promise<void>
   }
   houseRules: Crud<HouseRuleRecord, HouseRuleCreate, HouseRulePatch>
+  overlays: {
+    list(): Promise<SpeciesOverlayRecord[]>
+    update(id: string, definition: unknown): Promise<SpeciesOverlayRecord>
+    delete(id: string): Promise<void>
+    import(definitions: unknown[]): Promise<{ saved: SpeciesOverlayRecord[]; replaced: string[] }>
+    openPack(): Promise<(OverlayPackResult & { fileName: string }) | null>
+    exportPack(id: string): Promise<string | null>
+    saveSchema(): Promise<string | null>
+  }
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {
@@ -566,6 +596,14 @@ export interface RealmForgeApi {
     buy(input: ShopBuyInput): Promise<ShopTradeResult>
     sell(input: ShopSellInput): Promise<ShopTradeResult>
     undo(transactionId: string): Promise<ShopTradeResult>
+  }
+  gathering: {
+    list(): Promise<GatheringFindRecord[]>
+    /** Records a find and what was gathered (loot, profession XP) in one go. */
+    record(input: GatherInput): Promise<GatherResult>
+    undo(id: string): Promise<GatherResult>
+    /** Profession XP or field time outside a find (study, searches that found nothing). */
+    gain(gains: ProfessionGain[]): Promise<CharacterRecord[]>
   }
   xp: {
     list(): Promise<XpAwardRecord[]>
