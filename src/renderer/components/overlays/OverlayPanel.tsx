@@ -459,8 +459,9 @@ export function OverlayPanel({ state, onChange, name, abilities, level, classes,
       {(view.abilityChanges.length > 0 || view.substitutions) && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {view.abilityChanges.map((a) => (
-            <Chip key={a.ability} tone={a.locked ? 'warn' : 'primary'} title={a.locked ? 'Locked by the overlay' : undefined}>
+            <Chip key={a.ability} tone={a.locked ? 'warn' : 'primary'} title={a.locked ? 'Locked by the overlay' : a.capped ? 'Stopped at the ability score maximum (house rule)' : undefined}>
               {a.ability} {a.base} → {a.value}
+              {a.capped ? ' (max)' : ''}
             </Chip>
           ))}
           {view.substitutions?.hp && <Chip>HP per level: {abilityName(view.substitutions.hp)}</Chip>}

@@ -18,6 +18,7 @@ import { currentHomebrewCasters, currentHomebrewHitDice } from '../../stores/hom
 import { HomebrewLinks } from '../homebrew/HomebrewLinks'
 import { homebrewSpecies } from '@shared/homebrew'
 import { useActiveRules } from '../../stores/houseRulesStore'
+import { abilityInputMax, scoreOverMax } from '@shared/houseRules'
 import { Backlinks } from '../codex/Backlinks'
 import { CharacterReactions } from '../lore/ReactionsPanel'
 import { OverlayPanel } from '../overlays/OverlayPanel'
@@ -206,21 +207,29 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
 
       <Field label="Ability scores">
         <div className="grid grid-cols-6 gap-2">
-          {ABILITIES.map((a) => (
-            <label key={a} className="flex flex-col items-center gap-0.5 rounded-lg border border-border bg-background/40 p-2">
-              <span className="text-[11px] font-semibold text-muted-foreground">{ABILITY_SHORT[a]}</span>
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={pc.abilities[a]}
-                aria-label={`${ABILITY_SHORT[a]} score`}
-                onChange={(e) => set({ abilities: { ...pc.abilities, [a]: int(e.target.value, 10) } })}
-                className="w-full bg-transparent text-center text-lg font-semibold tabular-nums outline-none"
-              />
-              <span className="text-xs text-muted-foreground">{fmtMod(abilityMod(pc.abilities[a]))}</span>
-            </label>
-          ))}
+          {ABILITIES.map((a) => {
+            const over = scoreOverMax(pc.abilities[a], houseRules, 'pc')
+            return (
+              <label
+                key={a}
+                title={over !== null ? `Above the ability score maximum of ${over} (house rule)` : undefined}
+                className={cn('flex flex-col items-center gap-0.5 rounded-lg border bg-background/40 p-2', over !== null ? 'border-amber-500/70' : 'border-border')}
+              >
+                <span className="text-[11px] font-semibold text-muted-foreground">{ABILITY_SHORT[a]}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={abilityInputMax(houseRules, 'pc')}
+                  value={pc.abilities[a]}
+                  aria-label={`${ABILITY_SHORT[a]} score`}
+                  onChange={(e) => set({ abilities: { ...pc.abilities, [a]: int(e.target.value, 10) } })}
+                  className="w-full bg-transparent text-center text-lg font-semibold tabular-nums outline-none"
+                />
+                <span className="text-xs text-muted-foreground">{fmtMod(abilityMod(pc.abilities[a]))}</span>
+                {over !== null && <span className="text-[10px] text-amber-400">over {over}</span>}
+              </label>
+            )
+          })}
         </div>
       </Field>
 

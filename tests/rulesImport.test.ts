@@ -116,6 +116,7 @@ const RULES_DOC: DocBlock[] = [
   P('- Carrying Capacity: You are encumbered above 4 times your Strength, heavily encumbered above 8 times your Strength, and can carry up to 12 times your Strength.'),
   P('- Exhaustion: We use the older rules: disadvantage on ability checks at level 1, speed halved at level 2.'),
   P('- Hit Points on Level Up: Roll the hit die when you gain a level and re-roll 1s.'),
+  P('- Ability Scores: There is no maximum ability score in Valdorn.'),
   P('- Selling: Merchants pay 40% of the list price for goods.'),
   P('- Shattered Shields: When a creature takes damage from a critical hit, its temporary hit points absorb the damage first and any that remain are lost.'),
   P('- Mending Luck: Whenever a creature is healed, the healer rolls a d20; on a 19 or 20 the healing is tripled. Advantage on spell attacks applies to this roll.'),

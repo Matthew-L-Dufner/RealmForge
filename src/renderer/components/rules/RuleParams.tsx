@@ -465,6 +465,17 @@ export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: 
         </div>
       )
     }
+    case 'abilityMax': {
+      const v = params as HouseRuleParamsMap['abilityMax']
+      const none = v.pcMax === null && v.absoluteMax === null
+      return (
+        <div className={grid}>
+          <Toggle label="No maximum: scores can rise without limit" checked={none} onChange={(on) => set(on ? { pcMax: null, absoluteMax: null } : { pcMax: 20, absoluteMax: 30 })} />
+          {!none && <Num label="Player characters up to" value={v.pcMax} min={1} blank="no limit" onChange={(pcMax) => set({ pcMax })} />}
+          {!none && <Num label="Any creature up to" value={v.absoluteMax} min={1} blank="no limit" onChange={(absoluteMax) => set({ absoluteMax })} />}
+        </div>
+      )
+    }
     case 'shopRates': {
       const v = params as HouseRuleParamsMap['shopRates']
       return (

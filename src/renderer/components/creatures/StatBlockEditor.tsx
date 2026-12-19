@@ -2,6 +2,9 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { ABILITIES, CREATURE_SIZES, isStatBlock35, type AbilityKey, type StatBlock, type StatEntry } from '@shared/statblock'
 import { abilityMod, ABILITY_SHORT, CR_TABLE, crInfo, fmtMod } from '../../lib/dnd'
 import { Field } from '../codex/common'
+import { abilityInputMax, scoreOverMax } from '@shared/houseRules'
+import { cn } from '../../lib/utils'
+import { useActiveRules } from '../../stores/houseRulesStore'
 import { Input, NativeSelect, Textarea } from '../ui/input'
 import { StatBlockEditor35 } from './StatBlockEditor35'
 
@@ -28,6 +31,7 @@ export function StatBlockEditor({ stats, onChange }: { stats: StatBlock; onChang
 
 function StatBlockEditor5e({ stats, onChange }: { stats: StatBlock; onChange(stats: StatBlock): void }) {
   const set = (patch: Partial<StatBlock>) => onChange({ ...stats, ...patch })
+  const rules = useActiveRules()
   const info = crInfo(stats.cr)
   const setSave = (a: AbilityKey, v: string) => {
     const saves = { ...stats.saves }
@@ -76,8 +80,14 @@ function StatBlockEditor5e({ stats, onChange }: { stats: StatBlock; onChange(sta
 
       <div>
         <div className="grid grid-cols-6 gap-2">
-          {ABILITIES.map((a) => (
-            <div key={a} className="flex flex-col items-center gap-1 rounded-lg border border-border bg-background/40 p-2">
+          {ABILITIES.map((a) => {
+            const over = scoreOverMax(stats.abilities[a], rules, 'creature')
+            return (
+            <div
+              key={a}
+              title={over !== null ? `Above the ability score maximum of ${over} (house rule)` : undefined}
+              className={cn('flex flex-col items-center gap-1 rounded-lg border bg-background/40 p-2', over !== null ? 'border-amber-500/70' : 'border-border')}
+            >
               <label htmlFor={`sb-ab-${a}`} className="text-[11px] font-semibold text-muted-foreground">
                 {ABILITY_SHORT[a]}
               </label>
@@ -85,7 +95,7 @@ function StatBlockEditor5e({ stats, onChange }: { stats: StatBlock; onChange(sta
                 id={`sb-ab-${a}`}
                 type="number"
                 min={1}
-                max={30}
+                max={abilityInputMax(rules, 'creature')}
                 value={stats.abilities[a]}
                 onChange={(e) => set({ abilities: { ...stats.abilities, [a]: num(e.target.value, 10) } })}
                 className="w-full bg-transparent text-center text-lg font-semibold tabular-nums outline-none"
@@ -98,8 +108,10 @@ function StatBlockEditor5e({ stats, onChange }: { stats: StatBlock; onChange(sta
                 onChange={(e) => setSave(a, e.target.value)}
                 className="w-full rounded bg-background/60 text-center text-xs outline-none placeholder:text-muted-foreground/50"
               />
+              {over !== null && <span className="text-[10px] text-amber-400">over {over}</span>}
             </div>
-          ))}
+            )
+          })}
         </div>
         <p className="mt-1 text-[11px] text-muted-foreground">Fill in the save field only for proficient saving throws.</p>
       </div>

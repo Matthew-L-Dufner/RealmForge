@@ -90,13 +90,17 @@ text shown on the House Rules page and in the quick reference.
   `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
   `freeSpeech`, `tempHp`, `critShatter`, `critHealing`, `enchantments`, `materials`, the optional rules `critDamage`,
   `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
-  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, the profession rules
+  `levelling`, `encumbrance`, `exhaustion`, `levelUpHp`, `abilityMax` and `shopRates`, the profession rules
   `professions` and `gathering`, or `reference` (shown, not run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
   `group-initiative`, `gritty-realism`, `milestone`, `carrying-capacity`, `critical-shatter` or
-  `critical-healing`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
+  `critical-healing`, `ability-score-maximum`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
   kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
+- Ability score maximum: `abilityMax` has `pcMax` (player characters) and `absoluteMax` (any creature), each a
+  number or `null` for no maximum (`{ "pcMax": null, "absoluteMax": null }` = scores rise without limit;
+  `"noMaximum": true` is read too). Scores above it are flagged in the editors, never cut down, and species
+  adjustments stop their bonuses at it. Imported scores may go up to 999.
 - Temporary hit points: `tempHp` makes them stack up to `cap` (`null` = no cap); a grant marked as
   not stacking keeps the larger amount, and with `lockNonStacking` such temp HP also keep later
   grants from stacking on top. `critShatter` (no settings): a critical hit's damage drains temp HP

@@ -3,8 +3,10 @@ import type { CharacterRecord, Combatant } from '@shared/domain'
 import type { CharacterOverlayState, SpeciesOverlayDefinition, SpeciesOverlayRecord } from '@shared/speciesOverlay'
 import type { StatBlock } from '@shared/statblock'
 import type { AbilityKey } from '@shared/statblock'
+import { abilityScoreMax, type ActiveRules } from '@shared/houseRules'
 import { overlayView, type OverlayView } from '../lib/speciesOverlays'
 import { errorMessage } from '../lib/utils'
+import { currentRules, useActiveRules } from './houseRulesStore'
 import { useUi } from './uiStore'
 
 interface OverlayState {
@@ -71,23 +73,25 @@ export function overlayDefinition(items: SpeciesOverlayRecord[], state: Characte
   return items.find((o) => o.key === state.overlayId)?.definition ?? null
 }
 
+type Bearer = { abilities: Record<AbilityKey, number>; level?: number }
+
+/** The bearer with the ability score maximum of the house rules: PCs pass their level, NPCs and monsters don't. */
+function withMax(bearer: Bearer, rules: ActiveRules): Bearer & { maxScore: number | null } {
+  return { ...bearer, maxScore: abilityScoreMax(rules, bearer.level === undefined ? 'creature' : 'pc') }
+}
+
 /** What a bearer's overlay gives now; null without one (or when its pack is missing). */
-export function useOverlayView(
-  state: CharacterOverlayState | null | undefined,
-  bearer: { abilities: Record<AbilityKey, number>; level?: number }
-): OverlayView | null {
+export function useOverlayView(state: CharacterOverlayState | null | undefined, bearer: Bearer): OverlayView | null {
   const items = useOverlays((s) => s.items)
+  const rules = useActiveRules()
   const def = overlayDefinition(items, state)
-  return def && state ? overlayView(def, state, bearer) : null
+  return def && state ? overlayView(def, state, withMax(bearer, rules)) : null
 }
 
 /** Outside React. */
-export function currentOverlayView(
-  state: CharacterOverlayState | null | undefined,
-  bearer: { abilities: Record<AbilityKey, number>; level?: number }
-): OverlayView | null {
+export function currentOverlayView(state: CharacterOverlayState | null | undefined, bearer: Bearer): OverlayView | null {
   const def = overlayDefinition(useOverlays.getState().items, state)
-  return def && state ? overlayView(def, state, bearer) : null
+  return def && state ? overlayView(def, state, withMax(bearer, currentRules())) : null
 }
 
 const NEUTRAL: Record<AbilityKey, number> = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }

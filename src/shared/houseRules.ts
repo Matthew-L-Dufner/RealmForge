@@ -38,6 +38,7 @@ export const HOUSE_RULE_KINDS = [
   'encumbrance',
   'exhaustion',
   'levelUpHp',
+  'abilityMax',
   'shopRates',
   'professions',
   'gathering',
@@ -320,6 +321,16 @@ export interface LevelUpHpParams {
   rerollOnes: boolean
 }
 
+export interface AbilityMaxParams {
+  /** The highest a player character's ability score can be raised (null = no limit of their own). */
+  pcMax: number | null
+  /** The highest any creature's ability score can be (null = no limit). */
+  absoluteMax: number | null
+}
+
+/** The largest ability score the app stores (a sanity bound, not a rule). */
+export const ABILITY_SCORE_LIMIT = 999
+
 export interface ShopRatesParams {
   /** What shops pay for the party's items, in % of their value. */
   sellPct: number
@@ -364,6 +375,7 @@ export interface HouseRuleParamsMap {
   encumbrance: EncumbranceParams
   exhaustion: ExhaustionParams
   levelUpHp: LevelUpHpParams
+  abilityMax: AbilityMaxParams
   shopRates: ShopRatesParams
   professions: ProfessionsParams
   gathering: GatheringParams
@@ -495,6 +507,7 @@ export function defaultParams<K extends HouseRuleKind>(kind: K): HouseRuleParams
     encumbrance: () => ({ mode: 'variant', capacity: 15, encumbered: 5, heavy: 10 }),
     exhaustion: () => ({ mode: '2024' }),
     levelUpHp: () => ({ mode: 'average', rerollOnes: false }),
+    abilityMax: () => ({ pcMax: 20, absoluteMax: 30 }),
     shopRates: () => ({ sellPct: 50 }),
     professions: defaultProfessions,
     gathering: defaultGathering,
@@ -766,6 +779,14 @@ export const HOUSE_RULE_META: Record<HouseRuleKind, HouseRuleKindMeta> = {
     text: 'On gaining a level, a character gains the average of their class’s hit die (rounded up) plus their Constitution modifier.',
     editions: []
   },
+  abilityMax: {
+    label: 'Ability score maximum',
+    area: 'Characters',
+    where: 'Character editor and NPC stat blocks (scores above the maximum are flagged) and species adjustments (their bonuses stop at the maximum).',
+    title: 'Ability score maximum',
+    text: 'Ability score increases, species bonuses and feats can’t raise a player character’s score above 20, and no creature’s score can go above 30. Magic items and features that set a score or raise the maximum still apply.',
+    editions: ['5e', '5.5e']
+  },
   shopRates: {
     label: 'Shop selling rate',
     area: 'World',
@@ -919,6 +940,13 @@ export function describeParams(kind: HouseRuleKind, raw: unknown): string {
     case 'levelUpHp': {
       const x = p as LevelUpHpParams
       return x.mode === 'rolled' ? `Rolled hit points${x.rerollOnes ? ', re-roll 1s' : ''}` : x.mode === 'max' ? 'Maximum hit points' : 'Average hit points'
+    }
+    case 'abilityMax': {
+      const x = p as AbilityMaxParams
+      if (x.pcMax === null && x.absoluteMax === null) return 'No maximum ability score'
+      const pc = x.pcMax === null ? 'no limit of their own' : `up to ${x.pcMax}`
+      const any = x.absoluteMax === null ? 'no overall limit' : `any creature up to ${x.absoluteMax}`
+      return `Player characters ${pc}; ${any}`
     }
     case 'shopRates':
       return `Shops pay ${(p as ShopRatesParams).sellPct}% of value`
@@ -1154,6 +1182,18 @@ export function normalizeParams<K extends HouseRuleKind>(kind: K, raw: unknown):
         const x = d as LevelUpHpParams
         return { mode: oneOf(r.mode, LEVEL_UP_HP_MODES, x.mode), rerollOnes: bool(r.rerollOnes, x.rerollOnes) }
       }
+      case 'abilityMax': {
+        const x = d as AbilityMaxParams
+        if (r.noMaximum === true || r.unlimited === true) return { pcMax: null, absoluteMax: null }
+        /** The first of these keys that is given; null, "" or false = no maximum. */
+        const max = (keys: string[], def: number | null): number | null => {
+          const key = keys.find((k) => r[k] !== undefined)
+          if (key === undefined) return def
+          const v = r[key]
+          return v === null || v === '' || v === false ? null : int(v, def ?? 20, 1, ABILITY_SCORE_LIMIT)
+        }
+        return { pcMax: max(['pcMax', 'characters', 'pc'], x.pcMax), absoluteMax: max(['absoluteMax', 'creatures', 'max'], x.absoluteMax) }
+      }
       case 'shopRates':
         return { sellPct: int(r.sellPct, (d as ShopRatesParams).sellPct, 0, 200) }
       case 'professions':
@@ -1215,6 +1255,7 @@ export interface ActiveRules {
   encumbrance: EncumbranceParams | null
   exhaustion: ExhaustionParams | null
   levelUpHp: LevelUpHpParams | null
+  abilityMax: AbilityMaxParams | null
   shopRates: ShopRatesParams | null
   professions: ProfessionsParams | null
   gathering: GatheringParams | null
@@ -1257,6 +1298,7 @@ export function noRules(edition: GameRules = '5.5e'): ActiveRules {
     encumbrance: null,
     exhaustion: null,
     levelUpHp: null,
+    abilityMax: null,
     shopRates: null,
     professions: null,
     gathering: null,
@@ -1337,6 +1379,30 @@ export function activeRules(rules: readonly HouseRuleRecord[], edition: GameRule
     }
   }
   return out
+}
+
+/**
+ * The highest ability score the rules allow for a player character or another creature, or null
+ * when nothing limits it (no rule, or the rule says no maximum). A character's own limit never goes
+ * past the overall one.
+ */
+export function abilityScoreMax(rules: Pick<ActiveRules, 'abilityMax'>, who: 'pc' | 'creature'): number | null {
+  const x = rules.abilityMax
+  if (!x) return null
+  if (who === 'creature' || x.pcMax === null) return x.absoluteMax
+  return x.absoluteMax === null ? x.pcMax : Math.min(x.pcMax, x.absoluteMax)
+}
+
+/** The `max` of an ability score input: 30 without the rule (as before), the rule's maximum with it, none for "no maximum". */
+export function abilityInputMax(rules: Pick<ActiveRules, 'abilityMax'>, who: 'pc' | 'creature'): number | undefined {
+  if (!rules.abilityMax) return 30
+  return abilityScoreMax(rules, who) ?? undefined
+}
+
+/** The maximum a score goes past under the rule, or null (no rule, no maximum, or within it). Scores are flagged, never clamped. */
+export function scoreOverMax(score: number, rules: Pick<ActiveRules, 'abilityMax'>, who: 'pc' | 'creature'): number | null {
+  const max = abilityScoreMax(rules, who)
+  return max !== null && score > max ? max : null
 }
 
 /** Rules that change what the app does (everything but reference notes). */
