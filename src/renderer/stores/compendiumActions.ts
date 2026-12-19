@@ -1,12 +1,15 @@
 import { compendiumId, type SrdEdition, type SrdMagicItem, type SrdSpell } from '@shared/compendium'
 import type { CharacterRecord, WikiPageRecord } from '@shared/domain'
 import { markdownToDoc } from '@shared/markdown'
+import type { AbilityKey } from '@shared/statblock'
 import { castSpell, normalizeSpellcasting, type CharacterSpell, type Spellcasting } from '@shared/spellcasting'
 import { COMPENDIUM_LINK_TOKEN, itemPageFields, itemPageMarkdown, itemValueGp, itemWeightLb } from '../lib/compendium'
 import { concentrationDc } from '../lib/encounter'
+import { conSaveAbility } from '../lib/speciesOverlays'
 import { useLoot, useParty, useWiki } from './codexStores'
 import { currentRules } from './houseRulesStore'
 import { loreCast } from './loreStore'
+import { currentOverlayView } from './overlayStore'
 import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
@@ -70,14 +73,17 @@ export function endConcentration(pc: CharacterRecord): void {
   setSpellcasting(pc, { ...pc.spellcasting, concentration: null })
 }
 
-/** Toasts the CON save DC when a concentrating character takes damage. */
-export function concentrationCheck(name: string, concentratingOn: string | null, damage: number): void {
+/**
+ * Toasts the CON save DC when a concentrating character takes damage. `ability` is the save's
+ * ability when a species adjustment overlay replaces CON for concentration.
+ */
+export function concentrationCheck(name: string, concentratingOn: string | null, damage: number, ability: AbilityKey = 'con'): void {
   if (damage <= 0 || concentratingOn === null) return
   // 3.5e: a Concentration check against 10 + damage + the spell's level; 5e: a CON save.
   const check =
     activeRules() === '3.5e'
       ? `Concentration check DC ${10 + damage} + spell level`
-      : `CON save DC ${concentrationDc(damage, currentRules().concentration)}`
+      : `${ability.toUpperCase()} save DC ${concentrationDc(damage, currentRules().concentration)}${ability !== 'con' ? ' (species adjustment)' : ''}`
   useUi.getState().toast(`${name} took ${damage} damage while concentrating${concentratingOn ? ` on ${concentratingOn}` : ''}: ${check}`, 'info')
 }
 
@@ -130,5 +136,5 @@ export function applyDamageToConcentration(pc: CharacterRecord, next: { hpCurren
     useUi.getState().toast(`${pc.name} drops to 0 HP: concentration${c.name ? ` on ${c.name}` : ''} ends`, 'info')
     return
   }
-  concentrationCheck(pc.name, c.name, damage)
+  concentrationCheck(pc.name, c.name, damage, conSaveAbility(currentOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level }), true))
 }

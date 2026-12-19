@@ -22,6 +22,8 @@ import { applyHpChange } from '../../lib/dnd'
 import { addBleed, turnReminders, turnStartDamage } from '../../lib/houseRules'
 import { xpModeFor } from '../../lib/variantRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
+import { expireSuppressions, turnStartEffects } from '../../lib/speciesOverlays'
+import { combatantOverlay, currentOverlayView } from '../../stores/overlayStore'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { combatantVitals } from './CombatantRow'
 import type { AttackTargetOption } from './AttackRoller'
@@ -131,7 +133,8 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
   const damageCombatants = (combatants: Combatant[], id: string, amount: number, extra: CombatCondition[] = [], crit = false): Combatant[] => {
     const c = combatants.find((x) => x.id === id)
     if (!c) return combatants
-    const pc = c.kind === 'pc' ? party.find((p) => p.id === c.refId) : undefined
+    // The latest character: start-of-turn effects can change the same PC's HP one after another.
+    const pc = c.kind === 'pc' ? useParty.getState().items.find((p) => p.id === c.refId) : undefined
     const conditions = extra.reduce((list, cond) => addBleed(list, cond), c.conditions)
     if (pc) {
       if (amount > 0) applyPcHp(pc, applyHpChange(pc, { kind: 'damage', amount }), crit)
@@ -146,10 +149,55 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     return combatants.map((x) => (x.id === id ? { ...x, ...next, conditions, defeated: next.hpCurrent <= 0 ? true : x.defeated } : x))
   }
 
-  /** Bleeding (and other damage over time) at the start of the new turn. */
+  /**
+   * Species adjustments at the start of a turn: suppressions that last until this combatant's
+   * turn end (for every bearer), then its fast healing / regeneration and weakness damage.
+   */
+  const overlayTurnStart = (turnId: string, combatants: Combatant[]): Combatant[] => {
+    let out = combatants
+    const latestPc = (c: Combatant) => (c.kind === 'pc' ? useParty.getState().items.find((p) => p.id === c.refId) : undefined)
+    for (const c of combatants) {
+      const pc = latestPc(c)
+      const { state } = combatantOverlay(c, pc, creatures.find((x) => x.id === c.refId && c.kind === 'creature'), null)
+      if (!state) continue
+      const next = expireSuppressions(state, turnId)
+      if (next === state) continue
+      if (pc) useParty.getState().update(pc.id, { overlay: next })
+      else out = out.map((x) => (x.id === c.id ? { ...x, overlay: next } : x))
+    }
+    const who = out.find((c) => c.id === turnId)
+    if (!who || who.defeated) return out
+    const pc = latestPc(who)
+    const creature = who.kind === 'creature' ? creatures.find((x) => x.id === who.refId) : undefined
+    const ov = combatantOverlay(who, pc, creature, creature?.stats ?? who.stats)
+    const view = currentOverlayView(ov.state, ov.bearer)
+    if (!view) return out
+    const vit = combatantVitals(who, pc)
+    const fx = turnStartEffects(view, { current: vit.hpCurrent, max: vit.hpMax })
+    if (fx.heal) {
+      const healed = applyHpChange(vit, { kind: 'heal', amount: fx.heal.amount })
+      if (pc) applyPcHp(pc, healed)
+      else out = out.map((x) => (x.id === who.id ? { ...x, ...healed } : x))
+      const text = `${who.name} regains ${fx.heal.amount} HP (${fx.heal.tag === 'regeneration' ? 'regeneration' : 'fast healing'})`
+      useUi.getState().toast(text, 'success')
+      logToLiveSession('combat', text)
+    }
+    if (fx.healBlocked) useUi.getState().toast(`${who.name}: ${fx.healBlocked}`, 'info')
+    for (const d of fx.damage) {
+      if (d.amount <= 0) continue
+      out = damageCombatants(out, who.id, d.amount)
+      const text = `${who.name} takes ${d.amount} ${d.damageType} damage (${d.weakness})`
+      useUi.getState().toast(text, 'error')
+      logToLiveSession('combat', text)
+    }
+    for (const m of fx.manual) useUi.getState().toast(`${who.name}, start of turn: ${m}`, 'info')
+    return out
+  }
+
+  /** Bleeding (and other damage over time) at the start of the new turn, then species adjustments. */
   const startOfTurn = (turnId: string | null, combatants: Combatant[]): Combatant[] => {
     const who = combatants.find((c) => c.id === turnId)
-    if (!who) return combatants
+    if (!who || !turnId) return combatants
     let out = combatants
     for (const d of turnStartDamage(who.conditions)) {
       if (d.amount <= 0) continue
@@ -158,7 +206,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
       useUi.getState().toast(text, 'error')
       logToLiveSession('combat', text)
     }
-    return out
+    return overlayTurnStart(turnId, out)
   }
 
   const advance = () => {

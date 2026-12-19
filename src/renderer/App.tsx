@@ -32,6 +32,7 @@ import { TablesPage } from './pages/TablesPage'
 import { CalendarPage } from './pages/CalendarPage'
 import { SavesPage } from './pages/SavesPage'
 import { HouseRulesPage } from './pages/HouseRulesPage'
+import { SpeciesPage } from './pages/SpeciesPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { WikiPage } from './pages/WikiPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -88,6 +89,7 @@ function Shell() {
           {page === 'sessions' && <SessionsPage />}
           {page === 'tracker' && <TrackerPage />}
           {page === 'rules' && <HouseRulesPage />}
+          {page === 'species' && <SpeciesPage />}
           {page === 'saves' && <SavesPage />}
 
           {drawer?.kind === 'dice' && <DiceTray />}

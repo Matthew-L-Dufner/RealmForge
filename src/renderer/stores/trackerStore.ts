@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { formatDate, harptos, minutesToDate, normalizeCalendar } from '@shared/calendar'
 import { errorMessage } from '../lib/utils'
-import { flushCodex, useOperations, useTrackers } from './codexStores'
+import { flushCodex, useOperations, useParty, useTrackers } from './codexStores'
 import { useMaps } from './mapStore'
 import { useMapState } from './mapStateStore'
 import { logToLiveSession } from './sessionLogStore'
@@ -15,8 +15,8 @@ let queue: Promise<void> = Promise.resolve()
 
 /**
  * The in-game clock moved forward from `from` to `to`: Main records the campaign's state at
- * `from` (a timeline checkpoint), moves every tracker along its routine and fires operation
- * deadlines. Ticks run one after another so overlapping advances stay in order.
+ * `from` (a timeline checkpoint), moves every tracker along its routine, fires operation
+ * deadlines and runs the party's species adjustment clocks. Ticks run one after another so overlapping advances stay in order.
  */
 export function runTrackerTick(from: number, to: number): Promise<void> {
   queue = queue.then(() => tick(from, to)).catch(() => undefined)
@@ -54,6 +54,15 @@ async function tick(from: number, to: number) {
       const text = `Operation “${f.operationName}”: ${f.stepTitle || 'a step'} is due (${dateLabel(f.dueAt)})`
       useUi.getState().toast(text, 'info')
       logToLiveSession('note', text)
+    }
+    // Species adjustment clocks moved on: only the overlay changes (other edits made meanwhile stay).
+    if (res.characters?.length) {
+      const byId = new Map(res.characters.map((c) => [c.id, c.overlay]))
+      useParty.setState((s) => ({ items: s.items.map((c) => (byId.has(c.id) ? { ...c, overlay: byId.get(c.id) ?? null } : c)) }))
+    }
+    for (const e of res.overlayEvents ?? []) {
+      useUi.getState().toast(e.text, e.serious ? 'error' : 'info')
+      logToLiveSession('note', e.text)
     }
   } catch (err) {
     useUi.getState().toast(`Tracker: ${errorMessage(err)}`, 'error')

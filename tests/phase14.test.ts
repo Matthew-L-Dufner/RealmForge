@@ -284,7 +284,7 @@ describe('migration 0012', () => {
     runMigrations(old, all.slice(0, 12))
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
-    expect(runMigrations(old, all)).toEqual(['0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules'])
+    expect(runMigrations(old, all)).toEqual(['0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays'])
     const db = drizzle(old, { schema })
     const npc = repo.createCreature(db, { kind: 'npc', name: 'Old NPC' })
     const r = repo.createReaction(db, { sourceKind: 'creature', sourceId: npc.id, trigger: 'species', target: 'Elf' })

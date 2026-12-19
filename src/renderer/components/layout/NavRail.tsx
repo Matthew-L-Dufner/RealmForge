@@ -2,6 +2,7 @@ import {
   Archive,
   CalendarDays,
   Footprints,
+  Dna,
   Gavel,
   NotebookPen,
   BookOpen,
@@ -36,6 +37,7 @@ export const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon; phase?: n
   { id: 'calendar', label: 'Calendar', icon: CalendarDays },
   { id: 'sessions', label: 'Sessions', icon: NotebookPen },
   { id: 'rules', label: 'House Rules', icon: Gavel },
+  { id: 'species', label: 'Species Adjustments', icon: Dna },
   { id: 'saves', label: 'Saves', icon: Archive }
 ]
 

@@ -136,6 +136,15 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('houseRules:update', id, patch),
     delete: (id) => invoke('houseRules:delete', id)
   },
+  overlays: {
+    list: () => invoke('overlays:list'),
+    update: (id, definition) => invoke('overlays:update', id, definition),
+    delete: (id) => invoke('overlays:delete', id),
+    import: (definitions) => invoke('overlays:import', definitions),
+    openPack: () => invoke('overlays:openPack'),
+    exportPack: (id) => invoke('overlays:exportPack', id),
+    saveSchema: () => invoke('overlays:saveSchema')
+  },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),
     create: (input) => invoke('calendarEvents:create', input),

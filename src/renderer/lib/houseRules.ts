@@ -842,11 +842,20 @@ export function ruleTextBlocks(text: string): RuleTextBlock[] {
 
 type AcFields = Pick<CharacterRecord, 'abilities' | 'sheet' | 'ac'>
 
-/** Adds the worked-out Armor Class to a character patch when the armor is set to automatic. */
-export function withArmorAc<P extends Partial<AcFields>>(pc: AcFields, patch: P, edition: GameRules, rules: ActiveRules): P & { ac?: number } {
-  const next = { ...pc, ...patch }
+/**
+ * Adds the worked-out Armor Class to a character patch when the armor is set to automatic.
+ * `acOf` works it out instead of `armorClass` (a species adjustment overlay changes it).
+ */
+export function withArmorAc<T extends AcFields, P extends Partial<T>>(
+  pc: T,
+  patch: P,
+  edition: GameRules,
+  rules: ActiveRules,
+  acOf?: (next: T) => number
+): P & { ac?: number } {
+  const next: T = { ...pc, ...patch }
   if (!next.sheet.armor.auto) return patch
-  const ac = armorClass(next, edition, rules).ac
+  const ac = acOf ? acOf(next) : armorClass(next, edition, rules).ac
   return ac === next.ac ? patch : { ...patch, ac }
 }
 

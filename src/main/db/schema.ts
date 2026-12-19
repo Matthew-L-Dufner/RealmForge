@@ -38,6 +38,7 @@ import type {
   WikiType
 } from '../../shared/domain'
 import type { EntityKind, RichDoc } from '../../shared/richtext'
+import type { CharacterOverlayState, SpeciesOverlayDefinition } from '../../shared/speciesOverlay'
 import type { Spellcasting } from '../../shared/spellcasting'
 import type { HouseRuleKind, HouseRuleParams } from '../../shared/houseRules'
 import type { PcSheet } from '../../shared/pcSheet'
@@ -194,6 +195,8 @@ export const creatures = sqliteTable(
     notes: text('notes', { mode: 'json' }).$type<RichDoc>(),
     tags: text('tags', { mode: 'json' }).$type<string[]>().notNull(),
     portraitPath: text('portrait_path'),
+    /** Species adjustment overlay on this NPC or monster, with its level (Phase 17). */
+    overlay: text('overlay', { mode: 'json' }).$type<CharacterOverlayState>(),
     ...timestamps
   },
   (t) => [index('creatures_world_idx').on(t.worldId)]
@@ -265,6 +268,8 @@ export const characters = sqliteTable(
       .default(sql`'{"autoSlots":true,"slots":[0,0,0,0,0,0,0,0,0],"used":[0,0,0,0,0,0,0,0,0],"pact":null,"spells":[],"concentration":null}'`),
     /** Languages, saves, armor, attacks, scaling features, renown and death saves (Phase 15). */
     sheet: text('sheet', { mode: 'json' }).$type<PcSheet>().notNull().default(sql`'{}'`),
+    /** Species adjustment overlay: variant, resource points, exhaustion clock, environment (Phase 17). */
+    overlay: text('overlay', { mode: 'json' }).$type<CharacterOverlayState>(),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
@@ -717,4 +722,21 @@ export const houseRules = sqliteTable(
     ...timestamps
   },
   (t) => [index('house_rules_world_idx').on(t.worldId)]
+)
+
+/** World content: species adjustment overlays imported from `.overlay.json` packs (Phase 17). */
+export const speciesOverlays = sqliteTable(
+  'species_overlays',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    /** The definition's own id, which characters refer to. */
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    definition: text('definition', { mode: 'json' }).$type<SpeciesOverlayDefinition>().notNull(),
+    ...timestamps
+  },
+  (t) => [uniqueIndex('species_overlays_key_idx').on(t.worldId, t.key)]
 )

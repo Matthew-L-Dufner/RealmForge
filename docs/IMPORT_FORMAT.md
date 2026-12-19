@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, calendar events, handouts, lore reactions and house rules in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, calendar events, handouts, lore reactions, house rules and species adjustment overlays in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -18,7 +18,8 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 ```json
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
   "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
-  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [] }
+  "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [],
+  "overlays": [] }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
@@ -28,7 +29,7 @@ common alternatives:
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
 - `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
-  `rules` for `houseRules`.
+  `rules` for `houseRules`, `speciesOverlays` for `overlays`.
 
 ## Lore reactions
 
@@ -112,6 +113,22 @@ text shown on the House Rules page and in the quick reference.
   document, a section headed *House Rules* (or *Homebrew*, *Variant*, *Optional* rules) is read the
   same way. In a notes folder, a note with `type: rules`, in a `Rules/` folder, or that reads as a
   rules document becomes house rules.
+
+## Species adjustment overlays
+
+`overlays` holds full `realmforge.species_overlay/1` definitions, each checked like an
+`.overlay.json` file (see [SPECIES_OVERLAYS.md](SPECIES_OVERLAYS.md) and the JSON Schema in
+`schemas/`). An overlay with problems is skipped with a warning that names the field. Overlays are
+saved before anything else in the bundle, and one with an id the world already has replaces it (the
+review marks the row). NPCs and characters take an `overlay`:
+
+```json
+{ "creatures": [{ "name": "Briar hag", "kind": "npc", "overlay": { "id": "thornbound", "level": 11, "variant": "bramble_warden" } }],
+  "characters": [{ "name": "Mira", "classes": "Druid 5", "overlay": "thornbound" }] }
+```
+
+A file that is one overlay definition, a list of them or `{ "overlays": [...] }` (a
+`.overlay.json` file) is read as a bundle of overlays, alone or in a folder import.
 
 ## Campaign sections
 

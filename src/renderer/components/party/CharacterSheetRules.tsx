@@ -8,7 +8,6 @@ import { ABILITY_SHORT, fmtMod } from '../../lib/dnd'
 import {
   ARMOR_35,
   ARMOR_5E,
-  armorClass,
   attackBonus,
   attackEnchantments,
   damageBonus,
@@ -18,13 +17,14 @@ import {
   languageNames,
   renamedLanguage,
   renownIssues,
-  savingThrows,
   threatRange,
   threatText,
   traitSaveDc
 } from '../../lib/houseRules'
 import { cn } from '../../lib/utils'
 import { useWiki } from '../../stores/codexStores'
+import { useOverlayView } from '../../stores/overlayStore'
+import { characterSaves, overlayArmorBreakdown } from '../../lib/speciesOverlays'
 import { openEntity } from '../../stores/entityIndex'
 import { Button } from '../ui/button'
 import { Input, NativeSelect } from '../ui/input'
@@ -135,7 +135,8 @@ function LanguagesSection({ pc, rules, setSheet }: { pc: CharacterRecord; rules:
 function ArmorSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; edition: GameRules; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
   const a = pc.sheet.armor
   const setArmor = (patch: Partial<PcArmor>) => setSheet({ armor: { ...a, ...patch } })
-  const result = armorClass(pc, edition, rules)
+  const view = useOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level })
+  const { base: result, ac, note } = overlayArmorBreakdown(pc, edition, rules, view)
   const presets = edition === '3.5e' ? ARMOR_35 : ARMOR_5E
   const worn = a.kind === 'light' || a.kind === 'medium' || a.kind === 'heavy'
   const materials: Material[] = ['', 'masterwork', 'lightMetal', 'adamantine']
@@ -236,9 +237,10 @@ function ArmorSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; e
         </Small>
       </div>
       <p className="text-xs" data-testid="armor-ac">
-        <span className={cn('font-semibold', a.auto ? 'text-primary' : 'text-foreground')}>AC {result.ac}</span>
+        <span className={cn('font-semibold', a.auto ? 'text-primary' : 'text-foreground')}>AC {ac}</span>
         <span className="text-muted-foreground"> = {result.parts.map((p) => `${p.label} ${p.value >= 0 && p !== result.parts[0] ? '+' : ''}${p.value}`).join(' ')}</span>
-        {!a.auto && result.ac !== pc.ac && <span className="text-muted-foreground"> · the sheet says {pc.ac} (switch on “From armor” to use this)</span>}
+        {note && <span className="text-muted-foreground"> · {note}</span>}
+        {!a.auto && ac !== pc.ac && <span className="text-muted-foreground"> · the sheet says {pc.ac} (switch on “From armor” to use this)</span>}
       </p>
       {result.notes.map((n) => (
         <p key={n} className="text-[11px] text-muted-foreground">
@@ -252,7 +254,8 @@ function ArmorSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; e
 /* ---------------------------------- saves -------------------------------- */
 
 function SavesSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord; edition: GameRules; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
-  const saves = savingThrows(pc, edition, rules)
+  const view = useOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level })
+  const saves = characterSaves(pc, edition, rules, view)
   const dcAbility = pc.sheet.traitAbility
   const trait = rules.traitSaveDc ? (dcAbility ? traitSaveDc(pc, dcAbility, rules) : null) : null
   return (

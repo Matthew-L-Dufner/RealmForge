@@ -14,6 +14,7 @@ import type {
 import { emptyCoins } from '../../shared/domain'
 import { dueSteps, stepTracker } from '../../shared/tracker'
 import { normalizeSheet, sheetWithoutMissingFactions } from '../../shared/pcSheet'
+import { normalizeOverlayState, stepOverlayClock, validateOverlay } from '../../shared/speciesOverlay'
 import type { WorldDb } from './client'
 import { getCampaign } from './repo'
 import {
@@ -37,6 +38,7 @@ import {
   quests,
   shopStates,
   shopTransactions,
+  speciesOverlays,
   trackers,
   wikiPages,
   xpAwards
@@ -251,7 +253,20 @@ function simulate(db: WorldDb, snap: CampaignSnapshot, from: number, to: number)
       steps: op.steps.map((s) => (ids.has(s.id) ? { ...s, firedAt: s.dueAt } : s))
     }
   })
-  return { ...snap, trackers: movedTrackers, operations: ops }
+  // Species adjustment clocks run on the game clock too (snapshots from before Phase 17 have none).
+  const clocks = new Map(
+    db
+      .select()
+      .from(speciesOverlays)
+      .all()
+      .map((o) => [o.key, validateOverlay(o.definition).overlay?.exhaustionClock])
+  )
+  const characters = snap.characters.map((c) => {
+    const state = normalizeOverlayState((c as { overlay?: unknown }).overlay)
+    const clock = state && clocks.get(state.overlayId)
+    return state && clock ? { ...c, overlay: stepOverlayClock(clock, state, to - from).state } : c
+  })
+  return { ...snap, characters, trackers: movedTrackers, operations: ops }
 }
 
 /* -------------------------------- restore -------------------------------- */
@@ -269,8 +284,13 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
   const keep = <T>(id: T | null, ok: Set<T>) => (id !== null && ok.has(id) ? id : null)
 
   const rows: Record<SnapshotKey, unknown[]> = {
-    // Older snapshots have no sheet; renown loses links to faction pages deleted since.
-    characters: snap.characters.map((c) => ({ ...c, campaignId, sheet: sheetWithoutMissingFactions(normalizeSheet((c as { sheet?: unknown }).sheet), wikiIds) })),
+    // Older snapshots have no sheet or overlay; renown loses links to faction pages deleted since.
+    characters: snap.characters.map((c) => ({
+      ...c,
+      campaignId,
+      sheet: sheetWithoutMissingFactions(normalizeSheet((c as { sheet?: unknown }).sheet), wikiIds),
+      overlay: normalizeOverlayState((c as { overlay?: unknown }).overlay)
+    })),
     encounters: snap.encounters.map((e) => ({ ...e, campaignId })),
     quests: snap.quests.map((q) => ({ ...q, campaignId, giverId: keep(q.giverId, creatureIds) })),
     // Older snapshots have no weights or shop rate flags (a rate other than 50 % was the DM's).

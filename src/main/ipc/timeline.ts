@@ -2,6 +2,7 @@ import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, ShopSta
 import { harptos, normalizeCalendar } from '../../shared/calendar'
 import { normalizeSpellcasting } from '../../shared/spellcasting'
 import { normalizeSheet } from '../../shared/pcSheet'
+import { normalizeOverlayState } from '../../shared/speciesOverlay'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
@@ -43,12 +44,14 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
   // Snapshots from before Phase 10 have no player_visible column.
   'quests:list': (s) => s.quests.map((q) => ({ ...q, playerVisible: q.playerVisible ?? false })),
   'knowledge:list': (s) => s.knowledge,
-  // Snapshots from before Phase 9 have no spellcasting column, those from before Phase 15 no sheet.
+  // Snapshots from before Phase 9 have no spellcasting column, those from before Phase 15 no sheet,
+  // those from before Phase 17 no overlay.
   'characters:list': (s) =>
     s.characters.map((c) => ({
       ...c,
       spellcasting: normalizeSpellcasting((c as { spellcasting?: unknown }).spellcasting),
-      sheet: normalizeSheet((c as { sheet?: unknown }).sheet)
+      sheet: normalizeSheet((c as { sheet?: unknown }).sheet),
+      overlay: normalizeOverlayState((c as { overlay?: unknown }).overlay)
     })),
   'encounters:list': (s) => s.encounters,
   'loot:list': (s) => s.loot,
@@ -142,7 +145,7 @@ export function registerTimelineIpc(ctx: MainContext): void {
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('Expected two in-game times')
     const campaignId = requireCampaign()
     if (to > from) timeline.recordCheckpoint(connection.db, campaignId, from)
-    return repo.tickTrackers(connection.db, campaignId, from, to)
+    return { ...repo.tickTrackers(connection.db, campaignId, from, to), ...repo.tickOverlayClocks(connection.db, campaignId, from, to) }
   })
 
   handle('timeline:view', (_e, time) => {

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useOverlays } from './overlayStore'
 import type {
   OperationCreate,
   OperationPatch,
@@ -263,12 +264,13 @@ const ALL = [
 ] as const
 
 export async function loadCodex(): Promise<void> {
-  await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load()])
+  await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load(), useOverlays.getState().load()])
 }
 
 export function resetCodex(): void {
   for (const s of ALL) s.getState().reset()
   useXpLog.getState().reset()
+  useOverlays.getState().reset()
 }
 
 export async function flushCodex(): Promise<void> {

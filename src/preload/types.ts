@@ -9,6 +9,7 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '../shared/houseRules'
+import type { OverlayPackResult, SpeciesOverlayRecord } from '../shared/speciesOverlay'
 import type {
   LoreAlertCreate,
   LoreAlertRecord,
@@ -261,6 +262,18 @@ export interface IpcContract {
   'houseRules:create': (input: HouseRuleCreate) => HouseRuleRecord
   'houseRules:update': (id: string, patch: HouseRulePatch) => HouseRuleRecord
   'houseRules:delete': (id: string) => void
+
+  /** Species adjustment overlays (world content). */
+  'overlays:list': () => SpeciesOverlayRecord[]
+  /** Replaces an overlay's definition (checked against the format; refused with the problems). */
+  'overlays:update': (id: string, definition: unknown) => SpeciesOverlayRecord
+  'overlays:delete': (id: string) => void
+  /** Saves overlays in one transaction; one with the same id is replaced. */
+  'overlays:import': (definitions: unknown[]) => { saved: SpeciesOverlayRecord[]; replaced: string[] }
+  /** Opens and checks a `.overlay.json` file (null when cancelled); nothing is saved yet. */
+  'overlays:openPack': () => (OverlayPackResult & { fileName: string }) | null
+  'overlays:exportPack': (id: string) => string | null
+  'overlays:saveSchema': () => string | null
 
   'calendarEvents:list': () => CalendarEventRecord[]
   'calendarEvents:create': (input: CalendarEventCreate) => CalendarEventRecord
@@ -526,6 +539,15 @@ export interface RealmForgeApi {
     dismiss(ids: string[] | null): Promise<void>
   }
   houseRules: Crud<HouseRuleRecord, HouseRuleCreate, HouseRulePatch>
+  overlays: {
+    list(): Promise<SpeciesOverlayRecord[]>
+    update(id: string, definition: unknown): Promise<SpeciesOverlayRecord>
+    delete(id: string): Promise<void>
+    import(definitions: unknown[]): Promise<{ saved: SpeciesOverlayRecord[]; replaced: string[] }>
+    openPack(): Promise<(OverlayPackResult & { fileName: string }) | null>
+    exportPack(id: string): Promise<string | null>
+    saveSchema(): Promise<string | null>
+  }
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {

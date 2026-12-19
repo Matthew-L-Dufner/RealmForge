@@ -466,7 +466,7 @@ describe('migration 0014', () => {
     old.prepare(`INSERT INTO wiki_pages (id, world_id, type, title, data, tags) VALUES ('s1', 'w', 'shop', 'One', '{}', '[]'), ('s2', 'w', 'shop', 'Two', '{}', '[]')`).run()
     old.prepare(`INSERT INTO shop_states (campaign_id, shop_id, buy_pct) VALUES ('c', 's1', 50), ('c', 's2', 60)`).run()
     old.prepare(`INSERT INTO loot_items (id, campaign_id, name) VALUES ('l', 'c', 'Rope')`).run()
-    expect(runMigrations(old, all)).toEqual(['0014_phase16_variant_rules'])
+    expect(runMigrations(old, all)).toEqual(['0014_phase16_variant_rules', '0015_phase17_species_overlays'])
     const db = drizzle(old, { schema })
     expect(repo.getShopState(db, 'c', 's1').buyPctSet).toBe(false)
     expect(repo.getShopState(db, 'c', 's2')).toMatchObject({ buyPct: 60, buyPctSet: true })

@@ -87,6 +87,14 @@ import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
 import { normalizeSheet } from '../../shared/pcSheet'
 import {
+  clockEventText,
+  normalizeOverlayState,
+  stepOverlayClock,
+  validateOverlay,
+  type SpeciesOverlayDefinition,
+  type SpeciesOverlayRecord
+} from '../../shared/speciesOverlay'
+import {
   activeRules,
   HOUSE_RULE_META,
   isHouseRuleKind,
@@ -124,6 +132,7 @@ import {
   partyKnowledge,
   loreReactions,
   houseRules,
+  speciesOverlays,
   loreAlerts
 } from './schema'
 
@@ -559,12 +568,15 @@ export function deleteWikiPage(db: WorldDb, id: string): void {
 
 /* ------------------------------- creatures ------------------------------ */
 
+const toCreature = (row: typeof creatures.$inferSelect): CreatureRecord => ({ ...row, overlay: normalizeOverlayState(row.overlay) })
+
 export function listCreatures(db: WorldDb): CreatureRecord[] {
-  return db.select().from(creatures).orderBy(asc(creatures.name)).all()
+  return db.select().from(creatures).orderBy(asc(creatures.name)).all().map(toCreature)
 }
 
 export function getCreature(db: WorldDb, id: string): CreatureRecord | undefined {
-  return db.select().from(creatures).where(eq(creatures.id, id)).get()
+  const row = db.select().from(creatures).where(eq(creatures.id, id)).get()
+  return row && toCreature(row)
 }
 
 export function createCreature(db: WorldDb, input: CreatureCreate): CreatureRecord {
@@ -580,6 +592,7 @@ export function createCreature(db: WorldDb, input: CreatureCreate): CreatureReco
     notes: input.notes ?? null,
     tags: input.tags ?? [],
     portraitPath: null,
+    overlay: normalizeOverlayState(input.overlay),
     createdAt: now,
     updatedAt: now
   }
@@ -589,8 +602,10 @@ export function createCreature(db: WorldDb, input: CreatureCreate): CreatureReco
 }
 
 export function updateCreature(db: WorldDb, id: string, patch: CreaturePatch): CreatureRecord {
+  const clean = { ...patch }
+  if (patch.overlay !== undefined) clean.overlay = normalizeOverlayState(patch.overlay)
   db.update(creatures)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(creatures.id, id))
     .run()
   const row = getCreature(db, id)
@@ -610,7 +625,8 @@ export function duplicateCreature(db: WorldDb, id: string): CreatureRecord {
     stats: src.stats ? structuredClone(src.stats) : null,
     roleplay: structuredClone(src.roleplay),
     notes: src.notes ? structuredClone(src.notes) : null,
-    tags: [...src.tags]
+    tags: [...src.tags],
+    overlay: src.overlay ? structuredClone(src.overlay) : null
   })
 }
 
@@ -692,7 +708,7 @@ export function deleteQuest(db: WorldDb, id: string): void {
 /* ------------------------------ characters ------------------------------ */
 
 /** Characters from before Phase 15 have an empty sheet; reads always return a complete one. */
-const withSheet = (c: CharacterRecord): CharacterRecord => ({ ...c, sheet: normalizeSheet(c.sheet) })
+const withSheet = (c: CharacterRecord): CharacterRecord => ({ ...c, sheet: normalizeSheet(c.sheet), overlay: normalizeOverlayState(c.overlay) })
 
 export function listCharacters(db: WorldDb, campaignId: string): CharacterRecord[] {
   return db
@@ -747,6 +763,7 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
       spellRulesFor(getCampaign(db, campaignId)?.rules)
     ),
     sheet: normalizeSheet(input.sheet),
+    overlay: normalizeOverlayState(input.overlay),
     id: randomUUID(),
     campaignId,
     sortOrder: count,
@@ -762,6 +779,7 @@ export function updateCharacter(db: WorldDb, id: string, patch: CharacterPatch):
   const clean = { ...patch }
   if (patch.spellcasting !== undefined) clean.spellcasting = normalizeSpellcasting(patch.spellcasting)
   if (patch.sheet !== undefined) clean.sheet = normalizeSheet(patch.sheet)
+  if (patch.overlay !== undefined) clean.overlay = normalizeOverlayState(patch.overlay)
   db.update(characters)
     .set({ ...clean, updatedAt: Date.now() })
     .where(eq(characters.id, id))
@@ -2147,4 +2165,116 @@ export function updateHouseRule(db: WorldDb, id: string, patch: HouseRulePatch):
 
 export function deleteHouseRule(db: WorldDb, id: string): void {
   db.delete(houseRules).where(eq(houseRules.id, id)).run()
+}
+
+/* --------------------------- species adjustment overlays --------------------------- */
+
+function toOverlay(row: typeof speciesOverlays.$inferSelect): SpeciesOverlayRecord {
+  return { ...row, definition: validateOverlay(row.definition).overlay ?? row.definition }
+}
+
+export function listSpeciesOverlays(db: WorldDb): SpeciesOverlayRecord[] {
+  return db.select().from(speciesOverlays).orderBy(asc(speciesOverlays.name)).all().map(toOverlay)
+}
+
+export function getSpeciesOverlay(db: WorldDb, id: string): SpeciesOverlayRecord | undefined {
+  const row = db.select().from(speciesOverlays).where(eq(speciesOverlays.id, id)).get()
+  return row && toOverlay(row)
+}
+
+export function getSpeciesOverlayByKey(db: WorldDb, key: string): SpeciesOverlayRecord | undefined {
+  const row = db.select().from(speciesOverlays).where(eq(speciesOverlays.key, key)).get()
+  return row && toOverlay(row)
+}
+
+/** Checks a definition and throws with the problems when the format refuses it. */
+export function checkedOverlay(raw: unknown): SpeciesOverlayDefinition {
+  const r = validateOverlay(raw)
+  if (!r.overlay) throw new Error(`This overlay doesn't match ${'realmforge.species_overlay/1'}:\n${r.errors.slice(0, 12).join('\n')}`)
+  return r.overlay
+}
+
+/**
+ * Saves an overlay pack entry: replaces the world's overlay with the same id (characters keep
+ * pointing at it) or adds a new one. Returns the row and whether it replaced one.
+ */
+export function saveSpeciesOverlay(db: WorldDb, raw: unknown): { overlay: SpeciesOverlayRecord; replaced: boolean } {
+  const definition = checkedOverlay(raw)
+  const now = Date.now()
+  const existing = getSpeciesOverlayByKey(db, definition.id)
+  if (existing) {
+    db.update(speciesOverlays).set({ name: definition.name, definition, updatedAt: now }).where(eq(speciesOverlays.id, existing.id)).run()
+    return { overlay: getSpeciesOverlay(db, existing.id)!, replaced: true }
+  }
+  const row = { id: randomUUID(), worldId: requireWorldId(db), key: definition.id, name: definition.name, definition, createdAt: now, updatedAt: now }
+  db.insert(speciesOverlays).values(row).run()
+  return { overlay: getSpeciesOverlay(db, row.id)!, replaced: false }
+}
+
+/**
+ * Replaces an overlay's definition (edited JSON). Changing its id is refused while it would
+ * clash with another overlay; characters that used the old id are moved to the new one.
+ */
+export function updateSpeciesOverlay(db: WorldDb, id: string, raw: unknown): SpeciesOverlayRecord {
+  const current = getSpeciesOverlay(db, id)
+  if (!current) throw new Error('That overlay no longer exists.')
+  const definition = checkedOverlay(raw)
+  const clash = getSpeciesOverlayByKey(db, definition.id)
+  if (clash && clash.id !== id) throw new Error(`Another overlay already uses the id “${definition.id}”.`)
+  return db.transaction((tx) => {
+    tx.update(speciesOverlays).set({ key: definition.id, name: definition.name, definition, updatedAt: Date.now() }).where(eq(speciesOverlays.id, id)).run()
+    if (definition.id !== current.key) renameOverlayKey(tx as unknown as WorldDb, current.key, definition.id)
+    return getSpeciesOverlay(tx as unknown as WorldDb, id)!
+  })
+}
+
+/** Points every character and creature (and monsters in encounters) at a renamed overlay id. */
+function renameOverlayKey(db: WorldDb, from: string, to: string) {
+  for (const c of db.select().from(characters).all()) {
+    if (c.overlay?.overlayId === from) db.update(characters).set({ overlay: { ...c.overlay, overlayId: to } }).where(eq(characters.id, c.id)).run()
+  }
+  for (const c of db.select().from(creatures).all()) {
+    if (c.overlay?.overlayId === from) db.update(creatures).set({ overlay: { ...c.overlay, overlayId: to } }).where(eq(creatures.id, c.id)).run()
+  }
+  for (const e of db.select().from(encounters).all()) {
+    if (!e.combatants.some((x) => x.overlay?.overlayId === from)) continue
+    const combatants = e.combatants.map((x) => (x.overlay?.overlayId === from ? { ...x, overlay: { ...x.overlay, overlayId: to } } : x))
+    db.update(encounters).set({ combatants }).where(eq(encounters.id, e.id)).run()
+  }
+}
+
+/** Deletes an overlay. Characters keep their overlay state, so re-importing the pack brings it back. */
+export function deleteSpeciesOverlay(db: WorldDb, id: string): void {
+  db.delete(speciesOverlays).where(eq(speciesOverlays.id, id)).run()
+}
+
+/**
+ * The clock moved from `from` to `to` (minutes): runs the exhaustion clock of every character
+ * of the campaign whose overlay has one. NPC overlays are world content and are set by hand.
+ */
+export function tickOverlayClocks(db: WorldDb, campaignId: string, from: number, to: number): Required<Pick<TrackerTickResult, 'characters' | 'overlayEvents'>> {
+  const out: Required<Pick<TrackerTickResult, 'characters' | 'overlayEvents'>> = { characters: [], overlayEvents: [] }
+  if (!(to > from)) return out
+  const bearers = listCharacters(db, campaignId).filter((c) => c.overlay)
+  if (!bearers.length) return out
+  const defs = new Map(listSpeciesOverlays(db).map((o) => [o.key, o.definition]))
+  return db.transaction((tx) => {
+    const now = Date.now()
+    for (const c of bearers) {
+      const def = defs.get(c.overlay!.overlayId)
+      if (!def?.exhaustionClock) continue
+      const { state, events } = stepOverlayClock(def.exhaustionClock, c.overlay!, to - from)
+      tx.update(characters).set({ overlay: state, updatedAt: now }).where(eq(characters.id, c.id)).run()
+      out.characters.push({ ...c, overlay: state, updatedAt: now })
+      for (const e of events) {
+        out.overlayEvents.push({
+          characterId: c.id,
+          name: c.name,
+          text: `${c.name}: ${clockEventText(def.exhaustionClock.name, e, def.exhaustionClock)}`,
+          serious: e.kind === 'fatal' || e.kind === 'stasis' || e.kind === 'dying'
+        })
+      }
+    }
+    return out
+  })
 }

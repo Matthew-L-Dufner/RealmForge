@@ -3,6 +3,7 @@
  * Keep this file free of Node/DOM imports so every process can use it.
  */
 
+import type { CharacterOverlayState } from './speciesOverlay'
 import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { Spellcasting } from './spellcasting'
 import type { PcSheet } from './pcSheet'
@@ -374,14 +375,16 @@ export interface CreatureRecord {
   notes: RichDoc
   tags: string[]
   portraitPath: string | null
+  /** Species adjustment overlay (with the creature's total level in `level`); null = none. */
+  overlay: CharacterOverlayState | null
   createdAt: number
   updatedAt: number
 }
 
 export type CreatureCreate = Pick<CreatureRecord, 'kind' | 'name'> &
-  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags'>>
+  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'overlay'>>
 export type CreaturePatch = Partial<
-  Pick<CreatureRecord, 'kind' | 'name' | 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'portraitPath'>
+  Pick<CreatureRecord, 'kind' | 'name' | 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'portraitPath' | 'overlay'>
 >
 
 /* -------------------------------- Quests -------------------------------- */
@@ -463,6 +466,8 @@ export interface CharacterRecord {
   spellcasting: Spellcasting
   /** Languages, saves, armor, attacks, scaling features, renown and death saves (house rules). */
   sheet: PcSheet
+  /** Species adjustment overlay; null = none. */
+  overlay: CharacterOverlayState | null
   sortOrder: number
   createdAt: number
   updatedAt: number
@@ -611,6 +616,8 @@ export interface Combatant {
   delayed?: boolean
   /** Acting after a delay: the turn order continues after this combatant. */
   resumeAfter?: string | null
+  /** A monster's own species adjustment overlay (PCs use the character's). */
+  overlay?: CharacterOverlayState | null
 }
 
 /** Campaign content: an encounter, planned in the builder and run in the initiative tracker. */
@@ -1102,6 +1109,18 @@ export interface TrackerTickResult {
   fired: FiredStep[]
   /** Tracker ids now fleeing. */
   fleeing: string[]
+  /** Characters whose species adjustment clock moved. */
+  characters?: CharacterRecord[]
+  /** What the clocks did, in words, per character. */
+  overlayEvents?: OverlayTickEvent[]
+}
+
+export interface OverlayTickEvent {
+  characterId: string
+  name: string
+  text: string
+  /** The outcome turned fatal, or stasis began. */
+  serious: boolean
 }
 
 /* ----------------------------- timeline ----------------------------- */

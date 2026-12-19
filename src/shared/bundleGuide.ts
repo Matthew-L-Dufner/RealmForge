@@ -70,7 +70,8 @@ const ENTRY_SHAPES = `{
         "advancement": "5–6 HD (Medium)", "levelAdjustment": "—", "nonabilities": ["con"], "description": ""
       }
     },
-    "notes": "<markdown>", "tags": []
+    "notes": "<markdown>", "tags": [],
+    "overlay": { "id": "<a species adjustment overlay's id>", "level": 7, "variant": "<variant id> or null", "resourcePoints": 0 }   // optional
   } ],
   "quests": [ {
     "title": "...", "status": "rumor" | "active" | "on-hold" | "completed" | "failed",
@@ -102,7 +103,8 @@ const ENTRY_SHAPES = `{
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
     "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
-    "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ]   // SRD names are matched to the compendium
+    "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ],   // SRD names are matched to the compendium
+    "overlay": "<a species adjustment overlay's id>"   // optional; or { "id", "variant", "resourcePoints" }
   } ],
   "reactions": [ {                                  // lore reactions: the DM is notified when the two meet in play
     "source": "<exact name of the NPC, wiki page (place, faction…) or quest that reacts>",
@@ -117,7 +119,9 @@ const ENTRY_SHAPES = `{
     "title": "...", "text": "<the rule as written; '- ' lists and '| a | b |' table rows are kept>",
     "params": { },                                  // the kind's settings, as in the list below
     "editions": [ "3.5e", "5e", "5.5e" ]            // the game rules it applies to; [] = every campaign
-  } ]
+  } ],
+  "overlays": [ ]                                   // species adjustment overlays: full realmforge.species_overlay/1 definitions
+                                                    // (RealmForge saves the JSON Schema from its Species Adjustments page)
 }
 
 House rule kinds and their settings:
@@ -133,6 +137,7 @@ Rules for the bundle:
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
 - When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.
+- Species adjustment overlays (a curse, a planar or spiritual change, a template laid over a species) follow the realmforge.species_overlay/1 JSON Schema, which I can give you: put each one in "overlays", or in its own .overlay.json file, and give characters and NPCs who have it an "overlay" with its id.
 - When an NPC, place, faction or quest would react to a player character, an item they carry (a holy symbol, a stolen sword), magic they use (a spell, a school such as Necromancy, a damage type such as fire), their class, species or a trait (a background, a faction, a deity), add a lore reaction: RealmForge notifies me when the two meet in play.
 
 ${CONVENTIONS}

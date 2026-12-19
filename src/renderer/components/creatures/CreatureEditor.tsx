@@ -15,6 +15,7 @@ import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
 import { PartyKnows } from '../playerView/PartyKnows'
 import { ReactionsPanel } from '../lore/ReactionsPanel'
+import { OverlayPanel } from '../overlays/OverlayPanel'
 import { ShowToPlayers } from '../playerView/ShowToPlayers'
 import { Button } from '../ui/button'
 import { Input, NativeSelect, Textarea } from '../ui/input'
@@ -25,6 +26,8 @@ import { renameDeep } from '../../lib/houseRules'
 import { currentRules } from '../../stores/houseRulesStore'
 
 type Tab = 'profile' | 'stats' | 'notes'
+
+const NEUTRAL_ABILITIES = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }
 
 const ROLEPLAY_TEXT: { key: keyof Roleplay; label: string; placeholder: string; wide?: boolean }[] = [
   { key: 'appearance', label: 'Appearance', placeholder: 'Scarred, silver-haired half-elf in a patched cloak', wide: true },
@@ -244,6 +247,16 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
           <RichEditor key={creature.id} value={creature.notes} onChange={(notes) => set({ notes })} minHeight={compact ? 160 : 240} />
           <Backlinks entity={{ kind: 'creature', id: creature.id }} />
         </div>
+      )}
+
+      {tab === 'stats' && (
+        <OverlayPanel
+          state={creature.overlay}
+          onChange={(overlay) => set({ overlay })}
+          name={creature.name}
+          abilities={creature.stats?.abilities ?? NEUTRAL_ABILITIES}
+          compact={compact}
+        />
       )}
 
       <PartyKnows target={{ kind: 'creature', id: creature.id }} person={creature.kind === 'npc'} />

@@ -17,6 +17,11 @@ import { hitDieFor, levelUpHp } from '../../lib/variantRules'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { Backlinks } from '../codex/Backlinks'
 import { CharacterReactions } from '../lore/ReactionsPanel'
+import { OverlayPanel } from '../overlays/OverlayPanel'
+import { characterArmorClass, hpAbility } from '../../lib/speciesOverlays'
+import { overlayDefinition, useOverlays, useOverlayView } from '../../stores/overlayStore'
+import { applyPcHp } from '../../stores/houseRuleActions'
+import { applyHpChange } from '../../lib/dnd'
 import { DeleteButton, Field, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
 import { Button } from '../ui/button'
@@ -33,8 +38,11 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
   const upsert = useParty((s) => s.upsert)
   const edition = useActiveCampaign()?.rules ?? '5.5e'
   const houseRules = useActiveRules()
-  /** Every change keeps an automatic Armor Class in step (house rules: armor, materials). */
-  const set = (patch: CharacterPatch) => update(pc.id, withArmorAc(pc, patch, edition, houseRules))
+  const overlays = useOverlays((s) => s.items)
+  const overlay = useOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level })
+  /** Every change keeps an automatic Armor Class in step (house rules: armor, materials; the species adjustment). */
+  const set = (patch: CharacterPatch) =>
+    update(pc.id, withArmorAc(pc, patch, edition, houseRules, (next) => characterArmorClass(next, edition, houseRules, overlayDefinition(overlays, next.overlay))))
   const rules = spellRulesFor(edition)
   /** Class or level changes recompute automatic spell slots and tell the DM what improved. */
   // The classes before the last level-up, so the level-up HP button rolls the class that grew.
@@ -154,11 +162,12 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
               useUi.getState().toast('No hit die known for this class: add the hit points by hand', 'error')
               return
             }
-            const hp = levelUpHp(die, pc.abilities.con, houseRules.levelUpHp)
+            const hpKey = hpAbility(overlay)
+            const hp = levelUpHp(die, (overlay?.abilities ?? pc.abilities)[hpKey], houseRules.levelUpHp)
             set({ hpMax: pc.hpMax + hp.gain, hpCurrent: pc.hpCurrent + hp.gain })
             useUi.getState().toast(`${pc.name}: +${hp.gain} max HP (${hp.text})`, 'success')
           }}
-          title={`Add one level’s hit points: ${houseRules.levelUpHp ? `${houseRules.levelUpHp.mode} (house rule)` : 'the hit die’s average'} + CON modifier`}
+          title={`Add one level’s hit points: ${houseRules.levelUpHp ? `${houseRules.levelUpHp.mode} (house rule)` : 'the hit die’s average'} + ${hpAbility(overlay).toUpperCase()} modifier`}
         >
           <HeartPlus /> Level-up HP
         </Button>
@@ -199,6 +208,18 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
       </Field>
 
       <CharacterSheetRules pc={pc} edition={edition} rules={houseRules} set={set} />
+
+      {(overlays.length > 0 || pc.overlay) && (
+        <OverlayPanel
+          state={pc.overlay}
+          onChange={(o) => set({ overlay: o })}
+          name={pc.name}
+          abilities={pc.abilities}
+          level={pc.level}
+          compact={compact}
+          onDamage={(amount) => applyPcHp(pc, applyHpChange(pc, { kind: 'damage', amount }))}
+        />
+      )}
 
       <SpellcastingEditor pc={pc} compact={compact} />
 

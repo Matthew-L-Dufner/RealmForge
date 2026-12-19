@@ -31,12 +31,14 @@ import type {
   ZoneRecord
 } from '../../shared/domain'
 import { isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleRecord } from '../../shared/houseRules'
+import { validateOverlay, type SpeciesOverlayRecord } from '../../shared/speciesOverlay'
 import { normalizeSheet } from '../../shared/pcSheet'
 import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
 import {
   campaigns,
   houseRules,
+  speciesOverlays,
   characters,
   creatures,
   entityLinks,
@@ -100,6 +102,8 @@ export interface WorldContent {
   reactions: LoreReactionRecord[]
   /** The world's house rules (a campaign is played with them). */
   houseRules: HouseRuleRecord[]
+  /** Species adjustment overlays the campaign's characters and creatures use (all of them for a whole world). */
+  overlays: SpeciesOverlayRecord[]
   /** Link index rows of the included world entries. */
   links: SnapshotLink[]
 }
@@ -125,7 +129,22 @@ export interface BuildOptions {
   noWorld?: boolean
 }
 
-const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], houseRules: [], links: [] })
+const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], houseRules: [], overlays: [], links: [] })
+
+/** Overlays (by their own id) on the snapshots' characters and monsters and on the included creatures. */
+function usedOverlays(db: WorldDb, snapshots: CampaignSnapshot[], worldCreatures: Pick<CreatureRecord, 'overlay'>[]): SpeciesOverlayRecord[] {
+  const keys = new Set<string>()
+  const add = (v: unknown) => {
+    const id = (v as { overlayId?: unknown } | null | undefined)?.overlayId
+    if (typeof id === 'string') keys.add(id)
+  }
+  for (const s of snapshots) {
+    for (const c of s.characters) add((c as { overlay?: unknown }).overlay)
+    for (const e of s.encounters) for (const x of e.combatants) add(x.overlay)
+  }
+  for (const c of worldCreatures) add(c.overlay)
+  return keys.size ? repo.listSpeciesOverlays(db).filter((o) => keys.has(o.key)) : []
+}
 
 /** Wiki pages and NPCs a lore reaction points at: its source and the item page it is about. */
 function reactionRefs(r: Pick<LoreReactionRecord, 'sourceKind' | 'sourceId' | 'trigger' | 'targetRef'>): { entityKind: string; entityId: string }[] {
@@ -212,6 +231,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     handouts: [],
     reactions: worldReactions.filter(sourceUsed),
     houseRules: repo.listHouseRules(db),
+    overlays: [],
     links: worldLinks.filter((l) => (ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId))
   }
 }
@@ -227,6 +247,7 @@ function wholeWorld(db: WorldDb): WorldContent {
     handouts: db.select().from(handouts).where(isNull(handouts.campaignId)).all(),
     reactions: db.select().from(loreReactions).where(isNull(loreReactions.campaignId)).all(),
     houseRules: repo.listHouseRules(db),
+    overlays: repo.listSpeciesOverlays(db),
     links: db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
   }
 }
@@ -262,6 +283,7 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
   const checkpoints = history ? timeline.readCheckpoints(db, campaignId) : []
   const allSnapshots = [snapshot, ...saves.map((s) => s.snapshot), ...checkpoints.map((c) => c.snapshot)]
   const worldContent = opts.noWorld ? emptyWorld() : opts.wholeWorld ? wholeWorld(db) : usedWorld(db, allSnapshots, worldRefs)
+  if (!opts.noWorld && !opts.wholeWorld) worldContent.overlays = usedOverlays(db, allSnapshots, worldContent.creatures)
 
   const assets = new Set<string>()
   for (const m of worldContent.maps) assets.add(m.imagePath)
@@ -344,6 +366,7 @@ export function readCampaignFile(file: string): CampaignPackage {
   const content = read('campaign.json') as CampaignContent
   const world = { ...emptyWorld(), ...(read('world.json') as Partial<WorldContent>) }
   if (!Array.isArray(world.houseRules)) world.houseRules = []
+  if (!Array.isArray(world.overlays)) world.overlays = []
   const names = new Set(listZipEntries(zip, what))
   const saves = (Array.isArray(manifest.saves) ? manifest.saves : [])
     .filter((s) => names.has(`saves/${s.id}.json`))
@@ -492,6 +515,14 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
       insert(
         houseRules,
         w.houseRules.filter((r) => isHouseRuleKind(r.kind)).map((r) => ({ ...worldRow(r), params: normalizeParams(r.kind, r.params), editions: normalizeEditions(r.editions) }))
+      )
+      // Overlays too; a world that has an overlay with the same id keeps its own.
+      insert(
+        speciesOverlays,
+        w.overlays.flatMap((o) => {
+          const definition = validateOverlay(o.definition).overlay
+          return definition ? [{ ...worldRow(o), key: definition.id, name: definition.name, definition }] : []
+        })
       )
 
       const now = Date.now()

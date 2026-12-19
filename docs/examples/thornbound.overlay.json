@@ -1,0 +1,156 @@
+{
+  "$schema": "https://realmforge.app/schemas/species_overlay/1",
+  "schema": "realmforge.species_overlay/1",
+  "id": "thornbound",
+  "name": "Thornbound",
+  "category": "cursed",
+  "loreSummary": "An example overlay: a briar curse that roots in a living body and grows with it. It needs fresh rain-water to stay green.",
+  "languagesAdded": ["Sylvan"],
+  "saveDcFormula": { "base": 8, "levelScaling": "proficiency", "ability": "WIS" },
+  "abilityRules": {
+    "locks": { "DEX": 12 },
+    "substitutions": { "hpPerLevelAbility": "WIS", "concentrationAbility": "WIS", "unlockAtLevel": 4 }
+  },
+  "resourcePool": {
+    "id": "sap",
+    "name": "Sap",
+    "decayRule": "Loses 1 Sap per hour spent out of soil or rain.",
+    "baseCapsByLevel": { "1": 2, "4": 4, "8": 6 },
+    "tiers": [
+      {
+        "id": "budding",
+        "name": "Budding",
+        "minPoints": 2,
+        "unlockAtLevel": 1,
+        "modifiers": [{ "type": "speed", "value": 5 }],
+        "description": "Vines help the stride."
+      },
+      {
+        "id": "in_bloom",
+        "name": "In bloom",
+        "minPoints": 5,
+        "unlockAtLevel": 8,
+        "modifiers": [{ "type": "ac", "value": 1 }, { "type": "advantage", "on": "saves against being moved" }],
+        "description": "Bark thickens and roots grip the ground."
+      }
+    ]
+  },
+  "exhaustionClock": {
+    "id": "wilting",
+    "name": "Wilting",
+    "initialGraceHours": 48,
+    "stepHours": 24,
+    "clearedByLongRest": false,
+    "clearRule": "Soaking in rain-water for an hour removes one level.",
+    "maxLevelBeforeStasis": 4,
+    "thresholdEffects": [
+      { "minExhaustionLevel": 1, "suppressesTags": ["regeneration"], "description": "Dry leaves: no regrowth." },
+      { "minExhaustionLevel": 3, "suppressesTags": ["resource_tiers", "thorn_lash"], "description": "Brittle: tiers and the lash fail." }
+    ],
+    "frenzyRule": {
+      "triggerSummary": "Sees open water while at level 2 or more.",
+      "restraintRoll": { "die": "1d20", "failMax": 5, "passMin": 6 },
+      "failEffect": "Spends its next turn moving to the water."
+    },
+    "maxLevelOutcome": {
+      "type": "torpor",
+      "recoveryRequirement": "A full day in wet soil."
+    }
+  },
+  "weaknesses": [
+    {
+      "id": "salt",
+      "name": "Salted ground",
+      "triggerTag": "salt_ground",
+      "suppressesTags": ["regeneration"],
+      "duration": "while_exposed",
+      "damageByLevel": [
+        { "minLevel": 1, "maxLevel": 8, "formula": "1d4", "damageType": "necrotic" },
+        { "minLevel": 9, "maxLevel": 20, "formula": "2d4", "damageType": "necrotic" }
+      ],
+      "planeExceptions": [{ "planeTag": "thornwild", "note": "In the Thornwild salt loses its bite." }],
+      "description": "Starts its turn on salted ground: takes damage and can't regrow."
+    },
+    {
+      "id": "fire",
+      "name": "Fire",
+      "triggerTag": "fire_hit",
+      "suppressesTags": ["regeneration"],
+      "duration": "until_next_turn",
+      "description": "Fire damage stops regrowth until the start of its next turn."
+    }
+  ],
+  "baseProgression": [
+    {
+      "level": 1,
+      "spikeType": "major",
+      "title": "Rooted",
+      "abilityBonuses": { "CON": 1 },
+      "naturalArmorBase": 12,
+      "features": [
+        { "id": "thorn_skin", "name": "Thorn skin", "description": "Grapplers take 1 piercing damage.", "tags": ["thorns"] }
+      ]
+    },
+    { "level": 2, "spikeType": "minor", "features": [] },
+    {
+      "level": 4,
+      "spikeType": "major",
+      "title": "Briar lash",
+      "fastHealingOrRegen": { "value": "2", "tag": "regeneration" },
+      "features": [
+        {
+          "id": "thorn_lash",
+          "name": "Thorn lash",
+          "description": "A vine strikes a creature within 10 feet.",
+          "activation": "bonus_action",
+          "cost": 1,
+          "save": { "ability": "DEX", "onSuccess": "half damage" },
+          "damage": { "formula": "2d6", "damageType": "piercing" },
+          "range": "10 ft",
+          "tags": ["thorn_lash"]
+        }
+      ]
+    },
+    {
+      "level": 8,
+      "spikeType": "major",
+      "title": "Heartwood",
+      "dr": { "value": 3, "bypass": "slashing" },
+      "features": [
+        { "id": "deep_roots", "name": "Deep roots", "description": "Can't be knocked prone while standing on soil.", "modifiers": [{ "type": "condition_immunity", "condition": "prone" }] }
+      ]
+    },
+    { "level": 9, "spikeType": "fork", "title": "The choice", "features": [] },
+    {
+      "level": 12,
+      "spikeType": "major",
+      "abilityBonuses": { "WIS": 2 },
+      "features": [
+        { "id": "thorn_lash_2", "name": "Thorn lash (greater)", "description": "The lash reaches 15 feet.", "replaces": "thorn_lash", "cost": 1, "damage": { "formula": "3d6", "damageType": "piercing" }, "tags": ["thorn_lash"] }
+      ]
+    }
+  ],
+  "forkLevel": 9,
+  "variants": [
+    {
+      "id": "bramble_warden",
+      "name": "Bramble warden",
+      "role": "Defender",
+      "resourceCapBonusPerLevelAbove8": 1,
+      "resourceCapMax": 10,
+      "milestones": [
+        { "level": 9, "title": "Hedge wall", "features": [{ "id": "hedge_wall", "name": "Hedge wall", "description": "Raise a 20-foot wall of thorns.", "activation": "action", "cost": 3, "uses": { "count": "proficiency", "per": "long_rest" } }] },
+        { "level": 12, "title": "Thick bark", "features": [{ "id": "thick_bark", "name": "Thick bark", "description": "Bark covers the body.", "modifiers": [{ "type": "ac", "value": 1 }, { "type": "resistance", "damageType": "piercing" }] }] }
+      ]
+    },
+    {
+      "id": "bloom_caller",
+      "name": "Bloom caller",
+      "role": "Support",
+      "resourceCapBonusPerLevelAbove8": 2,
+      "milestones": [
+        { "level": 9, "title": "Pollen cloud", "features": [{ "id": "pollen", "name": "Pollen cloud", "description": "Allies within 10 feet gain 1d6 temporary hit points.", "activation": "action", "cost": 2 }] }
+      ]
+    }
+  ]
+}

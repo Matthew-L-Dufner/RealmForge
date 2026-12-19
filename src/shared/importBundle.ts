@@ -28,6 +28,7 @@ import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourc
 import { parseCompendiumId } from './compendium'
 import type { GameRules } from './domain'
 import { HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
+import { OVERLAY_SCHEMA, isOverlayPack, newOverlayState, normalizeOverlayState, readOverlayPack, type CharacterOverlayState, type SpeciesOverlayDefinition } from './speciesOverlay'
 
 export const BUNDLE_FORMAT = 'realmforge'
 export const BUNDLE_VERSION = 1
@@ -57,6 +58,8 @@ export interface BundleCreature {
   stats: StatBlock | null
   notes: string
   tags: string[]
+  /** Species adjustment overlay (by the pack's id, with the NPC's total level). */
+  overlay?: CharacterOverlayState | null
 }
 
 export interface BundleQuest {
@@ -145,6 +148,8 @@ export interface BundleCharacter {
   notes: string
   /** Spells the character knows or prepared, by name (matched to the SRD compendium on import). */
   spells: BundleSpell[]
+  /** Species adjustment overlay (by the pack's id). */
+  overlay?: CharacterOverlayState | null
 }
 
 /** A spell on a bundle character: `"Fireball"` or `{ "name": "Shield", "prepared": true }`. */
@@ -249,6 +254,8 @@ export interface ImportBundle {
   handouts: BundleHandout[]
   reactions: BundleReaction[]
   houseRules: BundleHouseRule[]
+  /** Species adjustment overlays (`realmforge.species_overlay/1` definitions, checked). */
+  overlays: SpeciesOverlayDefinition[]
 }
 
 export function emptyBundle(name = ''): ImportBundle {
@@ -266,7 +273,8 @@ export function emptyBundle(name = ''): ImportBundle {
     events: [],
     handouts: [],
     reactions: [],
-    houseRules: []
+    houseRules: [],
+    overlays: []
   }
 }
 
@@ -286,6 +294,7 @@ export interface BundleApplyResult {
     handouts: number
     reactions: number
     houseRules: number
+    overlays: number
   }
   /** Linkable entries created, in bundle order (wiki, creatures, quests, tables, maps, characters, encounters). */
   created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map' | 'character' | 'encounter'; id: string }[]
@@ -480,6 +489,14 @@ export interface NormalizeResult {
 
 /** Validates and cleans a bundle from JSON. Throws only when the input isn't a bundle at all. */
 export function normalizeBundle(raw: unknown): NormalizeResult {
+  // An overlay file (one definition or a list of them) is a bundle of overlays; `{ overlays }`
+  // is read below like any bundle.
+  if (Array.isArray(raw) ? isOverlayPack(raw) : isObj(raw) && raw.schema === OVERLAY_SCHEMA) {
+    const pack = readOverlayPack(raw)
+    const bundle = emptyBundle(isObj(raw) ? str(raw.name, 200) : '')
+    bundle.overlays = pack.overlays
+    return { bundle, warnings: [...pack.errors.map((e) => `Skipped: ${e}`), ...pack.warnings] }
+  }
   if (!isObj(raw)) throw new Error('This file is not a RealmForge bundle (expected a JSON object).')
   const warnings: string[] = []
   if (raw.format !== undefined && raw.format !== BUNDLE_FORMAT) warnings.push(`Unknown format "${String(raw.format)}", reading it anyway.`)
@@ -540,7 +557,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       roleplay: roleplay(c.roleplay),
       stats,
       notes: longText(c.notes ?? c.description),
-      tags: strList(c.tags)
+      tags: strList(c.tags),
+      ...overlayField(c, true)
     })
   }
 
@@ -746,6 +764,14 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     else bundle.houseRules.push(rule)
   }
   bundle.houseRules.splice(500)
+
+  // Species adjustment overlays: "overlays" (or "speciesOverlays"), each a full definition.
+  const overlaySources = [...arr(raw.overlays), ...arr(raw.speciesOverlays)]
+  if (overlaySources.length) {
+    const pack = readOverlayPack(overlaySources)
+    bundle.overlays = pack.overlays
+    warnings.push(...pack.errors.map((e) => `Skipped: ${e}`), ...pack.warnings)
+  }
 
   return { bundle, warnings }
 }
@@ -997,8 +1023,38 @@ function normalizeCharacter(c: Obj): BundleCharacter | null {
     xp: Math.max(0, optNum(c.xp, 0, 10_000_000) ?? 0),
     coins,
     notes: longText(c.notes ?? c.description),
-    spells: normalizeSpells(c.spells ?? c.spellList)
+    spells: normalizeSpells(c.spells ?? c.spellList),
+    ...overlayField(c, false)
   }
+}
+
+/**
+ * A bundle NPC's or character's overlay: the pack id (`"overlay": "thornbound"`) or a state
+ * object (`overlayId` or `id`, `variant`, `level`, `resourcePoints`… or the stored field names).
+ */
+function overlayField(c: Obj, npc: boolean): { overlay?: CharacterOverlayState } {
+  const raw = c.overlay ?? c.speciesOverlay ?? c.speciesAdjustment
+  if (raw === undefined || raw === null) return {}
+  let state: CharacterOverlayState | null = null
+  if (typeof raw === 'string') state = str(raw, 64) ? newOverlayState({ id: str(raw, 64).toLowerCase() }) : null
+  else if (isObj(raw)) {
+    state = normalizeOverlayState({
+      ...raw,
+      overlayId: raw.overlayId ?? raw.id ?? raw.overlay,
+      selectedVariantId: raw.selectedVariantId ?? raw.variant ?? raw.variantId ?? null,
+      currentResourcePoints: raw.currentResourcePoints ?? raw.resourcePoints ?? raw.points ?? 0,
+      hoursSinceLastFed: raw.hoursSinceLastFed ?? raw.hoursSinceFed ?? 0,
+      overlayExhaustionLevel: raw.overlayExhaustionLevel ?? raw.exhaustionLevel ?? raw.exhaustion ?? 0
+    })
+  }
+  if (!state) return {}
+  // NPCs keep their total level on the overlay; PCs use their own.
+  if (npc && state.level === undefined) {
+    const lv = Math.round(num(isObj(raw) ? raw.level : undefined, num(c.level, NaN)))
+    if (Number.isFinite(lv) && lv >= 1 && lv <= 20) state.level = lv
+  }
+  if (!npc) delete state.level
+  return { overlay: state }
 }
 
 function normalizeSpells(raw: unknown): BundleSpell[] {
@@ -1052,6 +1108,7 @@ export function mergeBundles(name: string, parts: ImportBundle[]): ImportBundle 
       if (prev) prev.text = [prev.text, r.text].filter(Boolean).join('\n\n')
       else out.houseRules.push(r)
     }
+    for (const o of p.overlays ?? []) if (!out.overlays.some((x) => x.id === o.id)) out.overlays.push(o)
   }
   return out
 }
@@ -1068,6 +1125,7 @@ export function bundleItemCount(b: ImportBundle): number {
     b.events.length +
     b.handouts.length +
     b.reactions.length +
-    (b.houseRules?.length ?? 0)
+    (b.houseRules?.length ?? 0) +
+    (b.overlays?.length ?? 0)
   )
 }

@@ -60,11 +60,14 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
   const add = (o: Option) => {
     const n = Math.max(1, Math.min(30, count))
     const names = copyNames(o.name, n, existingNames)
-    const list = names.map((name) =>
-      o.stats
+    // Each copy carries its own species adjustment state (resource points, exposure, suppressions).
+    const overlay = o.refId ? (creatures.find((c) => c.id === o.refId)?.overlay ?? null) : null
+    const list = names.map((name) => {
+      const made = o.stats
         ? { ...combatantFromStats(name, o.refId ? o.stats : renameDeep(o.stats, currentRules().terms), { refId: o.refId, hp: hpMode }), kind: o.refId ? ('creature' as const) : ('custom' as const) }
         : blankCombatant({ name, kind: 'creature', refId: o.refId })
-    )
+      return overlay ? { ...made, overlay: structuredClone(overlay) } : made
+    })
     onAdd(list)
     setOpen(false)
     setQuery('')

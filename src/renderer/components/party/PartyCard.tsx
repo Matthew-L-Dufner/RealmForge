@@ -7,6 +7,8 @@ import { cn } from '../../lib/utils'
 import { useLoot, useParty } from '../../stores/codexStores'
 import { carriedWeight, encumbrance, exhaustionMode, xpModeFor } from '../../lib/variantRules'
 import { DrinkPotion } from './DrinkPotion'
+import { OverlayLine } from '../overlays/OverlayLine'
+import { useOverlayView } from '../../stores/overlayStore'
 import { openEntity } from '../../stores/entityIndex'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
@@ -48,6 +50,8 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
   const exMode = exhaustionMode(rules, edition)
   const loot = useLoot((s) => s.items)
   const load = rules.encumbrance ? encumbrance(pc.abilities.str, carriedWeight(loot, pc.id, pc.sheet.otherGearLb), rules.encumbrance) : null
+  const overlay = useOverlayView(pc.overlay, { abilities: pc.abilities, level: pc.level })
+  const walk = pc.speed + (overlay?.totals.walk ?? 0)
 
   return (
     <article
@@ -130,8 +134,11 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
       </div>
 
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1" title={load?.speedPenalty ? `Speed ${pc.speed} ft. − ${load.speedPenalty} ft. (${load.label.toLowerCase()})` : 'Speed'}>
-          <Footprints className="size-3.5" /> {load?.level === 'over' ? 5 : Math.max(0, pc.speed - (load?.speedPenalty ?? 0))} ft.
+        <span
+          className="flex items-center gap-1"
+          title={`${load?.speedPenalty ? `Speed ${walk} ft. − ${load.speedPenalty} ft. (${load.label.toLowerCase()})` : 'Speed'}${walk !== pc.speed ? ` · ${walk > pc.speed ? '+' : ''}${walk - pc.speed} ft. from the species adjustment` : ''}`}
+        >
+          <Footprints className="size-3.5" /> {load?.level === 'over' ? 5 : Math.max(0, walk - (load?.speedPenalty ?? 0))} ft.
         </span>
         <span title="Initiative bonus">Init {fmtMod(pc.initiativeBonus)}</span>
         {pc.senses && <span className="truncate" title={pc.senses}>{pc.senses}</span>}
@@ -143,6 +150,8 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
           {load.detail ? `: ${load.detail}` : ''}
         </p>
       )}
+
+      <OverlayLine view={overlay} onOpen={open} />
 
       <SpellSlotsSummary pc={pc} />
 
