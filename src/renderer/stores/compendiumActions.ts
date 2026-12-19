@@ -126,10 +126,11 @@ export async function addItemToLoot(edition: SrdEdition, item: SrdMagicItem, own
  * After a character's HP changed: damage while concentrating toasts the CON save DC, and
  * dropping to 0 HP (Incapacitated) ends concentration.
  */
-export function applyDamageToConcentration(pc: CharacterRecord, next: { hpCurrent: number; hpTemp: number }): void {
+export function applyDamageToConcentration(pc: CharacterRecord, next: { hpCurrent: number; hpTemp: number }, taken?: number): void {
   const c = pc.spellcasting.concentration
   if (!c) return
-  const damage = pc.hpCurrent + pc.hpTemp - (next.hpCurrent + next.hpTemp)
+  // `taken`: the hit's damage when temp HP was lost too (critical shatter isn't damage).
+  const damage = taken ?? pc.hpCurrent + pc.hpTemp - (next.hpCurrent + next.hpTemp)
   if (damage <= 0) return
   if (next.hpCurrent <= 0) {
     endConcentration(pc)

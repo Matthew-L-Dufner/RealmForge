@@ -210,8 +210,8 @@ describe('house rule catalogue', () => {
   })
 
   it('validates settings and fills in what is missing', () => {
-    expect(normalizeParams('tempHp', { cap: '15' })).toEqual({ cap: 15 })
-    expect(normalizeParams('tempHp', { cap: 'lots' })).toEqual({ cap: 10 })
+    expect(normalizeParams('tempHp', { cap: '15' })).toEqual({ cap: 15, lockNonStacking: false })
+    expect(normalizeParams('tempHp', { cap: 'lots' })).toEqual({ cap: 10, lockNonStacking: false })
     expect(normalizeParams('twoActions', { level: 99, actions: 0 })).toEqual({ level: 30, actions: 1, creatureCr: 5 })
     expect(normalizeParams('scaling', { combatLevels: [8, 4, 4, 'x', 40] }).combatLevels).toEqual([4, 8])
     expect(normalizeParams('naturalArmor', { maxDex: '' })).toEqual({ maxDex: null })
@@ -243,12 +243,12 @@ describe('house rule catalogue', () => {
 
 describe('activeRules', () => {
   it('applies enabled rules for the edition, minus those switched off in the campaign', () => {
-    const temp = rule('tempHp', { params: { cap: 12 } })
+    const temp = rule('tempHp', { params: { cap: 12, lockNonStacking: false } })
     const two = rule('twoActions', { editions: ['5e', '5.5e'] })
     const off = rule('delay', { enabled: false })
     const speech = rule('freeSpeech')
     const list = [temp, two, off, speech]
-    expect(activeRules(list, '5.5e').tempHp).toEqual({ cap: 12 })
+    expect(activeRules(list, '5.5e').tempHp).toEqual({ cap: 12, lockNonStacking: false })
     expect(activeRules(list, '5.5e').twoActions).not.toBeNull()
     expect(activeRules(list, '3.5e').twoActions).toBeNull()
     expect(activeRules(list, '5.5e').delay).toBe(false)
@@ -258,8 +258,8 @@ describe('activeRules', () => {
   })
 
   it('takes the first of a single-valued rule and merges list rules', () => {
-    const a = rule('tempHp', { params: { cap: 5 } })
-    const b = rule('tempHp', { params: { cap: 20 } })
+    const a = rule('tempHp', { params: { cap: 5, lockNonStacking: false } })
+    const b = rule('tempHp', { params: { cap: 20, lockNonStacking: false } })
     const terms = rule('terms', { params: { pairs: [{ from: 'Underdark', to: 'Hollow Reaches', matchCase: false }] } })
     const langs = rule('languages')
     const dim = rule('dimLight', { editions: ['5.5e'] })
@@ -278,13 +278,14 @@ describe('activeRules', () => {
 describe('temporary hit points', () => {
   it('stack up to the cap with the house rule, else keep the larger', () => {
     expect(stackTempHp(5, 8, null)).toBe(8)
-    expect(stackTempHp(5, 8, 10)).toBe(10)
-    expect(stackTempHp(3, 4, 10)).toBe(7)
-    expect(stackTempHp(15, 5, 10)).toBe(15)
-    expect(stackTempHp(0, 14, 10)).toBe(14)
+    expect(stackTempHp(5, 8, { cap: 10 })).toBe(10)
+    expect(stackTempHp(3, 4, { cap: 10 })).toBe(7)
+    expect(stackTempHp(15, 5, { cap: 10 })).toBe(15)
+    expect(stackTempHp(0, 14, { cap: 10 })).toBe(14)
+    expect(stackTempHp(15, 5, { cap: null })).toBe(20)
     const state = { hpCurrent: 20, hpMax: 30, hpTemp: 6 }
     expect(applyHpChange(state, { kind: 'temp', amount: 6 })).toEqual({ hpCurrent: 20, hpTemp: 6 })
-    expect(applyHpChange(state, { kind: 'temp', amount: 6 }, { tempCap: 10 })).toEqual({ hpCurrent: 20, hpTemp: 10 })
+    expect(applyHpChange(state, { kind: 'temp', amount: 6 }, { tempStack: { cap: 10, lockNonStacking: false } })).toEqual({ hpCurrent: 20, hpTemp: 10, tempLock: false })
   })
 })
 
@@ -640,7 +641,7 @@ describe('house rules in the database', () => {
     const dim = repo.createHouseRule(w.db, { kind: 'dimLight' })
     expect(dim.editions).toEqual(['5.5e'])
     expect(() => repo.createHouseRule(w.db, { kind: 'bogus' as never })).toThrow()
-    const up = repo.updateHouseRule(w.db, r.id, { params: { cap: -5 }, editions: ['5e', 'x' as never], enabled: false, title: '  ' })
+    const up = repo.updateHouseRule(w.db, r.id, { params: { cap: -5, lockNonStacking: false }, editions: ['5e', 'x' as never], enabled: false, title: '  ' })
     expect(up).toMatchObject({ params: { cap: 0 }, editions: ['5e'], enabled: false, title: 'Temporary hit points stack' })
     expect(repo.listHouseRules(w.db).map((x) => x.id)).toEqual([r.id, dim.id])
     repo.deleteHouseRule(w.db, r.id)

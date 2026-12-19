@@ -34,8 +34,8 @@ import { OverlayLine } from '../overlays/OverlayLine'
 import { OverlayPanel } from '../overlays/OverlayPanel'
 import { combatantOverlay, currentOverlayView, useOverlayView } from '../../stores/overlayStore'
 import { conSaveAbility } from '../../lib/speciesOverlays'
-import { applyHpChange } from '../../lib/dnd'
-import { HpBar, HpInput } from '../party/HpControl'
+import { applyHpChange, type HpNext } from '../../lib/dnd'
+import { HpBar, HpInput, TempHpBadge, type HpApplied } from '../party/HpControl'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,7 +50,9 @@ import { Input } from '../ui/input'
 
 /** HP/AC for a combatant: PCs read live from the party. */
 export function combatantVitals(c: Combatant, pc: CharacterRecord | undefined) {
-  return pc ? { ac: pc.ac, hpMax: pc.hpMax, hpCurrent: pc.hpCurrent, hpTemp: pc.hpTemp } : { ac: c.ac, hpMax: c.hpMax, hpCurrent: c.hpCurrent, hpTemp: c.hpTemp }
+  return pc
+    ? { ac: pc.ac, hpMax: pc.hpMax, hpCurrent: pc.hpCurrent, hpTemp: pc.hpTemp, tempLock: pc.sheet.tempHpLock }
+    : { ac: c.ac, hpMax: c.hpMax, hpCurrent: c.hpCurrent, hpTemp: c.hpTemp, tempLock: c.tempLock ?? false }
 }
 
 function ConditionChip({ condition, onChange, onRemove }: { condition: CombatCondition; onChange(c: CombatCondition): void; onRemove(): void }) {
@@ -163,10 +165,11 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
     updatePc(pc.id, { spellcasting: { ...pc.spellcasting, concentration: { name: value, ref: prev && prev.name === value ? prev.ref : null, since: prev?.since ?? null } } }, immediate)
   }
 
-  const applyHp = (next: { hpCurrent: number; hpTemp: number }) => {
-    const damage = vitals.hpCurrent + vitals.hpTemp - (next.hpCurrent + next.hpTemp)
+  const applyHp = (next: HpNext, info?: HpApplied) => {
+    // The hit's damage (temp HP shattered by a critical hit isn't damage taken).
+    const damage = info?.damage || vitals.hpCurrent + vitals.hpTemp - (next.hpCurrent + next.hpTemp)
     // PCs: death saves, Unconscious and concentration follow the HP change.
-    if (pc) return applyPcHp(pc, next)
+    if (pc) return applyPcHp(pc, next, info?.crit ?? false, info?.damage || undefined)
     concentrationCheck(c.name, c.concentration, damage, conSaveAbility(currentOverlayView(ov.state, ov.bearer), true))
     // Monsters drop at 0 HP; healing brings them back.
     onChange({ ...next, defeated: next.hpCurrent <= 0 ? true : c.defeated && next.hpCurrent > 0 ? false : c.defeated })
@@ -263,7 +266,7 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
               <span className="font-semibold">{vitals.hpCurrent}</span>
               <span className="text-muted-foreground">/{vitals.hpMax}</span>
             </span>
-            {vitals.hpTemp > 0 && <span className="text-[#60a5fa]">+{vitals.hpTemp} temp</span>}
+            <TempHpBadge temp={vitals.hpTemp} locked={vitals.tempLock} />
           </div>
           <HpBar {...vitals} />
         </div>

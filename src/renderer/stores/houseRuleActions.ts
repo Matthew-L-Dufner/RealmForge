@@ -1,8 +1,8 @@
 import type { CharacterRecord, LootItemRecord } from '@shared/domain'
 import type { DeathSaves } from '@shared/pcSheet'
 import { roll } from '../lib/diceEngine'
-import { applyHpChange } from '../lib/dnd'
-import { pcHpPatch, rollDeathSave } from '../lib/houseRules'
+import { applyHpChange, type HpNext } from '../lib/dnd'
+import { critHealText, critHealThreshold, pcHpPatch, rollCritHeal, rollDeathSave } from '../lib/houseRules'
 import { potionHealing, type HealingPotion, type PotionUse } from '../lib/variantRules'
 import { useLoot, useParty } from './codexStores'
 import { currentRules } from './houseRulesStore'
@@ -12,11 +12,14 @@ import { useUi } from './uiStore'
 
 const latest = (pc: CharacterRecord) => useParty.getState().items.find((p) => p.id === pc.id) ?? pc
 
-/** HP change on a PC: death saves, Unconscious and concentration follow. */
-export function applyPcHp(pc: CharacterRecord, next: { hpCurrent: number; hpTemp: number }, crit = false): void {
+/**
+ * HP change on a PC: death saves, Unconscious and concentration follow. `taken` is the hit's
+ * damage when it differs from the HP lost (temp HP shattered by a critical hit).
+ */
+export function applyPcHp(pc: CharacterRecord, next: HpNext, crit = false, taken?: number): void {
   const cur = latest(pc)
   useParty.getState().update(cur.id, pcHpPatch(cur, next, crit), true)
-  applyDamageToConcentration(cur, next)
+  applyDamageToConcentration(cur, next, taken)
 }
 
 export function setDeathSaves(pc: CharacterRecord, deathSaves: DeathSaves): void {
@@ -72,15 +75,19 @@ export function takeDownedOption(pc: CharacterRecord, option: 'stabilize' | 'ins
  */
 export function drinkPotion(pc: CharacterRecord, potion: HealingPotion, use: PotionUse, item?: LootItemRecord): number {
   const cur = latest(pc)
-  const amount = potionHealing(potion, use.max)
-  applyPcHp(cur, applyHpChange(cur, { kind: 'heal', amount }, { tempCap: currentRules().tempHp?.cap ?? null }))
+  const rules = currentRules()
+  const rolled = potionHealing(potion, use.max)
+  // Critical healing: the drinker's own check (their threat range), unless the rule leaves potions out.
+  const check = rules.critHealing?.potions && cur.hpCurrent < cur.hpMax ? rollCritHeal({ base: rolled, rule: rules.critHealing, threshold: critHealThreshold(cur, rules) }) : null
+  const amount = check ? check.total : rolled
+  applyPcHp(cur, applyHpChange(cur, { kind: 'heal', amount }))
   if (item) {
     const loot = useLoot.getState()
     const now = loot.items.find((l) => l.id === item.id)
     if (now && now.qty > 1) loot.update(now.id, { qty: now.qty - 1 }, true)
     else if (now) void loot.remove(now.id)
   }
-  const text = `${cur.name} drinks a ${potion.name} (${use.label.toLowerCase()}): +${amount} HP`
+  const text = `${check?.crit ? 'Critical heal! ' : ''}${cur.name} drinks a ${potion.name} (${use.label.toLowerCase()}): +${amount} HP${check ? ` (${critHealText(check)})` : ''}`
   useUi.getState().toast(text, 'success')
   logToLiveSession('combat', text)
   return amount

@@ -21,6 +21,8 @@ export const HOUSE_RULE_KINDS = [
   'delay',
   'freeSpeech',
   'tempHp',
+  'critShatter',
+  'critHealing',
   'enchantments',
   'materials',
   'critDamage',
@@ -139,8 +141,28 @@ export interface DownedParams {
 }
 
 export interface TempHpParams {
-  /** Temporary hit points stack up to this many (a single larger grant still applies). */
-  cap: number
+  /** Temporary hit points stack up to this many (a single larger grant still applies); null = no cap. */
+  cap: number | null
+  /**
+   * Temp HP from a grant that doesn't stack also keeps later grants from stacking on top: they
+   * only replace it when larger.
+   */
+  lockNonStacking: boolean
+}
+
+export interface CritHealingParams {
+  /** Natural d20 roll that makes a heal critical when the healer's threat range isn't expanded. */
+  threshold: number
+  /** A critical heal multiplies the healing by this. */
+  multiplier: number
+  /** The healer's expanded threat ranges (character sheet, Keen and Improved Critical weapons) count. */
+  threatRanges: boolean
+  /** Advantage on attack or spell rolls (or Heroic Inspiration) can give the check advantage. */
+  advantage: boolean
+  /** Regeneration and fast healing at the start of a turn get a check too. */
+  regeneration: boolean
+  /** Potions of healing get a check too. */
+  potions: boolean
 }
 
 export const ENCHANTMENT_EFFECTS = ['keen', 'bleed', 'concussive', 'sharpness', 'note'] as const
@@ -323,6 +345,8 @@ export interface HouseRuleParamsMap {
   delay: EmptyParams
   freeSpeech: EmptyParams
   tempHp: TempHpParams
+  critShatter: EmptyParams
+  critHealing: CritHealingParams
   enchantments: EnchantmentsParams
   materials: MaterialsParams
   critDamage: CritDamageParams
@@ -441,7 +465,9 @@ export function defaultParams<K extends HouseRuleKind>(kind: K): HouseRuleParams
     downed: () => ({ maxFailed: 0, stabilize: true, inspire: true, oncePerDowned: true }),
     delay: () => ({}),
     freeSpeech: () => ({}),
-    tempHp: () => ({ cap: 10 }),
+    tempHp: () => ({ cap: 10, lockNonStacking: false }),
+    critShatter: () => ({}),
+    critHealing: () => ({ threshold: 20, multiplier: 2, threatRanges: true, advantage: true, regeneration: true, potions: true }),
     enchantments: () => ({ items: defaultEnchantments(), keenFloor: 13 }),
     materials: () => ({
       masterworkAttack: 1,
@@ -600,9 +626,25 @@ export const HOUSE_RULE_META: Record<HouseRuleKind, HouseRuleKindMeta> = {
   tempHp: {
     label: 'Temp HP stacking',
     area: 'Combat',
-    where: 'Every HP box (party cards, combat tracker): temporary hit points add up to the cap.',
+    where: 'Every HP box (party cards, combat tracker): temporary hit points add up to the cap (if any); a grant can be marked as not stacking.',
     title: 'Temporary hit points stack',
     text: 'Temporary hit points from different sources add up, to a maximum of 10.',
+    editions: []
+  },
+  critShatter: {
+    label: 'Critical hits shatter temp HP',
+    area: 'Combat',
+    where: 'Damage from a critical hit (the attack roller, or an HP box marked as a critical hit): temporary hit points absorb it, then the rest is lost.',
+    title: 'Critical hits shatter temporary hit points',
+    text: 'When a creature takes damage from a critical hit, its temporary hit points absorb that damage first, then any it has left are lost.',
+    editions: []
+  },
+  critHealing: {
+    label: 'Critical healing',
+    area: 'Combat',
+    where: 'Healing in every HP box, potions and regeneration: a d20 crit check with the healer’s threat range multiplies the healing.',
+    title: 'Critical healing',
+    text: 'Whenever a creature is healed, the healer rolls a d20. On a 20 the healing is doubled. The roll never makes the healing fail.',
     editions: []
   },
   enchantments: {
@@ -784,8 +826,23 @@ export function describeParams(kind: HouseRuleKind, raw: unknown): string {
       return 'Delay and act later in the round; order unchanged'
     case 'freeSpeech':
       return 'Speech is a free action on any turn'
-    case 'tempHp':
-      return `Temp HP stack up to ${(p as TempHpParams).cap}`
+    case 'tempHp': {
+      const x = p as TempHpParams
+      return `${x.cap === null ? 'Temp HP stack with no cap' : `Temp HP stack up to ${x.cap}`}${x.lockNonStacking ? '; temp HP that don’t stack block later stacking' : ''}`
+    }
+    case 'critShatter':
+      return 'A critical hit’s damage drains temp HP, then the rest is lost'
+    case 'critHealing': {
+      const x = p as CritHealingParams
+      const parts = [
+        `Healing ×${x.multiplier} on a d20 roll of ${x.threshold}${x.threshold < 20 ? '–20' : ''}`,
+        x.threatRanges && 'expanded threat ranges count',
+        x.advantage && 'advantage can apply',
+        !x.regeneration && 'not regeneration',
+        !x.potions && 'not potions'
+      ]
+      return parts.filter(Boolean).join('; ')
+    }
     case 'enchantments': {
       const x = p as EnchantmentsParams
       return `${x.items.length} enchantment${x.items.length === 1 ? '' : 's'}; keen up to ${x.keenFloor}–20`
@@ -973,8 +1030,24 @@ export function normalizeParams<K extends HouseRuleKind>(kind: K, raw: unknown):
       case 'delay':
       case 'freeSpeech':
         return {}
-      case 'tempHp':
-        return { cap: int(r.cap, (d as TempHpParams).cap, 0, 10000) }
+      case 'tempHp': {
+        const x = d as TempHpParams
+        const uncapped = r.cap === null || (typeof r.cap === 'string' && /^\s*(?:|none|no cap|uncapped|unlimited|no limit|∞)\s*$/i.test(r.cap))
+        return { cap: uncapped ? null : int(r.cap, x.cap ?? 10, 0, 10000), lockNonStacking: bool(r.lockNonStacking, x.lockNonStacking) }
+      }
+      case 'critShatter':
+        return {}
+      case 'critHealing': {
+        const x = d as CritHealingParams
+        return {
+          threshold: int(r.threshold, x.threshold, 2, 20),
+          multiplier: int(r.multiplier, x.multiplier, 2, 4),
+          threatRanges: bool(r.threatRanges, x.threatRanges),
+          advantage: bool(r.advantage, x.advantage),
+          regeneration: bool(r.regeneration, x.regeneration),
+          potions: bool(r.potions, x.potions)
+        }
+      }
       case 'enchantments': {
         const x = d as EnchantmentsParams
         let items = x.items
@@ -1093,6 +1166,9 @@ export interface ActiveRules {
   delay: boolean
   freeSpeech: boolean
   tempHp: TempHpParams | null
+  /** Critical hits shatter temporary hit points. */
+  critShatter: boolean
+  critHealing: CritHealingParams | null
   enchantments: Enchantment[]
   keenFloor: number
   materials: MaterialsParams | null
@@ -1131,6 +1207,8 @@ export function noRules(edition: GameRules = '5.5e'): ActiveRules {
     delay: false,
     freeSpeech: false,
     tempHp: null,
+    critShatter: false,
+    critHealing: null,
     enchantments: [],
     keenFloor: 13,
     materials: null,
@@ -1212,10 +1290,13 @@ export function activeRules(rules: readonly HouseRuleRecord[], edition: GameRule
       case 'freeSpeech':
         out.freeSpeech = true
         break
+      case 'critShatter':
+        out.critShatter = true
+        break
       case 'reference':
         break
       default: {
-        const key = rule.kind as Exclude<HouseRuleKind, 'terms' | 'languages' | 'enchantments' | 'dimLight' | 'delay' | 'freeSpeech' | 'reference'>
+        const key = rule.kind as Exclude<HouseRuleKind, 'terms' | 'languages' | 'enchantments' | 'dimLight' | 'delay' | 'freeSpeech' | 'critShatter' | 'reference'>
         if (out[key] === null) (out as unknown as Record<string, unknown>)[key] = p
       }
     }

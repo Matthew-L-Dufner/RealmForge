@@ -30,7 +30,7 @@ function paramsExample(kind: (typeof HOUSE_RULE_KINDS)[number]): string {
 export const HOUSE_RULE_SHAPES = [
   ...HOUSE_RULE_KINDS.map((k) => `- ${k} (${HOUSE_RULE_META[k].label}): ${paramsExample(k)}`),
   `Enchantment "effect" is one of ${ENCHANTMENT_EFFECTS.join(', ')}; scaling "legacy35" is "unified" or "every3"; naturalArmor "maxDex" null means uncapped.`,
-  `critDamage "mode" is one of ${CRIT_MODES.join(', ')}; initiative "grouping" is one of ${INITIATIVE_GROUPINGS.join(', ')}; monsterHp and levelUpHp "mode" is average, rolled or max; flanking "mode" is advantage or bonus; resting "preset" is one of ${REST_PRESETS.join(', ')} (minutes used only for custom); levelling "mode" is xp or milestone and "split" even or full; encumbrance "mode" is standard or variant; exhaustion "mode" is "2014" or "2024"; concentration "max" null means no cap.`
+  `critDamage "mode" is one of ${CRIT_MODES.join(', ')}; initiative "grouping" is one of ${INITIATIVE_GROUPINGS.join(', ')}; monsterHp and levelUpHp "mode" is average, rolled or max; flanking "mode" is advantage or bonus; resting "preset" is one of ${REST_PRESETS.join(', ')} (minutes used only for custom); levelling "mode" is xp or milestone and "split" even or full; encumbrance "mode" is standard or variant; exhaustion "mode" is "2014" or "2024"; concentration "max" null means no cap; tempHp "cap" null means temp HP stack without a cap; critHealing "threshold" is the natural d20 roll (2–20) that doubles healing (times "multiplier").`
 ].join('\n')
 
 const ENTRY_SHAPES = `{

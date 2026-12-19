@@ -31,6 +31,8 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean
+  /** React 19 passes refs as props. */
+  ref?: React.Ref<HTMLButtonElement>
 }
 
 export function Button({ className, variant, size, asChild = false, type = 'button', ...props }: ButtonProps) {

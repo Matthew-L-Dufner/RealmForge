@@ -68,69 +68,117 @@ export function crInfo(cr: string): { xp: number; pb: number } | null {
 /* -------------------------------- HP math ------------------------------- */
 
 export type HpChange =
-  | { kind: 'damage'; amount: number }
+  | { kind: 'damage'; amount: number; /** From a critical hit (death saves, critical shatter). */ crit?: boolean }
   | { kind: 'heal'; amount: number }
-  | { kind: 'temp'; amount: number }
+  | { kind: 'temp'; amount: number; /** The grant says it doesn't stack with other temporary hit points. */ noStack?: boolean }
   | { kind: 'set'; amount: number }
 
 /**
  * Parses quick HP input: `-14` / `14` damage, `+8` heal, `t5` temp HP, `=30` set.
  * Sums such as `-7-7` or `-3+5` are added up; the first sign decides damage vs healing.
+ * Damage ending in `c` or `crit` (`-14c`) is from a critical hit.
  */
 export function parseHpInput(raw: string): HpChange | null {
-  const s = raw.replace(/\s+/g, '').toLowerCase()
+  let s = raw.replace(/\s+/g, '').toLowerCase()
   if (!s) return null
   const temp = /^(?:t|temp)(\d+)$/.exec(s)
   if (temp) return { kind: 'temp', amount: Number(temp[1]) }
   const set = /^=(\d+)$/.exec(s)
   if (set) return { kind: 'set', amount: Number(set[1]) }
+  const critMark = /(?:crit|c)$/.exec(s)
+  if (critMark) s = s.slice(0, -critMark[0].length)
   if (!/^[+-]?\d+([+-]\d+)*$/.test(s)) return null
   const terms = s.match(/[+-]?\d+/g) ?? []
   const total = terms.reduce((acc, t) => acc + Number(t), 0)
   const startsWithPlus = s.startsWith('+')
   // A bare number means damage; the sign of the first term decides heal vs damage.
   const signed = startsWithPlus || s.startsWith('-') ? total : -total
+  if (critMark && signed > 0) return null
   if (signed === 0) return { kind: 'damage', amount: 0 }
-  return signed > 0 ? { kind: 'heal', amount: signed } : { kind: 'damage', amount: -signed }
+  if (signed > 0) return { kind: 'heal', amount: signed }
+  return critMark ? { kind: 'damage', amount: -signed, crit: true } : { kind: 'damage', amount: -signed }
 }
 
 export interface HpState {
   hpCurrent: number
   hpMax: number
   hpTemp: number
+  /** The temp HP came from a grant that doesn't stack (see `HpRuleOptions.tempStack`). */
+  tempLock?: boolean
 }
 
-/** Applies an HP change: damage drains temp HP first; healing caps at max; temp HP doesn't stack. */
+/** HP after a change; `tempLock` is set only by temp HP grants under the stacking rule. */
+export type HpNext = Pick<HpState, 'hpCurrent' | 'hpTemp'> & { tempLock?: boolean }
+
+/** House rules that change HP math (see `hpRuleOptions` in `lib/houseRules`). */
+export interface HpRuleOptions {
+  /**
+   * Temporary hit points stack (to `cap`; null = no cap). Without it the larger amount stays.
+   * `lockNonStacking`: temp HP from a grant that doesn't stack keep later grants from stacking.
+   */
+  tempStack?: { cap: number | null; lockNonStacking: boolean } | null
+  /** Critical shatter: a critical hit's damage drains temp HP, then the rest is lost. */
+  shatter?: boolean
+}
+
+export interface HpChangeResult {
+  next: HpNext
+  /** Damage taken by temporary hit points. */
+  absorbed: number
+  /** Temporary hit points lost to critical shatter (after absorbing the hit). */
+  shattered: number
+  /** A critical hit met temporary hit points under the critical shatter rule. */
+  shatter: boolean
+}
+
 /**
- * `tempCap` (house rule): temporary hit points stack up to this many instead of keeping the
- * larger amount; a single larger grant still applies.
+ * An HP change with its details: damage drains temp HP first; healing caps at max; temp HP
+ * don't stack (the larger amount stays) unless the stacking rule says so.
  */
-export function applyHpChange(state: HpState, change: HpChange, opts: { tempCap?: number | null } = {}): Pick<HpState, 'hpCurrent' | 'hpTemp'> {
+export function resolveHpChange(state: HpState, change: HpChange, opts: HpRuleOptions = {}): HpChangeResult {
   const { hpCurrent, hpMax, hpTemp } = state
+  const plain = (next: HpNext): HpChangeResult => ({ next, absorbed: 0, shattered: 0, shatter: false })
   switch (change.kind) {
     case 'damage': {
-      const fromTemp = Math.min(hpTemp, change.amount)
-      return { hpTemp: hpTemp - fromTemp, hpCurrent: Math.max(0, hpCurrent - (change.amount - fromTemp)) }
+      const amount = Math.max(0, change.amount)
+      const absorbed = Math.min(hpTemp, amount)
+      const left = hpTemp - absorbed
+      const shatter = !!change.crit && !!opts.shatter && hpTemp > 0
+      const shattered = shatter ? left : 0
+      return { next: { hpTemp: left - shattered, hpCurrent: Math.max(0, hpCurrent - (amount - absorbed)) }, absorbed, shattered, shatter }
     }
     case 'heal':
-      return { hpTemp, hpCurrent: Math.min(hpMax, Math.max(0, hpCurrent) + change.amount) }
+      return plain({ hpTemp, hpCurrent: Math.min(hpMax, Math.max(0, hpCurrent) + Math.max(0, change.amount)) })
     case 'temp': {
-      const cap = opts.tempCap ?? null
-      return { hpCurrent, hpTemp: cap === null ? Math.max(hpTemp, change.amount) : Math.max(hpTemp, change.amount, Math.min(cap, hpTemp + change.amount)) }
+      const amount = Math.max(0, change.amount)
+      const stack = opts.tempStack ?? null
+      if (!stack) return plain({ hpCurrent, hpTemp: Math.max(hpTemp, amount) })
+      const locked = !!state.tempLock && hpTemp > 0
+      const larger = amount > hpTemp
+      // A grant that doesn't stack (or any grant over a locked pool) keeps the larger amount.
+      if (change.noStack) return plain({ hpCurrent, hpTemp: Math.max(hpTemp, amount), tempLock: larger || locked })
+      if (locked && stack.lockNonStacking) return plain({ hpCurrent, hpTemp: Math.max(hpTemp, amount), tempLock: !larger })
+      const total = stack.cap === null ? hpTemp + amount : Math.max(hpTemp, amount, Math.min(stack.cap, hpTemp + amount))
+      return plain({ hpCurrent, hpTemp: total, tempLock: false })
     }
     case 'set':
-      return { hpTemp, hpCurrent: Math.max(0, Math.min(hpMax, change.amount)) }
+      return plain({ hpTemp, hpCurrent: Math.max(0, Math.min(hpMax, change.amount)) })
   }
+}
+
+/** HP after a change (see `resolveHpChange`). */
+export function applyHpChange(state: HpState, change: HpChange, opts: HpRuleOptions = {}): HpNext {
+  return resolveHpChange(state, change, opts).next
 }
 
 export function describeHpChange(change: HpChange): string {
   switch (change.kind) {
     case 'damage':
-      return `${change.amount} damage`
+      return `${change.amount} damage${change.crit ? ' (critical hit)' : ''}`
     case 'heal':
       return `healed ${change.amount}`
     case 'temp':
-      return `${change.amount} temp HP`
+      return `${change.amount} temp HP${change.noStack ? ' (doesn’t stack)' : ''}`
     case 'set':
       return `HP set to ${change.amount}`
   }

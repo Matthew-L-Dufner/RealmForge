@@ -18,8 +18,8 @@ import {
   startCombat
 } from '../../lib/encounter'
 import { formatEl } from '../../lib/rules35'
-import { applyHpChange } from '../../lib/dnd'
-import { addBleed, turnReminders, turnStartDamage } from '../../lib/houseRules'
+import { applyHpChange, resolveHpChange } from '../../lib/dnd'
+import { addBleed, critHealText, critHealThreshold, hpRuleOptions, rollCritHeal, turnReminders, turnStartDamage } from '../../lib/houseRules'
 import { xpModeFor } from '../../lib/variantRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { expireSuppressions, turnStartEffects } from '../../lib/speciesOverlays'
@@ -136,8 +136,18 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     // The latest character: start-of-turn effects can change the same PC's HP one after another.
     const pc = c.kind === 'pc' ? useParty.getState().items.find((p) => p.id === c.refId) : undefined
     const conditions = extra.reduce((list, cond) => addBleed(list, cond), c.conditions)
+    // Critical shatter (house rule): a critical hit's damage drains temp HP, then the rest is lost.
+    const hit = (vit: { hpCurrent: number; hpMax: number; hpTemp: number }) => {
+      const r = resolveHpChange(vit, { kind: 'damage', amount, crit }, hpRuleOptions(houseRules))
+      if (r.shatter) {
+        const text = `Critical shatter: ${c.name}’s temp HP absorbed ${r.absorbed}${r.shattered ? ` and the other ${r.shattered} shattered` : ''}`
+        useUi.getState().toast(text, 'error')
+        logToLiveSession('combat', text)
+      }
+      return r.next
+    }
     if (pc) {
-      if (amount > 0) applyPcHp(pc, applyHpChange(pc, { kind: 'damage', amount }), crit)
+      if (amount > 0) applyPcHp(pc, hit(pc), crit, amount)
       if (conditions === c.conditions) return combatants
       const names = new Set([...pc.conditions, ...conditions.map((x) => x.name)])
       if (names.size !== pc.conditions.length) useParty.getState().update(pc.id, { conditions: [...names] })
@@ -145,7 +155,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     }
     if (amount > 0 && c.concentration !== null) concentrationCheck(c.name, c.concentration, amount)
     const vit = combatantVitals(c, undefined)
-    const next = amount > 0 ? applyHpChange(vit, { kind: 'damage', amount }) : vit
+    const next = amount > 0 ? hit(vit) : vit
     return combatants.map((x) => (x.id === id ? { ...x, ...next, conditions, defeated: next.hpCurrent <= 0 ? true : x.defeated } : x))
   }
 
@@ -175,10 +185,13 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     const vit = combatantVitals(who, pc)
     const fx = turnStartEffects(view, { current: vit.hpCurrent, max: vit.hpMax })
     if (fx.heal) {
-      const healed = applyHpChange(vit, { kind: 'heal', amount: fx.heal.amount })
+      // Critical healing (house rule): regeneration gets the bearer's own check unless the rule leaves it out.
+      const check = houseRules.critHealing?.regeneration && vit.hpCurrent < vit.hpMax ? rollCritHeal({ base: fx.heal.amount, rule: houseRules.critHealing, threshold: critHealThreshold(pc, houseRules) }) : null
+      const amount = check ? check.total : fx.heal.amount
+      const healed = applyHpChange(vit, { kind: 'heal', amount })
       if (pc) applyPcHp(pc, healed)
       else out = out.map((x) => (x.id === who.id ? { ...x, ...healed } : x))
-      const text = `${who.name} regains ${fx.heal.amount} HP (${fx.heal.tag === 'regeneration' ? 'regeneration' : 'fast healing'})`
+      const text = `${check?.crit ? 'Critical heal! ' : ''}${who.name} regains ${amount} HP (${fx.heal.tag === 'regeneration' ? 'regeneration' : 'fast healing'}${check ? `; ${critHealText(check)}` : ''})`
       useUi.getState().toast(text, 'success')
       logToLiveSession('combat', text)
     }

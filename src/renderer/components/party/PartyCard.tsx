@@ -14,7 +14,7 @@ import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip } from '../ui/tooltip'
-import { HpBar, HpInput } from './HpControl'
+import { HpBar, HpInput, TempHpBadge } from './HpControl'
 import { SpellSlotsSummary } from './Spellcasting'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { useActiveRules } from '../../stores/houseRulesStore'
@@ -106,14 +106,14 @@ export function PartyCard({ pc, light = 'bright' }: { pc: CharacterRecord; light
             {pc.hpCurrent}
             <span className="text-sm font-normal text-muted-foreground"> / {pc.hpMax}</span>
           </span>
-          {pc.hpTemp > 0 && <span className="pb-0.5 text-xs font-medium text-[#60a5fa]">+{pc.hpTemp} temp</span>}
+          <TempHpBadge temp={pc.hpTemp} locked={pc.sheet.tempHpLock} className="pb-0.5 text-xs font-medium" />
           {down && <span className="pb-0.5 text-xs font-semibold uppercase text-destructive">Down</span>}
           <span className="flex-1" />
           <DrinkPotion pc={pc} edition={edition} />
           <HpInput
             name={pc.name}
-            state={pc}
-            onApply={(next) => applyPcHp(pc, next)}
+            state={{ hpCurrent: pc.hpCurrent, hpMax: pc.hpMax, hpTemp: pc.hpTemp, tempLock: pc.sheet.tempHpLock }}
+            onApply={(next, info) => applyPcHp(pc, next, info.crit, info.damage || undefined)}
           />
         </div>
         <HpBar hpCurrent={pc.hpCurrent} hpMax={pc.hpMax} hpTemp={pc.hpTemp} />

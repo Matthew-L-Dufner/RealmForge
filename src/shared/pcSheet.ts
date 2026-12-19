@@ -92,6 +92,13 @@ export interface PcSheet {
   deathSaves: DeathSaves
   /** Pounds of gear not tracked as loot (encumbrance rule). */
   otherGearLb: number
+  /**
+   * Lowest natural d20 roll that's a critical for this character's healing (critical healing
+   * rule): features, feats and items that expand the critical range.
+   */
+  critRange: number
+  /** The character's temp HP came from a grant that doesn't stack (temp HP stacking rule). */
+  tempHpLock: boolean
 }
 
 export function emptyDeathSaves(): DeathSaves {
@@ -109,7 +116,9 @@ export function emptySheet(): PcSheet {
     features: [],
     renown: [],
     deathSaves: emptyDeathSaves(),
-    otherGearLb: 0
+    otherGearLb: 0,
+    critRange: 20,
+    tempHpLock: false
   }
 }
 
@@ -212,7 +221,9 @@ export function normalizeSheet(raw: unknown): PcSheet {
       stable: ds.stable === true,
       optionUsed: ds.optionUsed === true
     },
-    otherGearLb: Math.max(0, Math.min(100000, Number.isFinite(Number(r.otherGearLb)) ? Math.round(Number(r.otherGearLb) * 100) / 100 : 0))
+    otherGearLb: Math.max(0, Math.min(100000, Number.isFinite(Number(r.otherGearLb)) ? Math.round(Number(r.otherGearLb) * 100) / 100 : 0)),
+    critRange: int(r.critRange, 20, 2, 20),
+    tempHpLock: r.tempHpLock === true
   }
 }
 

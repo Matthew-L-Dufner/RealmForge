@@ -117,6 +117,8 @@ const RULES_DOC: DocBlock[] = [
   P('- Exhaustion: We use the older rules: disadvantage on ability checks at level 1, speed halved at level 2.'),
   P('- Hit Points on Level Up: Roll the hit die when you gain a level and re-roll 1s.'),
   P('- Selling: Merchants pay 40% of the list price for goods.'),
+  P('- Shattered Shields: When a creature takes damage from a critical hit, its temporary hit points absorb the damage first and any that remain are lost.'),
+  P('- Mending Luck: Whenever a creature is healed, the healer rolls a d20; on a 19 or 20 the healing is tripled. Advantage on spell attacks applies to this roll.'),
   H('9. Pending Rules'),
   P('These are not final yet:'),
   P('- Wounds: Lasting injuries from critical hits.')
@@ -199,7 +201,7 @@ describe('rules document recognizer', () => {
     expect(byKind(rules, 'opportunityAttacks').params).toEqual({ minMove: 10 })
     expect(byKind(rules, 'charging').params).toEqual({ feat: 'Sentinel' })
     expect(byKind(rules, 'downed').params).toMatchObject({ maxFailed: 1, stabilize: true, inspire: false })
-    expect(byKind(rules, 'tempHp').params).toEqual({ cap: 15 })
+    expect(byKind(rules, 'tempHp').params).toEqual({ cap: 15, lockNonStacking: false })
     expect(byKind(rules, 'delay').title).toBe('Waiting')
     expect(byKind(rules, 'freeSpeech').title).toBe('Talking')
   })
@@ -324,7 +326,7 @@ describe('documents and rules', () => {
     expect(split.rest.map((b) => b.text)).not.toContain('- Breath: Temporary hit points stack, but not beyond 8.')
     const { bundle } = analyzeDocument(doc, 'Bell')
     expect(bundle.houseRules.map((r) => [r.kind, r.params])).toEqual([
-      ['tempHp', { cap: 8 }],
+      ['tempHp', { cap: 8, lockNonStacking: false }],
       ['travelScale', { milesPerHex: 2 }]
     ])
     expect(bundle.wiki.map((w) => w.title)).toContain('Saltmere Village')
@@ -387,16 +389,16 @@ describe('house rules in bundles', () => {
       ['downed', 'Again', ['5e', '5.5e']],
       ['deathSaves', 'Secret saves', ['5e', '5.5e']]
     ])
-    expect(bundle.houseRules[0]?.params).toEqual({ cap: 12 })
-    expect(bundle.houseRules[3]?.params).toEqual({ cap: 10 })
+    expect(bundle.houseRules[0]?.params).toEqual({ cap: 12, lockNonStacking: false })
+    expect(bundle.houseRules[3]?.params).toEqual({ cap: 10, lockNonStacking: false })
     expect((bundle.houseRules[1]?.params as { maxFailed: number }).maxFailed).toBeLessThanOrEqual(3)
     expect(warnings.length).toBeGreaterThan(0)
   })
 
   it('merges bundles by kind and title', () => {
     const hr = (kind: HouseRuleKind, title: string, text: string, params: BundleHouseRule['params']): BundleHouseRule => ({ kind, title, text, params, editions: [] })
-    const a = { ...emptyBundle('a'), houseRules: [hr('tempHp', 'Stack', 'One.', { cap: 5 })] }
-    const b = { ...emptyBundle('b'), houseRules: [hr('tempHp', 'stack', 'Two.', { cap: 7 }), hr('delay', 'Delay', '', {})] }
+    const a = { ...emptyBundle('a'), houseRules: [hr('tempHp', 'Stack', 'One.', { cap: 5, lockNonStacking: false })] }
+    const b = { ...emptyBundle('b'), houseRules: [hr('tempHp', 'stack', 'Two.', { cap: 7, lockNonStacking: false }), hr('delay', 'Delay', '', {})] }
     const m = mergeBundles('m', [a, b])
     expect(m.houseRules.map((r) => r.title)).toEqual(['Stack', 'Delay'])
     expect(m.houseRules[0]?.text).toContain('One.')

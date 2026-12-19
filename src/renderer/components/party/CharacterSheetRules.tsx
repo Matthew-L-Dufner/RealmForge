@@ -1,4 +1,4 @@
-import { Award, Crosshair, Languages, Plus, Shield, ShieldCheck, Sparkle, TrendingUp, TriangleAlert, Wand2, X } from 'lucide-react'
+import { Award, Crosshair, HeartPulse, Languages, Plus, Shield, ShieldCheck, Sparkle, TrendingUp, TriangleAlert, Wand2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { CharacterPatch, CharacterRecord, GameRules } from '@shared/domain'
 import type { ActiveRules } from '@shared/houseRules'
@@ -10,6 +10,7 @@ import {
   ARMOR_5E,
   attackBonus,
   attackEnchantments,
+  critHealThreshold,
   damageBonus,
   factionsOf,
   featureValue,
@@ -476,6 +477,44 @@ function AttacksSection({ pc, edition, rules, setSheet }: { pc: CharacterRecord;
   )
 }
 
+/* ---------------------------- critical healing ---------------------------- */
+
+function CritHealingSection({ pc, rules, setSheet }: { pc: CharacterRecord; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
+  const rule = rules.critHealing!
+  const effective = critHealThreshold(pc, rules)
+  const fromWeapon = rule.threatRanges && effective < Math.min(rule.threshold, pc.sheet.critRange)
+  return (
+    <Section icon={<HeartPulse />} title="Critical healing" label="Critical healing">
+      <div className="flex flex-wrap items-end gap-3">
+        <Small label="Critical range (features, feats, items)">
+          <span className="flex items-center gap-1">
+            <Input
+              type="number"
+              min={2}
+              max={20}
+              value={pc.sheet.critRange}
+              onChange={(e) => setSheet({ critRange: Math.max(2, Math.min(20, int(e.target.value, 20))) })}
+              className="h-8 w-16 text-center"
+              aria-label="Critical range"
+              disabled={!rule.threatRanges}
+            />
+            <span className="text-sm">–20</span>
+          </span>
+        </Small>
+        <p className="pb-1.5 text-xs text-muted-foreground" data-testid="heal-crit">
+          This character’s healing crits on{' '}
+          <span className="font-semibold text-primary">
+            {effective}
+            {effective < 20 ? '–20' : ''}
+          </span>{' '}
+          (×{rule.multiplier}){fromWeapon ? ', from a weapon’s threat range' : ''}
+          {!rule.threatRanges ? '; expanded ranges don’t count in this setting' : ''}.
+        </p>
+      </div>
+    </Section>
+  )
+}
+
 /* --------------------------------- scaling ------------------------------- */
 
 function ScalingSection({ pc, rules, setSheet }: { pc: CharacterRecord; rules: ActiveRules; setSheet(s: Partial<PcSheet>): void }) {
@@ -611,6 +650,7 @@ export function CharacterSheetRules({ pc, edition, rules, set }: { pc: Character
       <ArmorSection pc={pc} edition={edition} rules={rules} setSheet={setSheet} />
       <SavesSection pc={pc} edition={edition} rules={rules} setSheet={setSheet} />
       <AttacksSection pc={pc} edition={edition} rules={rules} setSheet={setSheet} />
+      {rules.critHealing && <CritHealingSection pc={pc} rules={rules} setSheet={setSheet} />}
       {(rules.scaling || pc.sheet.features.length > 0) && <ScalingSection pc={pc} rules={rules} setSheet={setSheet} />}
       {(rules.renown || pc.sheet.renown.length > 0) && <RenownSection pc={pc} rules={rules} setSheet={setSheet} />}
       <LanguagesSection pc={pc} rules={rules} setSheet={setSheet} />

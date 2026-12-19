@@ -77,7 +77,10 @@ text shown on the House Rules page and in the quick reference.
 ```json
 { "houseRules": [
   { "kind": "tempHp", "title": "Temporary hit points stack", "text": "They stack, up to 10.",
-    "params": { "cap": 10 } },
+    "params": { "cap": 10, "lockNonStacking": false } },
+  { "kind": "critHealing", "title": "Critical healing", "text": "Healing doubles on a natural 20.",
+    "params": { "threshold": 20, "multiplier": 2, "threatRanges": true, "advantage": true,
+                "regeneration": true, "potions": true } },
   { "kind": "downed", "title": "Downed option", "editions": ["5e", "5.5e"],
     "params": { "maxFailed": 0, "stabilize": true, "inspire": true, "oncePerDowned": true } },
   { "kind": "reference", "title": "Skill conversion", "text": "| 5e | 3.5e |\n| --- | --- |\n| Stealth | Hide, Move Silently |" } ] }
@@ -85,14 +88,22 @@ text shown on the House Rules page and in the quick reference.
 
 - `kind` is one of `traitSaveDc`, `naturalArmor`, `scaling`, `dimLight`, `terms`, `languages`,
   `travelScale`, `renown`, `twoActions`, `opportunityAttacks`, `charging`, `downed`, `delay`,
-  `freeSpeech`, `tempHp`, `enchantments`, `materials`, the optional rules `critDamage`,
+  `freeSpeech`, `tempHp`, `critShatter`, `critHealing`, `enchantments`, `materials`, the optional rules `critDamage`,
   `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
   `levelling`, `encumbrance`, `exhaustion`, `levelUpHp` and `shopRates`, or `reference` (shown, not
   run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
-  `group-initiative`, `gritty-realism`, `milestone` or `carrying-capacity` are read too; an unknown
+  `group-initiative`, `gritty-realism`, `milestone`, `carrying-capacity`, `critical-shatter` or
+  `critical-healing` are read too; an unknown
   kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
+- Temporary hit points: `tempHp` makes them stack up to `cap` (`null` = no cap); a grant marked as
+  not stacking keeps the larger amount, and with `lockNonStacking` such temp HP also keep later
+  grants from stacking on top. `critShatter` (no settings): a critical hit's damage drains temp HP
+  first, then the rest is lost. `critHealing`: every heal gets a d20 check; at or above
+  `threshold` (or the healer's expanded threat range, with `threatRanges`) the healing is
+  multiplied by `multiplier`; `advantage` lets attack or spell advantage (or Heroic Inspiration)
+  roll it twice; `regeneration` and `potions` include those heals.
 - `editions` (`3.5e`, `5e`, `5.5e`) limits a rule to campaigns with those game rules; `[]` means
   every campaign. Left out, it takes the kind's default (the dim-light trait is 5.5e only, the downed
   option 5e and 5.5e).
@@ -105,7 +116,8 @@ text shown on the House Rules page and in the quick reference.
   (`src/renderer/lib/rulesImport.ts`). Each list item or paragraph under the headings is matched to a
   kind and its settings read from the wording ("DC = 10 + Character Level + …", "not beyond 10
   temporary hit points", "Renown 5 or higher", "3 miles per hex", "critical hits deal the maximum
-  of the dice plus a roll", "identical monsters share one initiative roll", "short rests take 1
+  of the dice plus a roll", "temporary hit points have no cap", "a critical hit clears the
+  remaining temporary hit points", "healing doubles on a 19–20 crit check", "identical monsters share one initiative roll", "short rests take 1
   hour", "encumbered above 5 times your Strength", "merchants pay 40% of the price"); a table with a *Language*
   column becomes the languages rule (legacy names from a *Replaces* column, dialects from
   `Brine = Aquan`, group rows such as `Unchanged (Celestial, Infernal)` expanded), a table with an

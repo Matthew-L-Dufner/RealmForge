@@ -367,7 +367,21 @@ export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: 
       const v = params as HouseRuleParamsMap['tempHp']
       return (
         <div className={grid}>
-          <Num label="Stack up to" value={v.cap} min={0} onChange={(cap) => set({ cap })} />
+          <Num label="Stack up to" value={v.cap} min={0} blank="no cap" hint="Leave empty for no cap" onChange={(cap) => set({ cap })} />
+          <Toggle label="Temp HP that don’t stack block later stacking" checked={v.lockNonStacking} onChange={(lockNonStacking) => set({ lockNonStacking })} />
+        </div>
+      )
+    }
+    case 'critHealing': {
+      const v = params as HouseRuleParamsMap['critHealing']
+      return (
+        <div className={grid}>
+          <Num label="Critical on a d20 roll of" value={v.threshold} min={2} max={20} hint="20 = only a natural 20" onChange={(threshold) => set({ threshold })} />
+          <Num label="Healing multiplied by" value={v.multiplier} min={2} max={4} onChange={(multiplier) => set({ multiplier })} />
+          <Toggle label="The healer’s expanded threat ranges count" checked={v.threatRanges} onChange={(threatRanges) => set({ threatRanges })} />
+          <Toggle label="Attack / spell advantage applies" checked={v.advantage} onChange={(advantage) => set({ advantage })} />
+          <Toggle label="Regeneration and fast healing roll too" checked={v.regeneration} onChange={(regeneration) => set({ regeneration })} />
+          <Toggle label="Potions of healing roll too" checked={v.potions} onChange={(potions) => set({ potions })} />
         </div>
       )
     }
@@ -548,6 +562,7 @@ export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: 
     }
     case 'delay':
     case 'freeSpeech':
+    case 'critShatter':
       return <p className="text-xs text-muted-foreground">No settings.</p>
   }
   return null

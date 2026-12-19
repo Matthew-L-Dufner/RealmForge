@@ -370,7 +370,36 @@ const NO_STABILIZE = /(stabili[sz]|inspiration)/
  * flanking, concentration, potions, rest length, levelling, encumbrance, exhaustion, hit points on
  * level-up and the selling rate. Each needs its topic and a wording that changes it.
  */
+const TEMP_HP = /temp(?:orary)? (?:hit points|hp)/
+const NO_CAP = /(no (?:upper |maximum |max )?(?:cap|limit|maximum)|uncapped|without (?:a |an |any )?(?:upper )?(?:cap|limit|maximum)|unlimited|no maximum cap)/i
+const NEGATED = /\b(?:not|no|never|except|excluding|excludes?|doesn'?t|don'?t|isn'?t|aren'?t|cannot|can'?t|without)\b/
+
+/** A critical heal: "critical healing", or a d20 rolled with healing that doubles it. */
+function isCritHealing(t: string): boolean {
+  if (/(critical(?:ly)? heal|crit(?:ical)?[ -]heal|heal(?:s|ing)? (?:can )?crit|heal\w* critically|crit(?:ical)? check (?:on|for) (?:every |each |a |the )?heal)/.test(t)) return true
+  return /\bheal/.test(t) && /\bd20\b/.test(t) && /(\bcrit|double|twice|tripl)/.test(t)
+}
+
 function matchVariant(all: string, t: string): Match | null {
+  if (TEMP_HP.test(t) && /(critical hits?|\bcrits?\b|critically hit|critical shatter)/.test(t) && !isCritHealing(t) && /(shatter|\blost\b|\blose|cleared|clears?\b|removed?|wiped|vanish|(?:drops?|reduced|set|falls?) to (?:0|zero))/.test(t))
+    return m('critShatter')
+  if (isCritHealing(t))
+    return m('critHealing', (p) => {
+      if (/(tripl|three times|[×x]\s*3\b)/i.test(all)) p.multiplier = 3
+      else if (/(quadrupl|four times|[×x]\s*4\b)/i.test(all)) p.multiplier = 4
+      else if (/(doubl|twice|[×x]\s*2\b)/i.test(all)) p.multiplier = 2
+      const lower = all.toLowerCase()
+      // Expanded threat ranges (Keen, Improved Critical) count; their example ranges aren't the threshold.
+      if (/(threat range|critical range|crit range|improved critical|\bkeen\b|expand)/.test(lower)) {
+        p.threatRanges = !/(threat|critical|crit) ranges? (?:don'?t|do not|never|doesn'?t|does not) (?:apply|count)/.test(lower)
+      } else {
+        const range = /\b(1\d|[2-9])\s*(?:[-–—]|or|to)\s*20\b/.exec(lower) ?? /\bnatural (1\d|[2-9])\b/.exec(lower)
+        if (range) p.threshold = Number(range[1])
+      }
+      if (/\badvantage\b/.test(lower)) p.advantage = !/\b(no|without|never|not|can'?t|cannot|isn'?t)\s+(?:\w+\s+){0,3}advantage/.test(lower)
+      if (/(regenerat|fast healing)/.test(lower) && NEGATED.test(lower)) p.regeneration = false
+      if (/\bpotions?\b/.test(lower) && NEGATED.test(lower)) p.potions = false
+    })
   if (/death sav/.test(t) && !NO_STABILIZE.test(t) && /(secret|hidden|behind the screen|private|\bdc \d+)/.test(t))
     return m('deathSaves', (p) => {
       p.dc = num(/\bdc\s*(?:of\s*)?(\d+)/i.exec(all)?.[1]) ?? p.dc
@@ -417,7 +446,7 @@ function matchVariant(all: string, t: string): Match | null {
       p.mode = /(maximum|\bmax\b|full hit die)/i.test(all) ? 'max' : /\broll/i.test(all) && !/instead of rolling|no(?:t| longer)? roll/i.test(all) ? 'rolled' : 'average'
       p.rerollOnes = /(re-?roll(?:s|ed)? (?:any |a )?(?:1s?|ones)|(?:1s?|ones) (?:are|is) re-?rolled)/i.test(all)
     })
-  if (/(hit points|\bhp\b)/.test(t) && /\b(monsters?|creatures?|npcs?|enemies|foes)\b/.test(t) && !pcHp && /(roll|average|maximum|\bmax\b|full hit dice|fixed)/.test(t))
+  if (/(hit points|\bhp\b)/.test(t) && !TEMP_HP.test(t) && /\b(monsters?|creatures?|npcs?|enemies|foes)\b/.test(t) && !pcHp && /(roll|average|maximum|\bmax\b|full hit dice|fixed)/.test(t))
     return m('monsterHp', (p) => {
       p.mode = /(maximum|\bmax\b|full hit dice)/i.test(all) ? 'max' : /\broll/i.test(all) && !/instead of rolling|never roll|no(?:t| longer)? roll/i.test(all) ? 'rolled' : 'average'
     })
@@ -550,8 +579,14 @@ function matchItem(it: Item): Match {
     })
   if (/\bdelay/.test(t) && /(turn|initiative)/.test(t)) return m('delay')
   if (/(speech|speaking|talking)/.test(t) && /free action/.test(t)) return m('freeSpeech')
-  if (/temp(?:orary)? (?:hit points|hp)/.test(t) && /\bstack/.test(t))
-    return m('tempHp', (p) => void (p.cap = num(/(?:beyond|up to|max(?:imum)? of|more than|exceed)\s*(\d+)/i.exec(all)?.[1]) ?? p.cap))
+  if (TEMP_HP.test(t) && (/\bstack/.test(t) || NO_CAP.test(t)))
+    return m('tempHp', (p) => {
+      if (NO_CAP.test(all)) p.cap = null
+      else p.cap = num(/(?:beyond|up to|max(?:imum)? of|more than|exceed)\s*(\d+)/i.exec(all)?.[1]) ?? p.cap
+      // "Temp HP that don't stack also block later temp HP from stacking on top of them."
+      const lock = /(?:non-?stacking|(?:doesn'?t|does not|don'?t|do not) stack)[^.]*\b(?:blocks?|prevents?|stops?|keeps?)\b[^.]*\b(?:later|subsequent|further|other|more)\b[^.]*\bstack/i
+      if (lock.test(all) && !/(lets the dm decide|default\W*false|optional)/i.test(all)) p.lockNonStacking = true
+    })
   const travel = /(\d+(?:\.\d+)?)\s*(?:miles?|mi\.?)\s*(?:per|\/|a|each)\s*(?:hex|square|cell)/i.exec(all)
   if (travel) return m('travelScale', (p) => void (p.milesPerHex = Number(travel[1])))
   const renown = /\brenown (?:of |score of )?(\d+)|(\d+) renown/i.exec(all)

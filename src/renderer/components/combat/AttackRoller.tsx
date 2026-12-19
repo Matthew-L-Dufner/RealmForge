@@ -142,6 +142,7 @@ export function AttackRoller({
                 {c.name}: {c.damage} each turn{c.rounds ? ` for ${c.rounds} rounds` : ''}
               </p>
             ))}
+            {o.crit && rules.critShatter && <p className="text-[11px] text-muted-foreground">Critical shatter: the target’s temp HP absorb this hit, then the rest is lost.</p>}
             {o.notes.map((n) => (
               <p key={n} className="text-[11px] text-muted-foreground">
                 {n}

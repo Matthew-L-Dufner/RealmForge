@@ -5,11 +5,11 @@
  * Perception in dim light and turn reminders.
  */
 import type { CharacterRecord, CombatCondition, Combatant, GameRules, WikiPageRecord } from '@shared/domain'
-import { CRIT_MODE_LABELS, type ActiveRules, type CritMode, type Enchantment, type TermPair } from '@shared/houseRules'
+import { CRIT_MODE_LABELS, type ActiveRules, type CritHealingParams, type CritMode, type Enchantment, type TempHpParams, type TermPair } from '@shared/houseRules'
 import { emptyDeathSaves, type ArmorKind, type DeathSaves, type PcArmor, type PcAttack, type PcSheet, type ScalingFeature } from '@shared/pcSheet'
 import type { AbilityKey, StatBlock } from '@shared/statblock'
 import { roll, type Rng, type RollMode } from './diceEngine'
-import { abilityMod, applyHpChange, crValue } from './dnd'
+import { abilityMod, applyHpChange, crValue, type HpNext, type HpRuleOptions } from './dnd'
 
 export type Pc = Pick<CharacterRecord, 'level' | 'abilities' | 'sheet' | 'classes' | 'senses' | 'passivePerception'>
 
@@ -20,12 +20,71 @@ export function proficiencyBonus(level: number): number {
 
 /* --------------------------------- HP ------------------------------------ */
 
+/** The HP math options of the house rules in effect (temp HP stacking, critical shatter). */
+export function hpRuleOptions(rules: Pick<ActiveRules, 'tempHp' | 'critShatter'>): HpRuleOptions {
+  return { tempStack: rules.tempHp ? { cap: rules.tempHp.cap, lockNonStacking: rules.tempHp.lockNonStacking } : null, shatter: rules.critShatter }
+}
+
 /**
  * New temporary hit points: without stacking the larger amount wins; with the house rule they
- * add up to the cap (a single larger grant still applies, but nothing stacks past the cap).
+ * add up to the cap (a single larger grant still applies, but nothing stacks past the cap; a
+ * null cap stacks without limit).
  */
-export function stackTempHp(current: number, amount: number, cap: number | null): number {
-  return applyHpChange({ hpCurrent: 1, hpMax: 1, hpTemp: current }, { kind: 'temp', amount }, { tempCap: cap }).hpTemp
+export function stackTempHp(current: number, amount: number, rule: Pick<TempHpParams, 'cap'> | null): number {
+  return applyHpChange({ hpCurrent: 1, hpMax: 1, hpTemp: current }, { kind: 'temp', amount }, { tempStack: rule ? { cap: rule.cap, lockNonStacking: false } : null }).hpTemp
+}
+
+/* ---------------------------- critical healing --------------------------- */
+
+/**
+ * Lowest natural d20 roll that makes this healer's healing critical: the rule's threshold, or
+ * the character's own expanded range (the sheet's crit range, or a weapon's threat range with
+ * Keen) when the rule lets threat ranges count. A creature without a sheet uses the threshold.
+ */
+export function critHealThreshold(healer: { sheet: PcSheet } | null | undefined, rules: ActiveRules): number {
+  const p = rules.critHealing
+  const base = p?.threshold ?? 20
+  if (!p || !healer || !p.threatRanges) return base
+  let t = Math.min(base, healer.sheet.critRange)
+  for (const a of healer.sheet.attacks) t = Math.min(t, threatRange(a.critRange, keenSteps(a, rules), rules.keenFloor))
+  return Math.max(2, t)
+}
+
+export interface CritHealCheck {
+  /** The d20s rolled (two with advantage). */
+  d20s: number[]
+  /** The roll that counts. */
+  natural: number
+  threshold: number
+  crit: boolean
+  multiplier: number
+  base: number
+  /** Healing done: the base, multiplied on a critical heal. */
+  total: number
+}
+
+/**
+ * The critical healing check: a d20 (the higher of two with advantage) at or above the threshold
+ * multiplies the healing. It never makes healing fail: a natural 1 still heals the base amount.
+ * `d20s` are rolls entered by hand (one, or two with advantage); missing ones are rolled.
+ */
+export function rollCritHeal(input: { base: number; rule: Pick<CritHealingParams, 'multiplier'>; threshold: number; advantage?: boolean; d20s?: number[]; rng?: Rng }): CritHealCheck {
+  const count = input.advantage ? 2 : 1
+  const given = (input.d20s ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= 20).slice(0, count)
+  const d20s = [...given]
+  while (d20s.length < count) d20s.push(roll('1d20', { rng: input.rng }).total)
+  const natural = Math.max(...d20s)
+  const threshold = Math.max(2, Math.min(20, input.threshold))
+  const base = Math.max(0, input.base)
+  const crit = natural >= threshold
+  const multiplier = input.rule.multiplier
+  return { d20s, natural, threshold, crit, multiplier, base, total: crit ? base * multiplier : base }
+}
+
+/** "d20 19 (4, 19) ≥ 18: critical heal ×2" for toasts and the session log. */
+export function critHealText(c: CritHealCheck): string {
+  const dice = c.d20s.length > 1 ? ` (${c.d20s.join(', ')})` : ''
+  return c.crit ? `d20 ${c.natural}${dice}: critical heal ×${c.multiplier}` : `d20 ${c.natural}${dice}: no critical (needs ${c.threshold}${c.threshold < 20 ? '–20' : ''})`
 }
 
 /* ------------------------------ trait save DC ---------------------------- */
@@ -510,13 +569,16 @@ const sameSaves = (a: DeathSaves, b: DeathSaves) => a.success === b.success && a
  */
 export function pcHpPatch(
   pc: Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>,
-  next: { hpCurrent: number; hpTemp: number },
+  next: HpNext,
   crit = false
 ): Partial<Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>> {
-  const damage = pc.hpCurrent + pc.hpTemp - (next.hpCurrent + next.hpTemp)
-  const patch: Partial<Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>> = { ...next }
+  const { tempLock, ...hp } = next
+  const damage = pc.hpCurrent + pc.hpTemp - (hp.hpCurrent + hp.hpTemp)
+  const patch: Partial<Pick<CharacterRecord, 'hpCurrent' | 'hpTemp' | 'conditions' | 'sheet'>> = { ...hp }
   const ds = deathSavesAfterHp(pc.sheet.deathSaves, pc.hpCurrent, next.hpCurrent, damage, crit)
   if (!sameSaves(ds, pc.sheet.deathSaves)) patch.sheet = { ...pc.sheet, deathSaves: ds }
+  // Temp HP from a grant that doesn't stack (the temp HP stacking rule) is kept on the sheet.
+  if (tempLock !== undefined && tempLock !== pc.sheet.tempHpLock) patch.sheet = { ...(patch.sheet ?? pc.sheet), tempHpLock: tempLock }
   if (next.hpCurrent === 0 && !pc.conditions.includes('Unconscious')) patch.conditions = [...pc.conditions, 'Unconscious']
   if (pc.hpCurrent === 0 && next.hpCurrent > 0 && pc.conditions.includes('Unconscious')) patch.conditions = pc.conditions.filter((c) => c !== 'Unconscious')
   return patch

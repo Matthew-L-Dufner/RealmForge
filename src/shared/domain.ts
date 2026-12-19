@@ -619,6 +619,8 @@ export interface Combatant {
   resumeAfter?: string | null
   /** A monster's own species adjustment overlay (PCs use the character's). */
   overlay?: CharacterOverlayState | null
+  /** Its temp HP came from a grant that doesn't stack (temp HP stacking rule; PCs keep it on the sheet). */
+  tempLock?: boolean
 }
 
 /** Campaign content: an encounter, planned in the builder and run in the initiative tracker. */
