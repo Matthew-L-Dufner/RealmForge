@@ -23,6 +23,7 @@ import {
   emptyStatBlock,
   emptyStatBlock35Lines
 } from './statblock'
+import { homebrewFieldsFrom } from './homebrew'
 import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
 import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
@@ -512,7 +513,13 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     ...arr(raw.factions).map((x) => (isObj(x) ? { type: 'faction', ...x } : x)),
     ...arr(raw.lore).map((x) => (isObj(x) ? { type: 'lore', ...x } : x)),
     ...arr(raw.shops).map((x) => (isObj(x) ? { type: 'shop', ...x } : x)),
-    ...arr(raw.items).map((x) => (isObj(x) ? { type: 'item', ...x } : x))
+    ...arr(raw.items).map((x) => (isObj(x) ? { type: 'item', ...x } : x)),
+    // Homebrew library entries (the entry's own `type` is a field of species, see homebrewFieldsFrom).
+    ...arr(raw.spells).map((x) => (isObj(x) ? { ...x, type: 'spell' } : x)),
+    ...arr(raw.classes).map((x) => (isObj(x) ? { ...x, type: 'class' } : x)),
+    ...arr(raw.subclasses).map((x) => (isObj(x) ? { ...x, type: 'subclass' } : x)),
+    ...arr(raw.species).map((x) => (isObj(x) ? { ...x, creatureType: x.creatureType ?? x.type, type: 'species' } : x)),
+    ...arr(raw.feats).map((x) => (isObj(x) ? { ...x, type: 'feat' } : x))
   ]
   for (const w of wikiSources) {
     if (!isObj(w)) continue
@@ -523,11 +530,12 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     }
     const fields: Record<string, string> = {}
     if (isObj(w.fields)) for (const [k, val] of Object.entries(w.fields)) if (str(val)) fields[k.slice(0, 40)] = str(val, 400)
+    const type = oneOf(w.type, WIKI_TYPES, 'lore')
     bundle.wiki.push({
       title,
-      type: oneOf(w.type, WIKI_TYPES, 'lore'),
+      type,
       parent: nameOrNull(w.parent),
-      fields,
+      fields: homebrewFieldsFrom(type, w, fields),
       tags: strList(w.tags),
       content: longText(w.content ?? w.notes ?? w.description),
       inventory: arr(w.inventory)

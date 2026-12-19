@@ -41,6 +41,7 @@ import { CLAUDE_PART_CHARS, useImport } from '../../stores/importStore'
 import { useUi } from '../../stores/uiStore'
 import { StatBlockView } from '../creatures/StatBlockView'
 import { Button } from '../ui/button'
+import { WIKI_META } from '../../lib/wiki'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog'
 import { Input, NativeSelect, Textarea } from '../ui/input'
 
@@ -50,6 +51,11 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   lore: BookMarked,
   shop: Store,
   item: Gem,
+  spell: WIKI_META.spell.icon,
+  class: WIKI_META.class.icon,
+  subclass: WIKI_META.subclass.icon,
+  species: WIKI_META.species.icon,
+  feat: WIKI_META.feat.icon,
   npc: UserRound,
   monster: Skull,
   quest: ScrollText,

@@ -33,6 +33,7 @@ import type {
 import { isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleRecord } from '../../shared/houseRules'
 import { validateOverlay, type SpeciesOverlayRecord } from '../../shared/speciesOverlay'
 import { normalizeSheet } from '../../shared/pcSheet'
+import { isHomebrewType } from '../../shared/homebrew'
 import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
 import {
@@ -193,6 +194,9 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
 
   const allMaps = new Map(db.select().from(maps).all().map((m) => [m.id, m]))
   const allWiki = new Map(db.select().from(wikiPages).all().map((w) => [w.id, w]))
+  // The homebrew library (spells, classes, subclasses, species, feats) goes with every campaign, like house rules:
+  // characters name its classes and species in plain text, so "used" can't be told reliably.
+  for (const w of allWiki.values()) if (w.type !== 'item' && isHomebrewType(w.type)) add('wiki', w.id)
   const worldPins = db.select().from(mapPins).where(isNull(mapPins.campaignId)).all()
   const worldZones = db.select().from(mapZones).where(isNull(mapZones.campaignId)).all()
   const worldLinks = db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()

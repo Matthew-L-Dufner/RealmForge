@@ -283,7 +283,8 @@ export type ZonePatch = Partial<
 
 /* ------------------------------ World Wiki ------------------------------ */
 
-export const WIKI_TYPES = ['location', 'faction', 'lore', 'shop', 'item'] as const
+/** World pages (location … item) and homebrew rules entries (spell … feat, see `shared/homebrew.ts`). */
+export const WIKI_TYPES = ['location', 'faction', 'lore', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat'] as const
 export type WikiType = (typeof WIKI_TYPES)[number]
 
 export interface ShopItem {

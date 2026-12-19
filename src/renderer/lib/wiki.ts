@@ -1,12 +1,18 @@
-import { BookMarked, Castle, Gem, Landmark, Store, type LucideIcon } from 'lucide-react'
+import { Award, BookMarked, Castle, Footprints, Gem, GitBranch, Landmark, Store, Swords, WandSparkles, type LucideIcon } from 'lucide-react'
+import { SPELL_SCHOOLS } from '@shared/compendium'
 import type { WikiType } from '@shared/domain'
+import { CASTER_LABELS, homebrewSpell, isOn } from '@shared/homebrew'
 
 export interface WikiFieldDef {
   key: string
   label: string
   placeholder?: string
-  /** Renders a select with these options (plus the current custom value). */
+  /** Suggestions (a datalist; any text is kept). */
   options?: readonly string[]
+  /** `toggle`: a switch that stores "yes" or "". */
+  kind?: 'text' | 'toggle'
+  /** Spans both columns of the field grid. */
+  wide?: boolean
 }
 
 export interface WikiTypeMeta {
@@ -15,12 +21,18 @@ export interface WikiTypeMeta {
   icon: LucideIcon
   color: string
   fields: WikiFieldDef[]
+  /** `homebrew`: listed on the Homebrew page (and the compendium) instead of the World Wiki. Magic items are on both. */
+  group: 'world' | 'homebrew'
 }
 
 export const ITEM_RARITIES = ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Legendary', 'Artifact'] as const
 
+const ABILITY_OPTIONS = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'] as const
+const CASTER_OPTIONS = Object.values(CASTER_LABELS)
+
 export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
   location: {
+    group: 'world',
     label: 'Location',
     plural: 'Locations',
     icon: Castle,
@@ -37,6 +49,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
     ]
   },
   faction: {
+    group: 'world',
     label: 'Faction',
     plural: 'Factions',
     icon: Landmark,
@@ -50,6 +63,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
     ]
   },
   lore: {
+    group: 'world',
     label: 'Lore',
     plural: 'Lore',
     icon: BookMarked,
@@ -60,6 +74,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
     ]
   },
   shop: {
+    group: 'world',
     label: 'Shop',
     plural: 'Shops',
     icon: Store,
@@ -71,6 +86,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
     ]
   },
   item: {
+    group: 'world',
     label: 'Magic Item',
     plural: 'Magic Items',
     icon: Gem,
@@ -85,8 +101,89 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
       { key: 'attunement', label: 'Attunement', placeholder: 'Requires attunement by a wizard' },
       { key: 'value', label: 'Value', placeholder: '500 gp' }
     ]
+  },
+  spell: {
+    label: 'Spell',
+    plural: 'Spells',
+    icon: WandSparkles,
+    color: '#c084fc',
+    group: 'homebrew',
+    fields: [
+      { key: 'level', label: 'Level', options: ['Cantrip', '1', '2', '3', '4', '5', '6', '7', '8', '9'] },
+      { key: 'school', label: 'School', options: SPELL_SCHOOLS },
+      { key: 'castingTime', label: 'Casting time', placeholder: '1 action', options: ['1 action', '1 bonus action', '1 reaction', '1 minute', '10 minutes', '1 hour'] },
+      { key: 'range', label: 'Range', placeholder: '60 feet', options: ['Self', 'Touch', '30 feet', '60 feet', '120 feet'] },
+      { key: 'components', label: 'Components', placeholder: 'V, S, M (a sprig of thorn)' },
+      { key: 'duration', label: 'Duration', placeholder: 'Up to 1 minute', options: ['Instantaneous', '1 round', 'Up to 1 minute', 'Up to 10 minutes', '1 hour', '8 hours', '24 hours'] },
+      { key: 'concentration', label: 'Concentration', kind: 'toggle' },
+      { key: 'ritual', label: 'Ritual', kind: 'toggle' },
+      { key: 'classes', label: 'Classes', placeholder: 'Druid, Ranger' },
+      { key: 'damage', label: 'Damage types', placeholder: 'piercing, poison' },
+      { key: 'save', label: 'Saving throw', options: ABILITY_OPTIONS }
+    ]
+  },
+  class: {
+    label: 'Class',
+    plural: 'Classes',
+    icon: Swords,
+    color: '#fb923c',
+    group: 'homebrew',
+    fields: [
+      { key: 'hitDie', label: 'Hit die', options: ['d6', 'd8', 'd10', 'd12'] },
+      { key: 'caster', label: 'Spell slots', options: CASTER_OPTIONS },
+      { key: 'spellAbility', label: 'Spellcasting ability', options: ABILITY_OPTIONS },
+      { key: 'primaryAbility', label: 'Primary ability', options: ABILITY_OPTIONS },
+      { key: 'saves', label: 'Saving throws', placeholder: 'STR, CON' },
+      { key: 'armor', label: 'Armor', placeholder: 'Light and medium armor, shields' },
+      { key: 'weapons', label: 'Weapons', placeholder: 'Simple and martial weapons' },
+      { key: 'skills', label: 'Skills', placeholder: 'Choose 2 from Athletics, Nature, Survival' }
+    ]
+  },
+  subclass: {
+    label: 'Subclass',
+    plural: 'Subclasses',
+    icon: GitBranch,
+    color: '#fdba74',
+    group: 'homebrew',
+    fields: [
+      { key: 'className', label: 'Class', placeholder: 'Fighter' },
+      { key: 'gainedAt', label: 'Gained at level', placeholder: '3' },
+      { key: 'caster', label: 'Spell slots', options: CASTER_OPTIONS, placeholder: 'Only for a subclass of a class that casts no spells' }
+    ]
+  },
+  species: {
+    label: 'Species',
+    plural: 'Species',
+    icon: Footprints,
+    color: '#4ade80',
+    group: 'homebrew',
+    fields: [
+      { key: 'size', label: 'Size', options: ['Tiny', 'Small', 'Medium', 'Small or Medium', 'Large'] },
+      { key: 'speed', label: 'Speed', placeholder: '30 feet' },
+      { key: 'creatureType', label: 'Creature type', options: ['Humanoid', 'Fey', 'Construct', 'Elemental', 'Plant', 'Undead'] },
+      { key: 'darkvision', label: 'Darkvision', placeholder: '60 feet' },
+      { key: 'languages', label: 'Languages', placeholder: 'Common and one more' },
+      { key: 'abilityScores', label: 'Ability scores', placeholder: '+2 WIS, +1 CON (if your rules give them)' }
+    ]
+  },
+  feat: {
+    label: 'Feat',
+    plural: 'Feats',
+    icon: Award,
+    color: '#38bdf8',
+    group: 'homebrew',
+    fields: [
+      { key: 'category', label: 'Category', options: ['Origin', 'General', 'Fighting Style', 'Epic Boon'] },
+      { key: 'prerequisite', label: 'Prerequisite', placeholder: 'Level 4+, Wisdom 13+' },
+      { key: 'abilityIncrease', label: 'Ability increase', placeholder: '+1 WIS or CON' },
+      { key: 'repeatable', label: 'Repeatable', kind: 'toggle' }
+    ]
   }
 }
+
+/** World Wiki types and Homebrew types, in list order (magic items are in both). */
+export const WORLD_WIKI_TYPES: WikiType[] = ['location', 'faction', 'lore', 'shop', 'item']
+export const HOMEBREW_WIKI_TYPES: WikiType[] = ['spell', 'class', 'subclass', 'species', 'feat', 'item']
 
 /** One-line subtitle for lists, built from the most telling field. */
 export function wikiSubtitle(type: WikiType, fields: Record<string, string>): string {
@@ -106,5 +203,17 @@ export function wikiSubtitle(type: WikiType, fields: Record<string, string>): st
       return pick('owner', 'location')
     case 'item':
       return pick('rarity', 'itemType')
+    case 'spell': {
+      const sp = homebrewSpell({ id: '', title: '', data: { fields } })
+      return [sp.level === 0 ? 'Cantrip' : `Level ${sp.level}`, sp.school, sp.concentration && 'concentration', sp.ritual && 'ritual'].filter(Boolean).join(' · ')
+    }
+    case 'class':
+      return pick('hitDie', 'caster')
+    case 'subclass':
+      return pick('className', 'caster')
+    case 'species':
+      return pick('size', 'speed')
+    case 'feat':
+      return [fields.category?.trim(), fields.prerequisite?.trim() && `needs ${fields.prerequisite.trim()}`, isOn(fields.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
   }
 }

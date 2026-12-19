@@ -5,6 +5,7 @@
  */
 import { CRIT_MODES, defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META, INITIATIVE_GROUPINGS, REST_PRESETS } from './houseRules'
 import { BUNDLE_EXTENSION } from './importBundle'
+import { HOMEBREW_FIELD_KEYS } from './homebrew'
 
 const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
 - Blank lines separate paragraphs. "## Heading" / "### Heading" for headings.
@@ -35,14 +36,20 @@ export const HOUSE_RULE_SHAPES = [
 const ENTRY_SHAPES = `{
   "format": "realmforge", "version": 1, "name": "<adventure or set name>",
   "wiki": [ {
-    "title": "...", "type": "location" | "faction" | "lore" | "shop" | "item",
+    "title": "...", "type": "location" | "faction" | "lore" | "shop" | "item" | "spell" | "class" | "subclass" | "species" | "feat",
     "parent": "<title of the containing page, e.g. the town a tavern is in> or null",
     "fields": { /* optional, by type:
        location: kind (Region|City|Town|Village|Dungeon|Wilderness|Landmark|Building|Plane), region, population, ruler
        faction:  leader, headquarters, alignment, goals
        lore:     category (History|Religion|Legend|Culture|Magic|Prophecy), era
        shop:     owner, location, prices (Cheap (×0.8)|Standard|Expensive (×1.5))
-       item:     itemType (Armor|Potion|Ring|Rod|Scroll|Staff|Wand|Weapon|Wondrous Item), rarity (Common|Uncommon|Rare|Very Rare|Legendary|Artifact), attunement, value */ },
+       item:     itemType (Armor|Potion|Ring|Rod|Scroll|Staff|Wand|Weapon|Wondrous Item), rarity (Common|Uncommon|Rare|Very Rare|Legendary|Artifact), attunement, value
+       homebrew (the world's own rules content; the description goes in "content"):
+       spell:    level ("Cantrip" or 1–9), school, castingTime, range, components, duration, concentration ("yes"), ritual ("yes"), classes, damage (types, e.g. "fire, radiant"), save
+       class:    hitDie ("d8"), caster (Full caster|Half caster|Half caster (rounded up)|Third caster|Pact magic|None), spellAbility, primaryAbility, saves, armor, weapons, skills
+       subclass: className (the class it belongs to), gainedAt (level), caster (for a subclass that gives a non-caster class spells, e.g. "Third caster")
+       species:  size, speed, creatureType, darkvision, languages, abilityScores
+       feat:     category, prerequisite, abilityIncrease, repeatable ("yes") */ },
     "tags": ["..."],
     "content": "<markdown>",
     "inventory": [ { "name": "Rope (50 ft)", "price": "1 gp", "qty": "", "notes": "" } ]   // shops only
@@ -137,6 +144,7 @@ Rules for the bundle:
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
 - When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.
+- Homebrew spells, classes, subclasses, species and feats are wiki entries of those types with the fields below; a homebrew class's caster type and hit die give characters spell slots and level-up hit points.
 - Species adjustment overlays (a curse, a planar or spiritual change, a template laid over a species) follow the realmforge.species_overlay/1 JSON Schema, which I can give you: put each one in "overlays", or in its own .overlay.json file, and give characters and NPCs who have it an "overlay" with its id.
 - When an NPC, place, faction or quest would react to a player character, an item they carry (a holy symbol, a stolen sword), magic they use (a spell, a school such as Necromancy, a damage type such as fire), their class, species or a trait (a background, a faction, a deity), add a lore reaction: RealmForge notifies me when the two meet in play.
 
@@ -156,7 +164,7 @@ Extract every distinct, reusable entry the text describes:
 - tables: every random/rollable table, with weights equal to the number of die faces each row covers.
 - encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
-- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore.
+- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore; and the homebrew spells, classes, subclasses, species and feats the text defines (types spell, class, subclass, species, feat, with their fields; the rules text goes in "content").
 - reactions: how an NPC, place, faction or quest reacts to a kind of character or what they carry or cast, when the text says so ("the priests attack anyone bearing the symbol of Bane", "the dryad flees from fire", "elves are refused entry"). "source" is the exact name of the NPC, wiki entry or quest; "trigger" is item, spell, school (of magic), damage (type), class, species or trait; "target" is what they react to; "check" a DC the text gives.
 - houseRules: rule changes the text states (house rules, variant or setting rules). "kind" is the matching kind from the list below and "params" its settings as a JSON object written as a string, read from the text; a rule no kind covers is "reference" with "params": "{}". "text" is the rule as written. "editions" lists the game rules it is limited to ("3.5e", "5e", "5.5e"), or [] for all. A document that is a set of rules gives only houseRules.
 
@@ -195,11 +203,16 @@ export const ANALYSIS_JSON_SCHEMA = obj({
   wiki: list(
     obj({
       title: S,
-      type: enumOf(['location', 'faction', 'lore', 'shop', 'item']),
+      type: enumOf(['location', 'faction', 'lore', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat']),
       parent: NS,
       fields: obj(
         Object.fromEntries(
-          ['kind', 'region', 'population', 'ruler', 'leader', 'headquarters', 'alignment', 'goals', 'category', 'era', 'owner', 'location', 'prices', 'itemType', 'rarity', 'attunement', 'value'].map((k) => [k, NS])
+          [
+            ...new Set([
+              ...['kind', 'region', 'population', 'ruler', 'leader', 'headquarters', 'alignment', 'goals', 'category', 'era', 'owner', 'location', 'prices', 'itemType', 'rarity', 'attunement', 'value'],
+              ...Object.values(HOMEBREW_FIELD_KEYS).flat()
+            ])
+          ].map((k) => [k, NS])
         )
       ),
       tags: list(S),

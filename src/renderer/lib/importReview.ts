@@ -4,6 +4,7 @@
  * `fromReview()` turns the rows back into a bundle, converting entries whose kind changed.
  */
 import { emptyRoleplay, type WikiType } from '@shared/domain'
+import { CASTER_LABELS, homebrewSpell, isOn, parseCasterProgression } from '@shared/homebrew'
 import { describeParams, HOUSE_RULE_META, isAutomated, type HouseRuleKind } from '@shared/houseRules'
 import {
   emptyBundle,
@@ -30,6 +31,11 @@ export const REVIEW_KINDS = [
   'lore',
   'shop',
   'item',
+  'spell',
+  'class',
+  'subclass',
+  'species',
+  'feat',
   'npc',
   'monster',
   'quest',
@@ -51,6 +57,11 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   lore: 'Lore',
   shop: 'Shop',
   item: 'Magic item',
+  spell: 'Spell',
+  class: 'Class',
+  subclass: 'Subclass',
+  species: 'Species',
+  feat: 'Feat',
   npc: 'NPC',
   monster: 'Monster',
   quest: 'Quest',
@@ -205,7 +216,12 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'faction':
       case 'lore':
       case 'shop':
-      case 'item': {
+      case 'item':
+      case 'spell':
+      case 'class':
+      case 'subclass':
+      case 'species':
+      case 'feat': {
         const type: WikiType = it.kind
         out.wiki.push({
           title,
@@ -313,5 +329,16 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')
+  const f = wiki?.type === it.kind ? wiki.fields : null
+  if (it.kind === 'spell' && f) {
+    const s = homebrewSpell({ id: '', title: it.name, data: { fields: f } })
+    return [s.level === 0 ? 'Cantrip' : `Level ${s.level}`, s.school, s.concentration && 'concentration', s.ritual && 'ritual', s.classes.join(', ')].filter(Boolean).join(' · ')
+  }
+  if ((it.kind === 'class' || it.kind === 'subclass') && f) {
+    const caster = f.caster ? CASTER_LABELS[parseCasterProgression(f.caster)] : ''
+    return [it.kind === 'subclass' && f.className && `${f.className} subclass`, f.hitDie && `hit die ${f.hitDie}`, caster && caster !== 'None' && caster].filter(Boolean).join(' · ') || firstLine(it.text)
+  }
+  if (it.kind === 'species' && f && (f.size || f.speed)) return [f.size, f.speed && `speed ${f.speed}`, f.darkvision && `darkvision ${f.darkvision}`].filter(Boolean).join(' · ')
+  if (it.kind === 'feat' && f && (f.category || f.prerequisite)) return [f.category, f.prerequisite && `needs ${f.prerequisite}`, isOn(f.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
   return firstLine(it.text)
 }

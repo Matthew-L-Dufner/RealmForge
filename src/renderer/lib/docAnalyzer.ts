@@ -20,6 +20,7 @@ import {
   nameVariants
 } from '@shared/importBundle'
 import type { StatBlock } from '@shared/statblock'
+import { recognizeHomebrew, type HomebrewGuess } from './homebrewImport'
 import { cleanStatText, findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
 import { parseTableText } from './tables'
@@ -36,7 +37,7 @@ interface Section {
   lines: Line[]
 }
 
-export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule'
+export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule'
 
 export interface AnalysisNote {
   /** Bundle entry name this note is about. */
@@ -129,6 +130,8 @@ function locationKind(title: string): string {
 
 interface Classified {
   kind: GuessKind
+  /** Homebrew rules content (spell, class, subclass, species, feat) with its fields. */
+  homebrew?: HomebrewGuess
   confidence: AnalysisNote['confidence']
   reason: string
 }
@@ -137,6 +140,10 @@ function classify(sec: Section, body: string): Classified {
   const title = sec.title
   const head = body.slice(0, 900)
   const lines = sec.lines.map((l) => l.text.trim()).filter(Boolean)
+
+  // Homebrew rules content first: a class's level table or a spell's numbered list isn't a random table.
+  const homebrew = recognizeHomebrew(title, lines)
+  if (homebrew) return { kind: homebrew.type, confidence: homebrew.type === 'spell' || homebrew.type === 'class' ? 'high' : 'medium', reason: homebrew.reason, homebrew }
 
   const ranged = lines.filter((l) => RANGE_LINE.test(l))
   const dieHint = /\bd\d{1,3}\b/i.test(title + ' ' + lines.slice(0, 2).join(' '))
@@ -499,7 +506,12 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
       }
     } else {
       const page: BundleWikiPage = { title, type: c.kind === 'item' ? 'item' : (c.kind as BundleWikiPage['type']), parent: null, fields: {}, tags: [], content: body, inventory: [] }
-      if (c.kind === 'item') {
+      if (c.homebrew) {
+        const used = new Set(c.homebrew.used)
+        page.title = c.homebrew.title
+        page.fields = c.homebrew.fields
+        page.content = toMarkdown(sec.lines.filter((_, i) => !used.has(i)))
+      } else if (c.kind === 'item') {
         const m = ITEM_LINE.exec(cleanStatText(sec.lines[0]!.text))!
         const type = m[1]!.toLowerCase()
         page.fields = {
@@ -521,7 +533,7 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
           .slice(0, 100)
       }
       bundle.wiki.push(page)
-      notes.push({ name: title, kind: c.kind, confidence: c.confidence, reason: c.reason })
+      notes.push({ name: page.title, kind: c.kind, confidence: c.confidence, reason: c.reason })
     }
   }
 

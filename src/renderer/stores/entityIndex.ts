@@ -212,10 +212,14 @@ export function openEntityPage(ref: EntityRef): void {
   const ui = useUi.getState()
   ui.closeDrawer()
   switch (ref.kind) {
-    case 'wiki':
-      useWiki.getState().select(ref.id)
-      ui.setPage('wiki')
+    case 'wiki': {
+      const wiki = useWiki.getState()
+      const type = wiki.items.find((p) => p.id === ref.id)?.type
+      wiki.select(ref.id)
+      // Spells, classes, subclasses, species and feats open on the Homebrew page.
+      ui.setPage(type && WIKI_META[type].group === 'homebrew' ? 'homebrew' : 'wiki')
       break
+    }
     case 'creature':
       useCreatures.getState().select(ref.id)
       ui.setPage('npcs')

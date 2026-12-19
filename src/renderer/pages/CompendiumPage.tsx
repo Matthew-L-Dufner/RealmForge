@@ -2,6 +2,10 @@ import { BookMarked, Brain, Gem, WandSparkles } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { editionForRules, RARITY_ORDER, rarityTier, SPELL_SCHOOLS, SRD_EDITIONS, type SrdEdition, type SrdMagicItem } from '@shared/compendium'
 import { ordinal } from '@shared/spellcasting'
+import { homebrewItemAsSrd, homebrewSpellAsSrd, homebrewSpellRef, parseHomebrewSpellRef } from '@shared/homebrew'
+import { docToPlainText } from '@shared/richtext'
+import { WikiEditor } from '../components/wiki/WikiEditor'
+import { useWiki } from '../stores/codexStores'
 import { EmptyDetail, ListGroupLabel, ListItem, MasterDetail } from '../components/codex/common'
 import { CompendiumEntryView } from '../components/compendium/CompendiumDetail'
 import { NativeSelect } from '../components/ui/input'
@@ -13,10 +17,23 @@ import { useWorld } from '../stores/worldStore'
 
 const EDITION_LABEL: Record<SrdEdition, string> = { '5.2': 'SRD 5.2 (2024)', '5.1': 'SRD 5.1 (2014)', '3.5': 'SRD 3.5 (3.5e)' }
 
+/** Within a level, the world's homebrew spells come first. */
+function sortHomebrewFirst<T extends { slug: string }>(list: T[], ids: Set<string>): T[] {
+  return [...list].sort((a, b) => Number(!ids.has(a.slug)) - Number(!ids.has(b.slug)))
+}
+
 const levelGroupLabel = (level: number, edition: SrdEdition) => (level === 0 ? (edition === '3.5' ? '0 level' : 'Cantrips') : `${ordinal(level)} level`)
 
 /** 3.5 spell schools include Universal. */
 const SCHOOLS_35 = [...SPELL_SCHOOLS, 'Universal']
+
+function HomebrewBadge() {
+  return (
+    <span className="shrink-0 rounded bg-secondary px-1 text-[10px] text-muted-foreground" title="This world's homebrew (a Homebrew page)">
+      Homebrew
+    </span>
+  )
+}
 
 function Toggle({ on, onClick, children, title }: { on: boolean; onClick(): void; children: React.ReactNode; title?: string }) {
   return (
@@ -49,26 +66,44 @@ export function CompendiumPage() {
   // 3.5 entries have no concentration, ritual, rarity or attunement: those filters don't apply (and are hidden).
   const rawFilters = useCompendium((s) => s.filters)
   const filters = useMemo(() => (is35 ? { ...rawFilters, concentration: false, ritual: false, rarity: '', attunement: '' as const } : rawFilters), [rawFilters, is35])
-  const spellGroups = useMemo(() => (compendium ? groupByLevel(filterSpells(compendium.spells, filters), filters.className) : []), [compendium, filters])
+  // The world's homebrew spells and items are listed with the SRD's (slug = page id). Item pages copied from
+  // the SRD (same name) are left out: the SRD entry is already listed.
+  const pages = useWiki((s) => s.items)
+  const homebrew = useMemo(() => {
+    const srdItems = new Set((compendium?.items ?? []).map((i) => i.name.toLowerCase()))
+    const spells = pages.filter((p) => p.type === 'spell' && p.title.trim()).map((p) => homebrewSpellAsSrd(p, docToPlainText(p.content)))
+    const items = pages
+      .filter((p) => p.type === 'item' && p.title.trim() && !srdItems.has(p.title.trim().toLowerCase()))
+      .map((p) => homebrewItemAsSrd(p, docToPlainText(p.content)))
+    return { spells, items, ids: new Set([...spells, ...items].map((x) => x.slug)) }
+  }, [pages, compendium])
+  const idOf = (slug: string, srdId: string) => (homebrew.ids.has(slug) ? homebrewSpellRef(slug) : srdId)
+  const spellGroups = useMemo(
+    () => (compendium ? groupByLevel(filterSpells([...homebrew.spells, ...compendium.spells], filters), filters.className).map(([l, list]) => [l, sortHomebrewFirst(list, homebrew.ids)] as [number, typeof list]) : []),
+    [compendium, filters, homebrew]
+  )
   const itemGroups = useMemo(() => {
     if (!compendium) return []
     const by = new Map<string, SrdMagicItem[]>()
+    const all = [...homebrew.items, ...compendium.items]
     if (compendium.edition === '3.5') {
       // 3.5 items have no rarity: group them by type.
-      for (const i of filterItems(compendium.items, filters)) by.set(i.category, [...(by.get(i.category) ?? []), i])
+      for (const i of filterItems(all, filters)) by.set(i.category, [...(by.get(i.category) ?? []), i])
       return [...by.keys()].sort().map((t) => [t, by.get(t)!] as const)
     }
-    for (const i of filterItems(compendium.items, filters)) {
+    for (const i of filterItems(all, filters)) {
       const tier = variesInRarity(i.rarity) ? 'Varies' : rarityTier(i.rarity)
       by.set(tier, [...(by.get(tier) ?? []), i])
     }
     return RARITY_ORDER.filter((t) => by.has(t)).map((t) => [t, by.get(t)!] as const)
-  }, [compendium, filters])
-  const classes = useMemo(() => (compendium ? spellClasses(compendium.spells) : []), [compendium])
-  const categories = useMemo(() => (compendium ? [...new Set(compendium.items.map((i) => i.category))].sort() : []), [compendium])
+  }, [compendium, filters, homebrew])
+  const classes = useMemo(() => (compendium ? spellClasses([...homebrew.spells, ...compendium.spells]) : []), [compendium, homebrew])
+  const categories = useMemo(() => (compendium ? [...new Set([...homebrew.items, ...compendium.items].map((i) => i.category))].sort() : []), [compendium, homebrew])
 
   const entry = selected ? findCompendium(data, selected) : undefined
   const shown = entry && entry.edition === edition ? entry : undefined
+  const pageId = parseHomebrewSpellRef(selected)
+  const shownPage = pageId ? pages.find((p) => p.id === pageId && (p.type === 'spell' || p.type === 'item')) : undefined
   const count = tab === 'spell' ? spellGroups.reduce((n, [, s]) => n + s.length, 0) : itemGroups.reduce((n, [, i]) => n + i.length, 0)
   const filtered =
     tab === 'spell'
@@ -186,7 +221,8 @@ export function CompendiumPage() {
       <div key={level}>
         <ListGroupLabel count={spells.length}>{levelGroupLabel(level, edition)}</ListGroupLabel>
         {spells.map((s) => {
-          const id = spellRef(edition, s)
+          const id = idOf(s.slug, spellRef(edition, s))
+          const own = id !== spellRef(edition, s)
           return (
             <ListItem
               key={id}
@@ -194,7 +230,14 @@ export function CompendiumPage() {
               onClick={() => select(id)}
               title={s.name}
               subtitle={[s.school, s.ritual && 'ritual'].filter(Boolean).join(' · ')}
-              trailing={s.concentration ? <Brain className="size-3.5 shrink-0 text-primary/70" aria-label="Concentration" /> : undefined}
+              trailing={
+                own || s.concentration ? (
+                  <span className="flex items-center gap-1">
+                    {own && <HomebrewBadge />}
+                    {s.concentration && <Brain className="size-3.5 shrink-0 text-primary/70" aria-label="Concentration" />}
+                  </span>
+                ) : undefined
+              }
             />
           )
         })}
@@ -205,7 +248,7 @@ export function CompendiumPage() {
       <div key={tier}>
         <ListGroupLabel count={items.length}>{tier}</ListGroupLabel>
         {items.map((i) => {
-          const id = itemRef(edition, i)
+          const id = idOf(i.slug, itemRef(edition, i))
           return (
             <ListItem
               key={id}
@@ -213,6 +256,7 @@ export function CompendiumPage() {
               onClick={() => select(id)}
               title={i.name}
               subtitle={is35 ? [i.aura, i.price].filter(Boolean).join(' · ') : [i.category, i.attunement && 'attunement'].filter(Boolean).join(' · ')}
+              trailing={id !== itemRef(edition, i) ? <HomebrewBadge /> : undefined}
             />
           )
         })}
@@ -230,7 +274,9 @@ export function CompendiumPage() {
       filters={filterBar}
       list={list}
       detail={
-        shown ? (
+        shownPage ? (
+          <WikiEditor key={shownPage.id} page={shownPage} />
+        ) : shown ? (
           <div className="mx-auto w-full max-w-3xl p-6">
             <CompendiumEntryView key={shown.id} entry={shown} />
           </div>
@@ -240,7 +286,9 @@ export function CompendiumPage() {
             title={tab === 'spell' ? 'Spells' : 'Magic items'}
             body={
               <>
-                {compendium ? `${tab === 'spell' ? compendium.spells.length : compendium.items.length} ${tab === 'spell' ? 'spells' : 'magic items'} from the ${EDITION_LABEL[edition]}.` : ''}{' '}
+                {compendium ? `${tab === 'spell' ? compendium.spells.length : compendium.items.length} ${tab === 'spell' ? 'spells' : 'magic items'} from the ${EDITION_LABEL[edition]}` : ''}
+                {compendium && (tab === 'spell' ? homebrew.spells : homebrew.items).length > 0 ? `, and ${(tab === 'spell' ? homebrew.spells : homebrew.items).length} of this world’s homebrew` : ''}
+                {compendium ? '.' : ''}{' '}
                 Pick one to read it, add {tab === 'spell' ? 'spells to a character' : 'items to the party’s loot'}, or link it anywhere with{' '}
                 <code className="rounded bg-muted px-1 text-xs">[[{tab === 'spell' ? 'Fireball' : 'Bag of Holding'}]]</code>.
               </>

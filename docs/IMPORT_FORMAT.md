@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, calendar events, handouts, lore reactions, house rules and species adjustment overlays in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, calendar events, handouts, lore reactions, house rules, species adjustment overlays and homebrew (spells, classes, subclasses, species, feats) in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -25,7 +25,8 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
 common alternatives:
 
-- `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays.
+- `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays, and the homebrew
+  arrays `spells`, `classes`, `subclasses`, `species` and `feats` (see below).
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
 - `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
@@ -114,6 +115,52 @@ text shown on the House Rules page and in the quick reference.
   same way. In a notes folder, a note with `type: rules`, in a `Rules/` folder, or that reads as a
   rules document becomes house rules.
 
+## Homebrew
+
+The world's own spells, classes, subclasses, species and feats are wiki entries of type `spell`,
+`class`, `subclass`, `species` and `feat` (in `wiki`, or in the `spells`, `classes`, `subclasses`,
+`species` and `feats` arrays). They are listed on the Homebrew page; spells and items also show in
+the Compendium next to the SRD's. The rules text goes in `content`; the structured parts are
+`fields` (all text):
+
+| Type | Fields |
+|---|---|
+| `spell` | `level` ("Cantrip" or 1–9), `school`, `castingTime`, `range`, `components`, `duration`, `concentration` ("yes"), `ritual` ("yes"), `classes`, `damage` (types, e.g. "fire, radiant"), `save` |
+| `class` | `hitDie` ("d8"), `caster` (Full caster, Half caster, Half caster (rounded up), Third caster, Pact magic, None), `spellAbility`, `primaryAbility`, `saves`, `armor`, `weapons`, `skills` |
+| `subclass` | `className`, `gainedAt`, `caster` (for a subclass that makes a non-caster class cast) |
+| `species` | `size`, `speed`, `creatureType`, `darkvision`, `languages`, `abilityScores` |
+| `feat` | `category`, `prerequisite`, `abilityIncrease`, `repeatable` ("yes") |
+
+Fields may also be written on the entry itself, with any case or `_`/space spelling
+(`"casting_time": "1 action"`, `"concentration": true`, `"level": 2`, `"hit die": "d8"`); arrays
+are joined with commas. Aliases: `class`/`parentClass` → `className`, `casterType`/`spellcasting` →
+`caster`, `hitDice` → `hitDie`, `savingThrow` → `save`, `damageTypes` → `damage`,
+`prerequisites` → `prerequisite`; in the `species` array, `type` is the creature type.
+
+```json
+{ "classes": [{ "title": "Lattice Sage", "hitDie": "d8", "caster": "Full caster", "content": "Scholars of the Lattice." }],
+  "subclasses": [{ "title": "Glimmersteel Knight", "class": "Fighter", "caster": "Third caster" }],
+  "spells": [{ "title": "Lattice Frost", "level": 2, "school": "Evocation", "castingTime": "1 action",
+               "duration": "Concentration, up to 1 minute", "damage": "cold", "content": "A lattice of frost…" }],
+  "species": [{ "title": "Thornkin", "type": "Plant", "size": "Medium", "speed": "35 ft." }],
+  "feats": [{ "title": "Hollow-Speech Adept", "category": "Origin", "repeatable": true }] }
+```
+
+What they do in play: a homebrew class gives characters spell slots by its caster type (alone or in
+a multiclass) and its hit die to *Level-up HP*; a homebrew subclass named in a character's classes
+("Fighter (Glimmersteel Knight) 3") turns a non-caster class into a caster. Homebrew spells can be
+added to characters' spell lists (their name, level and concentration follow the page), cast with
+slots, concentrated on, and trigger lore reactions by name, school and damage type. Picking a
+homebrew species on a character takes its speed. Campaign exports (`.rfcampaign`) carry the whole
+library.
+
+Offline, documents are read for spell blocks (Casting Time, Range, Components and Duration lines
+under a "2nd-level evocation" / "Level 2 Evocation" / "Evocation Cantrip" line), classes (a Hit Die
+or Hit Point Die line), subclasses ("(Fighter Subclass)"), species (Creature Type, Size and Speed
+lines) and feats (an "Origin Feat" or prerequisite line); the lines read into fields are left out of
+the page text. Notes in `Spells/`, `Classes/`, `Subclasses/`, `Species/` (or `Races/`) and `Feats/`
+folders, or with `type: spell` and so on, become homebrew too, with fields from front matter.
+
 ## Species adjustment overlays
 
 `overlays` holds full `realmforge.species_overlay/1` definitions, each checked like an
@@ -184,8 +231,8 @@ The import dialog also reads these and turns them into a bundle for review:
 - **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
   embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
-  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`; anything else is
-  lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
+  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`, `Spells/`,
+  `Classes/`, `Species/`, `Feats/`; anything else is lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
   there. NPC/monster notes with a stat block get it parsed; quest notes take their `- [ ]` tasks as
   stages and `giver:`/`status:` from front matter; a `## Reactions` list becomes lore reactions
   (`src/renderer/lib/notesImport.ts`).

@@ -1,6 +1,6 @@
 import { BookOpen, Plus } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { WIKI_TYPES, type WikiPageRecord, type WikiType } from '@shared/domain'
+import { useMemo, useState, type ReactNode } from 'react'
+import type { WikiPageRecord, WikiType } from '@shared/domain'
 import { docToPlainText } from '@shared/richtext'
 import { EmptyDetail, ListGroupLabel, ListItem, MasterDetail } from '../components/codex/common'
 import { Button } from '../components/ui/button'
@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { WikiEditor } from '../components/wiki/WikiEditor'
 import { matchesQuery } from '../lib/entities'
 import { cn } from '../lib/utils'
-import { WIKI_META, wikiSubtitle } from '../lib/wiki'
+import { WIKI_META, WORLD_WIKI_TYPES, wikiSubtitle } from '../lib/wiki'
 import { useWiki } from '../stores/codexStores'
 
 /** Depth-first order with nesting depth, children under parents of the same type. */
@@ -33,12 +33,12 @@ function treeOrder(pages: WikiPageRecord[]): { page: WikiPageRecord; depth: numb
   return out
 }
 
-export function NewWikiMenu({ onCreate, children }: { onCreate(type: WikiType): void; children: React.ReactNode }) {
+export function NewWikiMenu({ onCreate, children, types = WORLD_WIKI_TYPES }: { onCreate(type: WikiType): void; children: React.ReactNode; types?: WikiType[] }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
-        {WIKI_TYPES.map((t) => {
+        {types.map((t) => {
           const m = WIKI_META[t]
           return (
             <DropdownMenuItem key={t} onSelect={() => onCreate(t)}>
@@ -51,21 +51,35 @@ export function NewWikiMenu({ onCreate, children }: { onCreate(type: WikiType): 
   )
 }
 
-export function WikiPage() {
+export interface WikiBrowserProps {
+  title: string
+  icon: ReactNode
+  /** The page types listed here, in list order. */
+  types: WikiType[]
+  newLabel: string
+  emptyTitle: string
+  emptyBody: ReactNode
+  emptyIcon: ReactNode
+}
+
+/** A searchable list of wiki pages of some types with the page editor (World Wiki, Homebrew). */
+export function WikiBrowser({ title, icon, types, newLabel, emptyTitle, emptyBody, emptyIcon }: WikiBrowserProps) {
   const { items, selectedId, select, create } = useWiki()
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState<WikiType | null>(null)
-  const selected = items.find((p) => p.id === selectedId)
+  const selected = items.find((p) => p.id === selectedId && types.includes(p.type))
 
   const groups = useMemo(() => {
     const q = query.trim()
     const filtered = items.filter(
       (p) =>
+        types.includes(p.type) &&
         (!typeFilter || p.type === typeFilter) &&
         (!q || matchesQuery(`${p.title} ${p.tags.join(' ')} ${Object.values(p.data.fields).join(' ')} ${docToPlainText(p.content)}`, q))
     )
-    return WIKI_TYPES.map((type) => ({ type, rows: treeOrder(filtered.filter((p) => p.type === type)) })).filter((g) => g.rows.length > 0)
-  }, [items, query, typeFilter])
+    return types.map((type) => ({ type, rows: treeOrder(filtered.filter((p) => p.type === type)) })).filter((g) => g.rows.length > 0)
+  }, [items, query, typeFilter, types])
+  const any = items.some((p) => types.includes(p.type))
 
   const newPage = async (type: WikiType) => {
     const page = await create({ type, title: `New ${WIKI_META[type].label}` })
@@ -74,21 +88,21 @@ export function WikiPage() {
 
   return (
     <MasterDetail
-      title="World Wiki"
-      icon={<BookOpen className="size-4 text-primary" />}
+      title={title}
+      icon={icon}
       query={query}
       onQuery={setQuery}
       searchPlaceholder="Search titles, tags, notes…"
       actions={
-        <NewWikiMenu onCreate={(t) => void newPage(t)}>
-          <Button size="icon-sm" variant="ghost" aria-label="New wiki page">
+        <NewWikiMenu types={types} onCreate={(t) => void newPage(t)}>
+          <Button size="icon-sm" variant="ghost" aria-label={newLabel}>
             <Plus />
           </Button>
         </NewWikiMenu>
       }
       filters={
         <div className="flex flex-wrap gap-1">
-          {WIKI_TYPES.map((t) => {
+          {types.map((t) => {
             const m = WIKI_META[t]
             const on = typeFilter === t
             return (
@@ -109,7 +123,7 @@ export function WikiPage() {
       }
       list={
         groups.length === 0 ? (
-          <p className="p-4 text-center text-xs text-muted-foreground">{items.length ? 'No matches' : 'No pages yet'}</p>
+          <p className="p-4 text-center text-xs text-muted-foreground">{any ? 'No matches' : 'No pages yet'}</p>
         ) : (
           groups.map((g) => {
             const m = WIKI_META[g.type]
@@ -137,16 +151,11 @@ export function WikiPage() {
           <WikiEditor key={selected.id} page={selected} />
         ) : (
           <EmptyDetail
-            icon={<BookOpen />}
-            title="Your world, written down"
-            body={
-              <>
-                Locations, factions, lore, shops and magic items live here and are shared by every campaign in this world.
-                Type <span className="font-mono text-foreground">[[</span> in any notes to link pages, NPCs and quests.
-              </>
-            }
+            icon={emptyIcon}
+            title={emptyTitle}
+            body={emptyBody}
             action={
-              <NewWikiMenu onCreate={(t) => void newPage(t)}>
+              <NewWikiMenu types={types} onCreate={(t) => void newPage(t)}>
                 <Button>
                   <Plus /> New page
                 </Button>
@@ -154,6 +163,25 @@ export function WikiPage() {
             }
           />
         )
+      }
+    />
+  )
+}
+
+export function WikiPage() {
+  return (
+    <WikiBrowser
+      title="World Wiki"
+      icon={<BookOpen className="size-4 text-primary" />}
+      types={WORLD_WIKI_TYPES}
+      newLabel="New wiki page"
+      emptyIcon={<BookOpen />}
+      emptyTitle="Your world, written down"
+      emptyBody={
+        <>
+          Locations, factions, lore, shops and magic items live here and are shared by every campaign in this world.
+          Type <span className="font-mono text-foreground">[[</span> in any notes to link pages, NPCs and quests.
+        </>
       }
     />
   )

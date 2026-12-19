@@ -14,6 +14,9 @@ import { SpellcastingEditor } from './Spellcasting'
 import { CharacterSheetRules } from './CharacterSheetRules'
 import { factionsOf, improvedFeatures, renownIssues, withArmorAc } from '../../lib/houseRules'
 import { hitDieFor, levelUpHp } from '../../lib/variantRules'
+import { currentHomebrewCasters, currentHomebrewHitDice } from '../../stores/homebrewStore'
+import { HomebrewLinks } from '../homebrew/HomebrewLinks'
+import { homebrewSpecies } from '@shared/homebrew'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { Backlinks } from '../codex/Backlinks'
 import { CharacterReactions } from '../lore/ReactionsPanel'
@@ -44,12 +47,20 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
   const set = (patch: CharacterPatch) =>
     update(pc.id, withArmorAc(pc, patch, edition, houseRules, (next) => characterArmorClass(next, edition, houseRules, overlayDefinition(overlays, next.overlay))))
   const rules = spellRulesFor(edition)
+  const speciesPages = useWiki((s) => s.items).filter((p) => p.type === 'species' && p.title.trim())
+  const speciesNames = speciesPages.map((p) => p.title.trim())
+  // Picking one of the world's homebrew species takes its walking speed.
+  const setSpecies = (species: string) => {
+    const page = speciesPages.find((p) => p.title.trim().toLowerCase() === species.trim().toLowerCase())
+    const speed = page ? homebrewSpecies(page).speed : null
+    set({ species, ...(speed && speed !== pc.speed ? { speed } : {}) })
+  }
   /** Class or level changes recompute automatic spell slots and tell the DM what improved. */
   // The classes before the last level-up, so the level-up HP button rolls the class that grew.
   const [levelFrom, setLevelFrom] = useState<{ id: string; classes: string } | null>(null)
   const setClassLevel = (classes: string, level: number) => {
     if (level > pc.level && levelFrom?.id !== pc.id) setLevelFrom({ id: pc.id, classes: pc.classes })
-    const spellcasting = withAutoSlots(pc.spellcasting, classes, level, rules)
+    const spellcasting = withAutoSlots(pc.spellcasting, classes, level, rules, currentHomebrewCasters())
     set({ classes, level, ...(spellcasting !== pc.spellcasting ? { spellcasting } : {}) })
     if (level > pc.level) {
       const better = improvedFeatures(pc.sheet, pc.level, level, houseRules)
@@ -114,7 +125,12 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
           <TitleInput value={pc.name} onChange={(name) => set({ name })} placeholder="Character name" ariaLabel="Character name" />
           <div className="grid grid-cols-2 gap-2">
             <Input value={pc.player} onChange={(e) => set({ player: e.target.value })} placeholder="Player" aria-label="Player" />
-            <Input value={pc.species} onChange={(e) => set({ species: e.target.value })} placeholder="Species" aria-label="Species" />
+            <Input value={pc.species} onChange={(e) => setSpecies(e.target.value)} placeholder="Species" aria-label="Species" list="pc-species-opts" />
+            <datalist id="pc-species-opts">
+              {speciesNames.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
           </div>
         </div>
       </div>
@@ -129,6 +145,7 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
         </Field>
         {num('xp', 'XP', { min: 0 })}
       </div>
+      <HomebrewLinks classes={pc.classes} species={pc.species} />
 
       <div className={cn('grid gap-3', compact ? 'grid-cols-3' : 'grid-cols-6')}>
         {pc.sheet.armor.auto ? (
@@ -157,7 +174,7 @@ export function CharacterEditor({ character: pc, compact = false }: { character:
           variant="outline"
           size="sm"
           onClick={() => {
-            const die = hitDieFor(pc.classes, edition, levelFrom?.id === pc.id ? { before: levelFrom.classes } : {})
+            const die = hitDieFor(pc.classes, edition, { extra: currentHomebrewHitDice(), ...(levelFrom?.id === pc.id ? { before: levelFrom.classes } : {}) })
             if (!die) {
               useUi.getState().toast('No hit die known for this class: add the hit points by hand', 'error')
               return

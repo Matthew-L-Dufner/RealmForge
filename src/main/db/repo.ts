@@ -85,6 +85,7 @@ import { normalizeCalendar } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
+import { homebrewCasters } from '../../shared/homebrew'
 import { normalizeSheet } from '../../shared/pcSheet'
 import {
   clockEventText,
@@ -760,7 +761,8 @@ export function createCharacter(db: WorldDb, campaignId: string, input: Characte
       normalizeSpellcasting(input.spellcasting),
       input.classes ?? '',
       input.level ?? 1,
-      spellRulesFor(getCampaign(db, campaignId)?.rules)
+      spellRulesFor(getCampaign(db, campaignId)?.rules),
+      homebrewCasters(listWikiPages(db))
     ),
     sheet: normalizeSheet(input.sheet),
     overlay: normalizeOverlayState(input.overlay),

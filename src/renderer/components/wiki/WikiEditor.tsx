@@ -1,6 +1,7 @@
 import { ExternalLink, Plus, Store, Trash2 } from 'lucide-react'
-import { WIKI_TYPES, type ShopItem, type WikiPagePatch, type WikiPageRecord } from '@shared/domain'
-import { WIKI_META } from '../../lib/wiki'
+import { type ShopItem, type WikiPagePatch, type WikiPageRecord } from '@shared/domain'
+import { isOn } from '@shared/homebrew'
+import { HOMEBREW_WIKI_TYPES, WIKI_META, WORLD_WIKI_TYPES } from '../../lib/wiki'
 import { cn } from '../../lib/utils'
 import { useWiki } from '../../stores/codexStores'
 import { openEntityPage } from '../../stores/entityIndex'
@@ -15,6 +16,8 @@ import { ReactionsPanel } from '../lore/ReactionsPanel'
 import { ShowToPlayers } from '../playerView/ShowToPlayers'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { Switch } from '../ui/switch'
+import { AddHomebrewSpell, HomebrewUsers } from '../homebrew/HomebrewExtras'
 
 /** Every page id nested below `id` (to stop a page being moved inside its own subtree). */
 function descendants(pages: WikiPageRecord[], id: string): Set<string> {
@@ -34,12 +37,17 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
   const meta = WIKI_META[page.type]
   const blocked = descendants(pages, page.id).add(page.id)
   const setField = (key: string, value: string) => set({ data: { ...page.data, fields: { ...page.data.fields, [key]: value } } })
+  const homebrew = meta.group === 'homebrew'
+  // A page switches type within its own section (the World Wiki or the Homebrew library).
+  const types = homebrew ? HOMEBREW_WIKI_TYPES : WORLD_WIKI_TYPES
+  // A spell whose duration reads "Concentration, up to …" needs concentration whatever the switch says.
+  const byDuration = (key: string) => page.type === 'spell' && key === 'concentration' && /^\s*concentration/i.test(page.data.fields.duration ?? '')
 
   return (
     <div className={cn('mx-auto flex w-full flex-col gap-5', compact ? '' : 'max-w-3xl p-6')}>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {WIKI_TYPES.map((t) => {
+          {types.map((t) => {
             const m = WIKI_META[t]
             return (
               <button
@@ -64,8 +72,23 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
       </div>
 
       <div className={cn('grid gap-3', compact ? 'grid-cols-1' : 'grid-cols-2')}>
-        {meta.fields.map((f) => (
-          <Field key={f.key} label={f.label} htmlFor={`wf-${f.key}`}>
+        {meta.fields.map((f) =>
+          f.kind === 'toggle' ? (
+            <label
+              key={f.key}
+              className="flex items-center justify-between gap-2 self-end rounded-md border border-border px-3 py-2 text-sm"
+              title={byDuration(f.key) ? 'Set by the duration (“Concentration, …”)' : undefined}
+            >
+              {f.label}
+              <Switch
+                checked={isOn(page.data.fields[f.key]) || byDuration(f.key)}
+                disabled={byDuration(f.key)}
+                onCheckedChange={(on) => setField(f.key, on ? 'yes' : '')}
+                aria-label={f.label}
+              />
+            </label>
+          ) : (
+          <Field key={f.key} label={f.label} htmlFor={`wf-${f.key}`} className={f.wide && !compact ? 'col-span-2' : undefined}>
             <Input
               id={`wf-${f.key}`}
               list={f.options ? `wf-${f.key}-opts` : undefined}
@@ -81,7 +104,8 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
               </datalist>
             )}
           </Field>
-        ))}
+          )
+        )}
         <Field label="Inside" htmlFor="wf-parent">
           <EntityPicker
             id="wf-parent"
@@ -96,6 +120,13 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
           <TagInput value={page.tags} onChange={(tags) => set({ tags })} />
         </Field>
       </div>
+
+      {homebrew && (
+        <div className="flex flex-wrap items-center gap-3">
+          {page.type === 'spell' && <AddHomebrewSpell page={page} />}
+          <HomebrewUsers page={page} />
+        </div>
+      )}
 
       {page.type === 'shop' && <ShopInventory page={page} onChange={(inventory) => set({ data: { ...page.data, inventory } })} />}
 
@@ -113,7 +144,7 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
         <span className="flex-1 text-[11px] text-muted-foreground">Shared by every campaign in this world · saves automatically</span>
         {compact && (
           <Button variant="outline" size="sm" onClick={() => openEntityPage({ kind: 'wiki', id: page.id })}>
-            <ExternalLink /> Open in Wiki
+            <ExternalLink /> Open in {homebrew ? 'Homebrew' : 'Wiki'}
           </Button>
         )}
         <DeleteButton

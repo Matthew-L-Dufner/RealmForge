@@ -1,7 +1,7 @@
 import { Bell, BellOff, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { SPELL_SCHOOLS, editionForRules } from '@shared/compendium'
-import { ATTITUDES, REACTION_TRIGGERS, type Attitude, type CharacterRecord, type LoreReactionPatch, type LoreReactionRecord, type ReactionSourceKind, type ReactionTrigger } from '@shared/domain'
+import { ATTITUDES, REACTION_TRIGGERS, type Attitude, type CharacterRecord, type LoreReactionPatch, type LoreReactionRecord, type ReactionSourceKind, type ReactionTrigger, type WikiType } from '@shared/domain'
 import { ATTITUDE_LABELS, DAMAGE_TYPES, TRIGGER_LABELS, meetMatches } from '../../lib/lore'
 import { cn } from '../../lib/utils'
 import { useCompendium } from '../../stores/compendiumStore'
@@ -33,20 +33,22 @@ function useSuggestions(trigger: ReactionTrigger): string[] {
   const edition = editionForRules(campaign?.rules ?? '5.5e')
   const spells = useCompendium((s) => (trigger === 'spell' ? s.data[edition]?.spells : undefined))
   return useMemo(() => {
+    // The world's homebrew library pages of a type.
+    const titles = (type: WikiType) => wiki.filter((p) => p.type === type).map((p) => p.title)
     const uniq = (list: string[]) => [...new Set(list.map((x) => x.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
     switch (trigger) {
       case 'item':
         return uniq([...wiki.filter((p) => p.type === 'item').map((p) => p.title), ...useLoot.getState().items.map((l) => l.name)])
       case 'spell':
-        return uniq([...(spells ?? []).map((s) => s.name), ...party.flatMap((c) => c.spellcasting.spells.map((s) => s.name))])
+        return uniq([...titles('spell'), ...(spells ?? []).map((s) => s.name), ...party.flatMap((c) => c.spellcasting.spells.map((s) => s.name))])
       case 'school':
         return [...SPELL_SCHOOLS]
       case 'damage':
         return [...DAMAGE_TYPES, ...(edition === '3.5' ? DESCRIPTORS : [])]
       case 'class':
-        return uniq(['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard', ...party.map((c) => c.classes.replace(/\d+/g, '').split(/[/,]/)[0] ?? '')])
+        return uniq(['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard', ...titles('class'), ...titles('subclass'), ...party.map((c) => c.classes.replace(/\d+/g, '').split(/[/,]/)[0] ?? '')])
       case 'species':
-        return uniq(['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Half-Elf', 'Half-Orc', 'Halfling', 'Human', 'Orc', 'Tiefling', ...party.map((c) => c.species)])
+        return uniq(['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Half-Elf', 'Half-Orc', 'Halfling', 'Human', 'Orc', 'Tiefling', ...titles('species'), ...party.map((c) => c.species)])
       default:
         return []
     }
