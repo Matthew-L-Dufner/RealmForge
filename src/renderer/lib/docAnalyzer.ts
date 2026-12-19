@@ -19,10 +19,10 @@ import {
   type ImportBundle,
   nameVariants
 } from '@shared/importBundle'
-import type { StatBlock } from '@shared/statblock'
+import type { StatBlock, StatEntry } from '@shared/statblock'
 import { recognizeHomebrew, type HomebrewGuess } from './homebrewImport'
 import { kindOfWord, type NoteKind } from './kindWords'
-import { cleanStatText, findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
+import { cleanStatText, entryStart, findStatBlockStarts, parseStatBlock, SCORE_ROW_RE, type TextLine } from './statblockText'
 import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
 import { parseTableText } from './tables'
 
@@ -123,8 +123,12 @@ const PERSON = /\b(innkeeper|merchant|priest(?:ess)?|wizard|mage|sorcerer|warloc
 const QUEST_TITLE = /\b(quest|mission|task|job|bounty|hook|errand|contract|rescue|retrieve|recover|investigate|escort|deliver|hunt)\b/i
 const QUEST_BODY = /\b(rewards?|objectives?|quest giver|offers? (?:the )?(?:party|characters|adventurers|heroes|players)|asks? (?:the )?(?:party|characters|adventurers|heroes|players)|hires? (?:the )?(?:party|characters|adventurers)|in exchange for|will pay|promises? (?:a )?reward)\b/i
 const PLACE_WORDS =
-  'town|village|city|hamlet|keep|castle|citadel|palace|fort(?:ress)?|tower|cave(?:rn)?s?|dungeon|temple|shrine|abbey|monastery|priory|cathedral|chapel|inn|tavern|forest|woods?|grove|glade|ruins?|room|chamber|hall|mine|crypt|tomb|lair|camp|manor|estate|harbou?r|port|docks?|wharf|lighthouse|district|quarter|ward|road|bridge|pass|swamp|marsh|fen|bog|moors?|mountains?|peaks?|hills?|cliffs?|canyon|gorge|valley|plains?|steppes?|wastes?|wasteland|island|isles?|bay|sea|ocean|coast|lake|river|falls|spring|well|gate|library|academy|observatory|arena|prison|sewers?|catacombs?|outpost|hideout|grotto|vault|sanctum|barracks|courtyard|garden|stable|hut|cottage|house|farm|graveyard|cemetery|market|square|plaza|wilderness|desert|tundra|jungle|kingdom|realm|region|province|territory|reaches|frontier|settlement|capital|metropolis|stronghold|bastion'
+  'town|village|city|hamlet|keep|castle|citadel|palace|fort(?:ress)?|tower|cave(?:rn)?s?|dungeon|temple|shrine|abbey|monastery|priory|cathedral|chapel|inn|tavern|forest|woods?|grove|glade|ruins?|room|chamber|hall|mine|crypt|tomb|lair|camp|manor|estate|harbou?r|port|docks?|wharf|lighthouse|district|quarter|ward|road|bridge|pass|swamp|marsh|fen|bog|moors?|mountains?|peaks?|hills?|cliffs?|canyon|gorge|valley|plains?|steppes?|wastes?|wasteland|island|isles?|bay|sea|ocean|coast|lake|river|falls|spring|well|gate|library|academy|observatory|arena|prison|sewers?|catacombs?|outpost|hideout|grotto|vault|sanctum|barracks|courtyard|garden|stable|hut|cottage|house|farm|graveyard|cemetery|market|square|plaza|wilderness|desert|tundra|jungle|kingdom|realm|region|province|territory|reaches|frontier|settlement|capital|metropolis|stronghold|bastion|' +
+  // Outposts, camps and wild places: "Watch Post", "Heron Nest", "Poacher Encampment", "Windy Gap".
+  'post|watch|watchtower|gatehouse|gap|nest|eyrie|aerie|roost|palisade|redoubt|way ?station|vigil|encampment|garrison|stockade|rampart|holdfast|haven|quarry|lodge|sanctuary|den|warren|burrow|pits?|chasm|rift|crater|basin|ford|crossing|ravine|hollow|ridge|glen|dale|vale|heath|mire|reef|cove|gulch|mesa|plateau|summit|spire|barrows?|cairns?|mausoleum|ossuary|necropolis|tunnels?|shore|lagoon|oasis|dunes?|badlands|highlands?|lowlands?|marches|borderlands?|wilds|thicket|meadow|orchard|mill|forge|foundry|warehouse|pier|landing|causeway|cistern|pool|pond|checkpoint|tollhouse'
 const LOCATION_TITLE = new RegExp(`\\b(${PLACE_WORDS})\\b`, 'i')
+/** One- or two-word place names built on a place ending: "Greyford", "Stonehaven", "Eastmoor Hold". */
+const PLACE_NAME = /^(?:\S+\s)?[A-Z][a-z]{2,}(?:ford|gate|hold|haven|vale|dale|wick|burg|borough|bury|stead|moor|mouth|port|keep|brook|bridge|reach|shire|holm|hollow|watch|marsh|fell|crag|cliff|march)$/
 const AREA_KEY = /^(?:[A-Z]{0,2}\d{1,3}[a-z]?[.:)]\s|area\s+\d)/i
 const GROUP_WORDS =
   'faction|guild|order|cult|company|clan|brotherhood|sisterhood|society|alliance|league|circle|syndicate|gang|band|council|church|house|tribe|pact|coven|conclave|fellowship|legion|cabal|covenant|consortium|collective|network|organi[sz]ation|cartel|mercenar(?:y|ies)|thieves|assassins|knighthood|harpers|zhentarim|lords\'? alliance|emerald enclave'
@@ -136,7 +140,9 @@ const LORE_TITLE = /\b(history|legend|lore|religion|gods?|pantheon|calendar|prop
 
 const RARITY = '(common|uncommon|rare|very rare|legendary|artifact|rarity varies|varies)'
 const ITEM_TYPE =
-  '(wondrous items?|wondrous|armou?r|shield|potion|ring|rod|scroll|staff|wand|weapon|ammunition|amulet|necklace|pendant|talisman|gauntlets?|gloves|boots|cloak|cape|belt|helm|bracers|instrument|trinket|tattoo|magic item|item)'
+  '(wondrous items?|wondrous|armou?r|shield|potions?|ring|rod|scroll|staff|wand|weapons?|ammunition|amulet|necklace|pendant|talisman|gauntlets?|gloves|boots|cloak|cape|belt|helm|bracers|instrument|trinket|tattoo|' +
+  // Mundane and homebrew categories: "Consumable Common", "Adventuring gear, uncommon".
+  'consumables?|adventuring gear|gear|equipment|tools?|kits?|poisons?|food|drinks?|materials?|reagents?|ingredients?|components?|oils?|elixirs?|tonics?|salves?|draughts?|charms?|totems?|gems(?:tones?)?|jewel(?:le)?ry|accessor(?:y|ies)|focus|foci|relics?|tomes?|books?|clothing|vehicles?|mounts?|magic items?|items?)'
 const ATTUNE = '(\\s*\\([^)]*\\)|,?\\s*requires attunement[^.;]*)?'
 const END = '(?=\\s*(?:$|[.;,](?:\\s|$)))'
 /** "Wondrous item (cloak), rare (requires attunement)" / "Weapon (longsword) – very rare". */
@@ -148,13 +154,14 @@ const RARITY_ONLY = new RegExp(`^${RARITY}(\\s*\\([^)]*attunement[^)]*\\))?\\s*$
 const ITEM_TYPE_NAMES: [RegExp, string][] = [
   [/^(armou?r|shield)$/, 'Armor'],
   [/^(weapon|ammunition)$/, 'Weapon'],
-  [/^potion$/, 'Potion'],
+  [/^(potion|elixir|tonic|draught|oil)$/, 'Potion'],
   [/^ring$/, 'Ring'],
   [/^rod$/, 'Rod'],
   [/^scroll$/, 'Scroll'],
   [/^staff$/, 'Staff'],
   [/^wand$/, 'Wand'],
-  [/^(magic item|item)$/, '']
+  [/^(magic item|item)$/, ''],
+  [/^(wondrous item|wondrou|amulet|necklace|pendant|talisman|gauntlet|glove|boot|cloak|cape|belt|helm|bracer|instrument|trinket|tattoo)$/, 'Wondrous Item']
 ]
 /** Item type from a name: "Ring of Quiet Steps" → Ring, "Thornspike Blade" → Weapon. */
 const NAME_TYPES: [RegExp, string][] = [
@@ -178,8 +185,9 @@ export interface ItemFields {
 const titleCase = (s: string) => s.replace(/\b\w/g, (ch) => ch.toUpperCase())
 const rarityName = (r: string) => (/varies/i.test(r) ? 'Varies' : titleCase(r.toLowerCase()))
 const typeName = (t: string): string => {
-  const w = t.toLowerCase().replace(/s$/, '')
-  return ITEM_TYPE_NAMES.find(([re]) => re.test(w))?.[1] ?? 'Wondrous Item'
+  const w = t.toLowerCase().replace(/\s+/g, ' ').replace(/ies$/, 'y').replace(/(?<![su])s$/, '')
+  // Anything else names its own category: "Consumable", "Adventuring Gear", "Tool".
+  return ITEM_TYPE_NAMES.find(([re]) => re.test(w))?.[1] ?? titleCase(w)
 }
 const attunementText = (s: string | undefined): string => {
   const m = /requires attunement([^)]*)/i.exec(s ?? '')
@@ -207,6 +215,15 @@ function wholeItemLine(text: string): (ItemFields & { length: number }) | null {
   return hit && hit.length >= cleanStatText(text).replace(/^[*_]+|[*_]+$/g, '').replace(/[.]\s*$/, '').length - 1 ? hit : null
 }
 
+/** An attunement label's value as the field reads: "Yes" → "Requires attunement", "by a cleric" → "Requires attunement by a cleric". */
+function attunementValue(text: string): string {
+  const v = text.replace(/\s+/g, ' ').trim().replace(/\.$/, '')
+  if (/^(no|none|not required|-)$/i.test(v)) return ''
+  if (/^(yes|required|true)$/i.test(v)) return 'Requires attunement'
+  if (/^by\b/i.test(v)) return `Requires attunement ${v}`
+  return `Requires attunement${/^requires attunement/i.test(v) ? v.slice(19) : ` (${v})`}`
+}
+
 /** Labelled item lines: "Type: Wondrous item", "Rarity: Rare", "Attunement: Yes" (also "Type: Ring | Rarity: Rare"). */
 function labelledItem(lines: string[]): (ItemFields & { used: number[] }) | null {
   const out: ItemFields = { itemType: '', rarity: '', attunement: '' }
@@ -228,7 +245,7 @@ function labelledItem(lines: string[]): (ItemFields & { used: number[] }) | null
         if (rr && !out.rarity) out.rarity = rarityName(rr[1]!)
         hit = true
       } else {
-        out.attunement = /^(no|none|not required|-)$/i.test(v) ? '' : /^(yes|required|true)$/i.test(v) ? 'Requires attunement' : /^by\b/i.test(v) ? `Requires attunement ${v}` : `Requires attunement${/^requires attunement/i.test(v) ? v.slice(19) : ` (${v})`}`
+        out.attunement = attunementValue(v)
         hit = true
       }
     }
@@ -261,16 +278,19 @@ export function itemTypeFromName(name: string): string {
   return NAME_TYPES.find(([re]) => re.test(name))?.[1] ?? ''
 }
 
-function locationKind(title: string): string {
+function locationKind(title: string, isTitle = false): string {
   const t = words(title)
   const pairs: [RegExp, string][] = [
     [/\b(city|metropolis|capital)\b/, 'City'], [/\btown\b/, 'Town'], [/\b(village|hamlet|settlement)\b/, 'Village'],
-    [/\b(dungeon|cave|cavern|crypt|tomb|lair|mine|catacomb|sewer|vault)/, 'Dungeon'],
-    [/\b(forest|woods?|grove|swamp|marsh|fen|bog|moors?|mountains?|peaks?|hills?|valley|plains?|desert|tundra|jungle|wilderness|road|island|isles?|lake|river|sea|bay|coast|pass|canyon|gorge|wastes?|steppes?)\b/, 'Wilderness'],
-    [/\b(inn|tavern|manor|house|temple|shrine|abbey|monastery|cathedral|chapel|tower|keep|castle|citadel|palace|fort|library|academy|barracks|hut|cottage|farm|shop|store|lighthouse|prison|arena)\b/, 'Building'],
+    [/\b(dungeon|cave|cavern|crypt|tomb|lair|mine|catacomb|sewer|vault|den|warren|burrow|pits?|barrows?|cairns?|ossuary|necropolis|tunnels?|mausoleum)/, 'Dungeon'],
+    [/\b(forest|woods?|grove|swamp|marsh|fen|bog|moors?|mountains?|peaks?|hills?|valley|plains?|desert|tundra|jungle|wilderness|road|island|isles?|lake|river|sea|bay|coast|pass|canyon|gorge|wastes?|steppes?|gap|ravine|ridge|hollow|glen|dale|vale|heath|mire|reef|cove|gulch|mesa|plateau|summit|chasm|rift|crater|basin|ford|crossing|nest|eyrie|aerie|shore|lagoon|oasis|dunes?|badlands|highlands?|lowlands?|thicket|meadow|pool|pond)\b/, 'Wilderness'],
+    [/\b(inn|tavern|manor|house|temple|shrine|abbey|monastery|cathedral|chapel|tower|watchtower|gatehouse|keep|castle|citadel|palace|fort|fortress|redoubt|stockade|palisade|garrison|outpost|post|watch|vigil|way ?station|lodge|sanctuary|mill|forge|foundry|warehouse|library|academy|barracks|hut|cottage|farm|shop|store|lighthouse|prison|arena)\b/, 'Building'],
+    [/\b(camp|encampment|landing|checkpoint|tollhouse|bridge|well|spring|falls|spire|quarry)\b/, 'Landmark'],
     [/\b(region|kingdom|realm|province|territory|lands?|reaches|frontier)\b/, 'Region']
   ]
-  return pairs.find(([re]) => re.test(t))?.[1] ?? ''
+  // In a name the last word says what the place is ("Stone-Pass Waystation" is a building on a pass).
+  const last = isTitle ? (t.split(/[\s-]+/).pop() ?? '') : ''
+  return (last && pairs.find(([re]) => re.test(last))?.[1]) || (pairs.find(([re]) => re.test(t))?.[1] ?? '')
 }
 
 /* ------------------------------ detail fields ------------------------------ */
@@ -293,7 +313,10 @@ const FIELD_LABELS: Partial<Record<BundleWikiPage['type'], [RegExp, string][]>> 
     [/^(?:category|type|kind)$/, 'category'],
     [/^(?:era|date|age|period|when|year)$/, 'era']
   ],
-  item: [[/^(?:value|price|cost|worth|market price)$/, 'value']],
+  item: [
+    [/^(?:value|price|cost|worth|market price)$/, 'value'],
+    [/^(?:attunement|requires attunement)$/, 'attunement']
+  ],
   shop: [
     [/^(?:owner|shopkeeper|proprietor|run by|keeper|merchant)$/, 'owner'],
     [/^(?:location|located in|address|where)$/, 'location']
@@ -326,6 +349,10 @@ function extractFields(type: BundleWikiPage['type'], lines: Line[]): { fields: R
       const k = LOCATION_KINDS.find((o) => o.toLowerCase() === v.toLowerCase()) ?? locationKind(v)
       if (!k) return false
       fields.kind = k
+      return true
+    }
+    if (key === 'attunement') {
+      fields.attunement = attunementValue(v)
       return true
     }
     if (key === 'category') {
@@ -370,7 +397,35 @@ function extractFields(type: BundleWikiPage['type'], lines: Line[]): { fields: R
 
 /** Detail sub-headings that belong to the entry above them rather than being entries of their own. */
 const DETAIL_TITLE =
-  /^(?:description|overview|summary|details?|notes?|dm notes?|history|background|origins?|population|demographics|government|rulers?|ruled by|leadership|leaders?|politics|economy|trade|exports|imports|culture|customs|religion|faith|defen[cs]es|military|geography|climate|terrain|layout|map|features|notable (?:places|locations|sites|people|npcs|residents|features|landmarks|members|items)|points of interest|landmarks|inhabitants|residents|denizens|dangers|hazards|threats|secrets?|rumou?rs?|(?:adventure |plot )?hooks?|appearance|personality|roleplaying|mannerisms|voice|ideals?|bonds?|flaws?|motivations?|goals?|aims|members(?:hip)?|ranks|allies|enemies|rivals|relationships|resources|treasure|loot|rewards?|tactics|abilities|powers|properties|activation|charges|curse|sentience|destroying (?:it|the \w+)|lore|legend|quirks|services|wares|prices|stock|inventory|staff|events|timeline|stats|statistics)$/i
+  /^(?:description|overview|summary|details?|notes?|dm notes?|history|background|origins?|population|demographics|government|rulers?|ruled by|leadership|leaders?|politics|economy|trade|exports|imports|culture|customs|religion|faith|defen[cs]es|military|geography|climate|terrain|layout|map|features|notable (?:places|locations|sites|people|npcs|residents|features|landmarks|members|items)|points of interest|landmarks|inhabitants|residents|denizens|dangers|hazards|threats|secrets?|rumou?rs?|(?:adventure |plot )?hooks?|appearance|personality|roleplaying|mannerisms|voice|ideals?|bonds?|flaws?|motivations?|goals?|aims|members(?:hip)?|ranks|allies|enemies|rivals|relationships|resources|treasure|loot|rewards?|tactics|abilities|powers|properties|activation|charges|curse|sentience|destroying (?:it|the \w+)|lore|legend|quirks|services|wares|prices|stock|inventory|staff|events|timeline|stats|statistics|attunement|requirements?|additional (?:details|notes|information|info|lore)|further (?:details|notes|information)|more (?:details|information)|usage|effects?|mechanics|crafting|value|price|cost|weight|rarity)$/i
+
+/**
+ * Sub-headings that are always part of the entry before them, even when set at the same level: a stat block's
+ * sections ("Actions", "Legendary Actions") and an item's or entry's detail parts ("Attunement", "Additional Details").
+ */
+const PART_TITLE =
+  /^(?:traits|actions|bonus actions|reactions|legendary actions|lair actions|mythic actions|regional effects|attunement|additional (?:details|notes|information|info)|further (?:details|notes)|more (?:details|information)|properties|description|effects?)$/i
+
+/** Words kept in capitals when a title written in capitals is set in title case (roman numerals, game abbreviations). */
+const KEEP_CAPS = /^(?:X{0,3}(?:IX|IV|V?I{0,3})|NPCS?|PCS?|DMS?|GMS?|XP|HP|AC|DC|CR|[A-Z]\d+)$/
+const SMALL_TITLE_WORDS = new Set(['of', 'the', 'and', 'in', 'a', 'an', 'to', 'with', 'on', 'or', 'from', 'for', 'at', 'by', 'into', 'under', 'over'])
+
+/** A title with its spaces tidied; one written all in capitals ("MIRE BEHEMOTH", "ASH-GROVE WATCH") in title case. */
+export function tidyTitle(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  if (/[a-z]/.test(t) || (t.match(/[A-Z]/g)?.length ?? 0) < 3) return t
+  return t
+    .split(' ')
+    .map((w, i, all) => {
+      const low = w.toLowerCase()
+      if (i > 0 && SMALL_TITLE_WORDS.has(low) && !/[:.!?]$/.test(all[i - 1]!)) return low
+      const letters = w.replace(/[^A-Z0-9]/g, '')
+      if (letters && KEEP_CAPS.test(letters)) return w.replace(/^(\W*(?:NPC|PC|DM|GM))S/, '$1s')
+      // "ASH-GROVE" → "Ash-Grove", "O'MALLEY'S" → "O'Malley's".
+      return low.replace(/(^|[-(/])([a-z])/g, (_, p: string, c: string) => p + c.toUpperCase()).replace(/^(\W*[A-Za-z]['’])([a-z])/, (_, p: string, c: string) => p + c.toUpperCase())
+    })
+    .join(' ')
+}
 
 /** Words of a document's own title rather than an entry's: "Campaign Notes: The Valley", "Chapter 2". */
 const DOC_TITLE = /:|\b(?:notes?|campaign|adventures?|module|chapters?|part|book|guide|handbook|compendium|setting|gazetteer|sessions?|world|homebrew|document|draft|primer|overview)\b/i
@@ -470,7 +525,8 @@ function classify(sec: Section, body: string): Classified {
 
   if (AREA_KEY.test(title)) hit('location', 4, 'numbered map area')
   if (LOCATION_TITLE.test(title)) hit('location', 3, 'place word in the title')
-  if (/\b(population|located|lies|stands|entrance|walls|doors?|ceiling|corridor|north|south|east|west)\b/i.test(head)) hit('location', 1, 'describes a place')
+  else if (PLACE_NAME.test(name)) hit('location', 2, 'a place name')
+  if (/\b(population|located|lies|stands|entrance|walls|doors?|ceiling|corridor|north|south|east|west|overlooks?|guards?|guarding|garrisoned|built|ruined|abandoned|collapsed|travell?ers|visitors|inhabited|perched|nestled|sprawl(?:s|ing)?|surrounded|situated|(?:at|on) the (?:edge|foot|banks?|shores?) of)\b/i.test(head)) hit('location', 1, 'describes a place')
 
   if (FACTION_TITLE.test(title)) hit('faction', 3, 'faction word in the title')
   if (/\b(members?|leader|headquarters|recruits?)\b/i.test(head)) hit('faction', 1, 'members / leadership')
@@ -479,7 +535,9 @@ function classify(sec: Section, body: string): Classified {
   const priced = lines.filter((l) => /\b\d[\d,]*\s*(gp|sp|cp|pp)\b/.test(l)).length
   if (priced >= 3) hit('shop', 2, `${priced} priced lines`)
 
-  if (LORE_TITLE.test(title)) hit('lore', 3, 'history / legend wording')
+  // "History of the Forge", "The Legend of Greyford": lore about a place or people, whatever it names.
+  if (/^(?:the\s+)?(?:history|legends?|lore|myths?|chronicles?|prophecy|tales?|story|origins?|founding|fall|rise)\s+of\b/i.test(title)) hit('lore', 4, 'history / legend of something')
+  else if (LORE_TITLE.test(title)) hit('lore', 3, 'history / legend wording')
 
   const [best, score] = Object.entries(scores).sort((a, b) => b[1] - a[1])[0]!
   if (score === 0) {
@@ -701,21 +759,79 @@ export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOpti
   return result
 }
 
+const STAT_PARTS: Record<string, 'traits' | 'actions' | 'bonusActions' | 'reactions' | 'legendaryActions'> = {
+  traits: 'traits',
+  actions: 'actions',
+  'bonus actions': 'bonusActions',
+  reactions: 'reactions',
+  'legendary actions': 'legendaryActions'
+}
+
+/** Parts found right after a stat block that stopped early: actions and reactions join its lists, anything else its notes. */
+function addStatParts(creature: BundleCreature, parts: { title: string; lines: Line[] }[]) {
+  const stats = creature.stats!
+  for (const part of parts) {
+    const slot = STAT_PARTS[part.title.toLowerCase()]
+    if (!slot) {
+      const text = toMarkdown(part.lines)
+      if (text) creature.notes = [creature.notes, `### ${part.title}`, text].filter(Boolean).join('\n\n')
+      continue
+    }
+    let current: StatEntry | null = null
+    const push = () => {
+      if (current && (current.name || current.desc.trim())) stats[slot].push({ name: current.name, desc: current.desc.trim() })
+      current = null
+    }
+    for (const l of part.lines) {
+      const text = cleanStatText(l.text)
+      if (slot === 'legendaryActions' && !current) {
+        const count = /can take (\d+) legendary actions|Legendary Action Uses:\s*(\d+)/i.exec(text)
+        if (count) {
+          stats.legendaryCount = Number(count[1] ?? count[2])
+          continue
+        }
+      }
+      if (l.sub) {
+        push()
+        current = { name: text.replace(/[.:]\s*$/, ''), desc: '' }
+        continue
+      }
+      const start = entryStart(text)
+      if (start) {
+        push()
+        current = { name: start.name, desc: start.rest }
+      } else if (current) current.desc += (current.desc ? ' ' : '') + text
+      else current = { name: '', desc: text }
+    }
+    push()
+  }
+}
+
 function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions): AnalysisResult {
   const bundle = emptyBundle(name)
   const notes: AnalysisNote[] = []
 
-  const lines: Line[] = blocks.flatMap((b, block) =>
+  const split: Line[] = blocks.flatMap((b, block) =>
     b.text
       .split('\n')
       .map((t) => t.trim())
       .filter(Boolean)
       .map((text) => ({ text, level: b.level, block }))
   )
+  // "Armor Class" / "Hit Points" alone with the number on the next line (label and value cells of a PDF or table).
+  const lines: Line[] = []
+  for (let k = 0; k < split.length; k++) {
+    const l = split[k]!
+    const next = split[k + 1]
+    if (next && /^(?:armou?r class|ac|hit points|hp)\s*[:=]?$/i.test(cleanStatText(l.text)) && /^\d/.test(cleanStatText(next.text))) {
+      lines.push({ ...l, text: `${cleanStatText(l.text).replace(/[:=]$/, '')} ${next.text}` })
+      k++
+    } else lines.push(l)
+  }
 
   // 1. Stat blocks.
   const used = new Set<number>()
-  const statBlocks: { name: string; stats: StatBlock; start: number }[] = []
+  const statBlocks: { name: string; stats: StatBlock; start: number; end: number }[] = []
   for (const start of findStatBlockStarts(lines)) {
     if (used.has(start)) continue
     const parsed = parseStatBlock(lines.slice(start))
@@ -726,7 +842,7 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
       // Unnamed block: take the nearest heading above it.
       for (let k = start - 1; k >= 0 && !nm; k--) if (lines[k]!.level > 0) nm = lines[k]!.text
     }
-    statBlocks.push({ name: (nm || 'Unnamed creature').replace(/\s+/g, ' ').trim(), stats: parsed.stats, start })
+    statBlocks.push({ name: tidyTitle(nm || 'Unnamed creature'), stats: parsed.stats, start, end: start + Math.max(1, parsed.length) })
   }
 
   // 2. Sections from the remaining lines. Group headings ("Magic Items", "Bestiary") and the document's title
@@ -759,12 +875,57 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
     }
     return undefined
   }
-  lines.forEach((l, idx) => {
+  // After a part heading ("Actions", "Attunement"), deeper headings (action names) stay in that entry too.
+  let partOf: { sec: Section; level: number } | null = null
+  // Parts right after a stat block ("Actions" where the block stopped early) go back to that creature.
+  const tails: { block: (typeof statBlocks)[number]; level: number; parts: { title: string; lines: Line[] }[] }[] = []
+  let tail: (typeof tails)[number] | null = null
+  let lastSeen = -1
+  lines.forEach((line, idx) => {
     if (used.has(idx)) return
+    const prevSeen = lastSeen
+    lastSeen = idx
+    const bare = line.text.replace(/[:.]\s*$/, '').trim()
+    // Score rows ("22 (+6) 9 (-1)", "8 (-1)") and ability names set in a heading's font are text, not titles.
+    const l = line.level > 0 && (!/[A-Za-z]{2}/.test(bare) || SCORE_ROW_RE.test(cleanStatText(bare)) || /^(?:(?:STR|DEX|CON|INT|WIS|CHA)\s*)+$/.test(bare)) ? { ...line, level: 0 } : line
+    if (tail) {
+      if (l.level > 0 && PART_TITLE.test(bare)) {
+        tail.parts.push({ title: bare, lines: [] })
+        return
+      }
+      if (l.level === 0 || l.level > tail.level) {
+        tail.parts[tail.parts.length - 1]!.lines.push(l.level > 0 ? { ...l, level: 0, sub: l.level } : l)
+        return
+      }
+      tail = null
+    }
+    if (l.level > 0 && PART_TITLE.test(bare)) {
+      const block = statBlocks.find((b) => b.end > prevSeen && b.end <= idx)
+      if (block) {
+        tail = { block, level: l.level, parts: [{ title: bare, lines: [] }] }
+        tails.push(tail)
+        partOf = null
+        return
+      }
+    }
+    if (l.level > 0 && partOf && l.level > partOf.level) {
+      partOf.sec.lines.push({ text: l.text, level: 0, block: l.block, sub: l.level })
+      cur = partOf.sec
+      return
+    }
+    if (l.level > 0) partOf = null
+    if (l.level > 0 && PART_TITLE.test(bare)) {
+      // Never an entry of its own: part of the entry above, or plain text under a group heading.
+      if (cur && !cur.container) {
+        cur.lines.push({ text: l.text, level: 0, block: l.block, sub: l.level })
+        partOf = { sec: cur, level: l.level }
+      } else if (cur) cur.lines.push({ ...l, level: 0 })
+      if (cur) return
+    }
     if (l.level > 0) {
       // Consecutive heading lines of one block form one title.
       if (cur && cur.lines.length === 0 && cur.level === l.level && lines[idx - 1]?.block === l.block && !cur.container) {
-        cur.title = `${cur.title} ${l.text}`.trim()
+        cur.title = tidyTitle(`${cur.title} ${l.text}`)
         stack[stack.length - 1]!.title = cur.title
         return
       }
@@ -776,19 +937,21 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
         return
       }
       const isGroup = idx === docTitleAt || groupKind(l.text) !== null
-      cur = { title: l.text, level: l.level, path: stack.map((s) => s.title), lines: [], group: groupOf(stack), container: isGroup }
-      stack.push({ title: l.text, level: l.level, sec: cur })
+      cur = { title: tidyTitle(l.text), level: l.level, path: stack.map((s) => s.title), lines: [], group: groupOf(stack), container: isGroup }
+      stack.push({ title: cur.title, level: l.level, sec: cur })
       sections.push(cur)
     } else {
       // "Name⏎Wondrous item, rare" without heading formatting: a short title line opening its block, then a type line.
       const below = lines[idx + 1]
       const opens = lines[idx - 1]?.block !== l.block
+      // Not right under a heading with no text yet: there the short line is the item's look ("Two grey pellets").
+      const freshHeading = !!cur && cur.level > 0 && !cur.container && cur.lines.length === 0
       if (
-        opens && below && !used.has(idx + 1) && below.level === 0 &&
+        opens && !freshHeading && below && !used.has(idx + 1) && below.level === 0 &&
         l.text.length <= 60 && /^[A-Z]/.test(l.text) && !/[.:;,!?]$/.test(l.text) && l.text.split(/\s+/).length <= 8 && !itemTypeLine(l.text) &&
         wholeItemLine(below.text)
       ) {
-        cur = { title: l.text, level: (stack[stack.length - 1]?.level ?? 0) + 1, path: stack.map((s) => s.title), lines: [], group: groupOf(stack) }
+        cur = { title: tidyTitle(l.text), level: (stack[stack.length - 1]?.level ?? 0) + 1, path: stack.map((s) => s.title), lines: [], group: groupOf(stack) }
         sections.push(cur)
         return
       }
@@ -796,7 +959,7 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
       const item = inline ? itemTypeLine(inline[2]!) : null
       if (inline && item && !/\b(?:is|are|was|were|has|have)\b/.test(inline[1]!)) {
         const rest = inline[2]!.slice(item.length).replace(/^\s*[.;,]\s*/, '')
-        cur = { title: inline[1]!.trim(), level: (stack[stack.length - 1]?.level ?? 0) + 1, path: stack.map((s) => s.title), lines: [], group: groupOf(stack) }
+        cur = { title: tidyTitle(inline[1]!), level: (stack[stack.length - 1]?.level ?? 0) + 1, path: stack.map((s) => s.title), lines: [], group: groupOf(stack) }
         cur.lines.push({ text: inline[2]!.slice(0, item.length), level: 0, block: l.block })
         if (rest) cur.lines.push({ text: rest, level: 0, block: l.block })
         sections.push(cur)
@@ -828,6 +991,10 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
     const isNpc = Object.entries(roleplay).some(([k, v]) => k !== 'status' && v)
     bundle.creatures.push({ name: sb.name, kind: isNpc ? 'npc' : 'monster', roleplay, stats: sb.stats, notes: notesText, tags: [] })
     notes.push({ name: sb.name, kind: isNpc ? 'npc' : 'monster', confidence: 'high', reason: `stat block (CR ${sb.stats.cr}, AC ${sb.stats.ac}, HP ${sb.stats.hp})` })
+  }
+  for (const t of tails) {
+    const creature = bundle.creatures.find((c) => key(c.name) === key(t.block.name))
+    if (creature?.stats) addStatParts(creature, t.parts)
   }
 
   // 4. Classify the remaining sections.
@@ -875,16 +1042,16 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
         const extra = extractFields('item', rest)
         page.title = it.title.replace(/\s+/g, ' ').trim() || title
         page.fields = {
+          ...extra.fields,
           ...(it.itemType ? { itemType: it.itemType } : {}),
           ...(it.rarity ? { rarity: it.rarity } : {}),
-          ...(it.attunement ? { attunement: it.attunement } : {}),
-          ...extra.fields
+          ...(it.attunement ? { attunement: it.attunement } : {})
         }
         page.content = toMarkdown(rest.filter((_, i) => !extra.used.has(i)))
       } else if (c.kind === 'location') {
         const found = extractFields('location', sec.lines)
         page.fields = found.fields
-        const kind = found.fields.kind || locationKind(title) || locationKind(firstSentences(body, 160))
+        const kind = found.fields.kind || locationKind(title, true) || locationKind(firstSentences(body, 160))
         if (kind) page.fields.kind = kind
         page.content = toMarkdown(sec.lines.filter((_, i) => !found.used.has(i)))
         const parent = [...sec.path].reverse().find((p) => locationTitles.has(key(p)))

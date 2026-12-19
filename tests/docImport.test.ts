@@ -12,7 +12,7 @@ import { cleanInlineMarkdown, isMarkdownRule, markdownToDocBlocks, tableRow } fr
 import { extractDocx } from '../src/main/services/docxText'
 import { textToBlocks } from '../src/main/services/importFiles'
 import { writeZip } from '../src/main/services/zip'
-import { analyzeDocument, itemTypeLine } from '../src/renderer/lib/docAnalyzer'
+import { analyzeDocument, itemTypeLine, tidyTitle } from '../src/renderer/lib/docAnalyzer'
 import { notesToBundle } from '../src/renderer/lib/notesImport'
 
 const FEN = `# Notes: The Hollow Fen
@@ -294,5 +294,124 @@ describe('untyped notes', () => {
     expect(bundle.wiki.find((w) => w.title === 'Reedmarket')?.type).toBe('location')
     expect(bundle.wiki.find((w) => w.title === 'Charm of Still Water')?.type).toBe('item')
     expect(bundle.creatures.find((c) => c.name === 'Reed Stalker')?.stats?.ac).toBe(14)
+  })
+})
+
+describe('layouts from exported campaign files', () => {
+  const B = (text: string, level = 0): DocBlock => ({ text, level })
+
+  it('keeps a stat block whole when its score row is set as a heading and wraps', () => {
+    const { bundle } = analyzeDocument([
+      B('Bestiary', 1),
+      B('QUAG BEHEMOTH', 2),
+      B('Huge monstrosity, unaligned'),
+      B('Armor Class 15 (natural armor)\nHit Points 126 (11d12 + 55)\nSpeed 40 ft., swim 30 ft.'),
+      B('STR DEX CON INT WIS CHA', 4),
+      B('22 (+6) 9 (-1) 20 (+5) 3 (-4) 12 (+1)', 3),
+      B('8 (-1)', 3),
+      B('Senses darkvision 60 ft., passive Perception 11\nLanguages —\nChallenge 7 (2,900 XP)'),
+      B('Actions', 3),
+      B('Slam. Melee Weapon Attack: +9 to hit, reach 10 ft., one target. Hit: 22 (3d10 + 6) bludgeoning damage.')
+    ], 'Fen Bestiary')
+    expect(bundle.creatures).toHaveLength(1)
+    expect(bundle.creatures[0]).toMatchObject({ name: 'Quag Behemoth', stats: { ac: 15, hp: 126, abilities: { str: 22, dex: 9, int: 3, cha: 8 } } })
+    expect(bundle.creatures[0]!.stats!.actions.map((a) => a.name)).toEqual(['Slam'])
+    expect(bundle.wiki).toEqual([])
+  })
+
+  it('reads labels and values on separate lines, and trait names set as big headings', () => {
+    const { bundle } = analyzeDocument([
+      B('Mud Toad', 2),
+      B('Small beast, unaligned'),
+      B('Armor Class\n12\nHit Points\n9 (2d6 + 2)\nSpeed\n20 ft., swim 30 ft.'),
+      B('STR\n8 (-1)\nDEX\n14 (+2)\nCON\n12 (+1)\nINT\n2 (-4)\nWIS\n10 (+0)\nCHA\n3 (-4)'),
+      B('Challenge\n1/8 (25 XP)'),
+      B('Reed Slip', 2),
+      B('The toad vanishes among the reeds until it moves.'),
+      B('Actions', 3),
+      B('Bite. Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 4 (1d4 + 2) piercing damage.'),
+      B('Reactions', 3),
+      B('Puff Up. When hit, the toad swells and gains 2 AC against the next attack.'),
+      B('Old Mill', 2),
+      B('A ruined mill by the river.')
+    ], 'Fen Notes')
+    const toad = bundle.creatures.find((c) => c.name === 'Mud Toad')!
+    expect(toad.stats).toMatchObject({ ac: 12, hp: 9, speed: '20 ft., swim 30 ft.', cr: '1/8', abilities: { str: 8, dex: 14, cha: 3 } })
+    expect(toad.stats!.traits.map((t) => t.name)).toEqual(['Reed Slip'])
+    expect(toad.stats!.reactions.map((t) => t.name)).toEqual(['Puff Up'])
+    expect(bundle.wiki.map((w) => [w.title, w.type])).toEqual([['Old Mill', 'location']])
+  })
+
+  it('gives parts after a stat block to the creature, never pages of their own', () => {
+    const { bundle } = analyzeDocument([
+      B('Weir Hound', 2),
+      B('Medium beast, unaligned'),
+      B('Armor Class 13\nHit Points 22 (4d8 + 4)\nSpeed 40 ft.\nChallenge 1 (200 XP)'),
+      B('Additional Details', 2),
+      B('Fen folk keep them to guard the eel traps.'),
+      B('Bestiary', 1),
+      B('Actions', 2),
+      B('Every creature here can also take the Dodge action.')
+    ], 'Fen Notes')
+    expect(bundle.creatures.find((c) => c.name === 'Weir Hound')!.notes).toContain('Fen folk keep them')
+    expect(bundle.wiki.map((w) => w.title)).not.toContain('Actions')
+    expect(bundle.wiki.map((w) => w.title)).not.toContain('Additional Details')
+  })
+
+  it('reads item lines without commas and folds an item\'s parts into it', () => {
+    const fields = (l: string) => {
+      const r = itemTypeLine(l)
+      return r && [r.itemType, r.rarity]
+    }
+    expect(fields('Consumable Common')).toEqual(['Consumable', 'Common'])
+    expect(fields('Weapon (sickle) Uncommon')).toEqual(['Weapon', 'Uncommon'])
+    expect(fields('Adventuring gear, uncommon')).toEqual(['Adventuring Gear', 'Uncommon'])
+    expect(fields('Focus, rare')).toEqual(['Focus', 'Rare'])
+    expect(fields('Elixir, very rare')).toEqual(['Potion', 'Very Rare'])
+    expect(itemTypeLine('Food is common here.')).toBeNull()
+    const { bundle } = analyzeDocument([
+      B('Equipment', 1),
+      B('Fen Tonic', 2),
+      B('Two grey pellets in a reed tube'),
+      B('Consumable Common'),
+      B('Settles the stomach after a bad meal of eel.'),
+      B('Hookblade', 2),
+      B('Weapon (sickle) Uncommon'),
+      B('A hooked blade forged from bog iron.'),
+      B('Attunement', 3),
+      B('Requires attunement by a ranger.'),
+      B('Additional Details', 2),
+      B('Smiths in the fen still argue about who made the first one.')
+    ], 'Fen Gear')
+    const items = Object.fromEntries(bundle.wiki.map((w) => [w.title, [w.type, w.fields]]))
+    expect(Object.keys(items)).toEqual(['Fen Tonic', 'Hookblade'])
+    expect(items['Fen Tonic']).toEqual(['item', { itemType: 'Consumable', rarity: 'Common' }])
+    expect(items['Hookblade']).toEqual(['item', { itemType: 'Weapon', rarity: 'Uncommon', attunement: 'Requires attunement by a ranger' }])
+    expect(bundle.wiki.find((w) => w.title === 'Hookblade')!.content).toContain('### Additional Details')
+  })
+
+  it('knows places by their names: outposts, camps, crossings and wild places', () => {
+    const places: [string, string, string][] = [
+      ['Sunken Watch Post', 'A collapsed tower of grey stone overlooks the old road.', 'Building'],
+      ['Old Heron Nest', 'High in the dead trees, a nest of reeds the size of a hut.', 'Wilderness'],
+      ['Reedwall Palisade', 'A wall of sharpened stakes around the cutters\' huts.', 'Building'],
+      ['Mudgate Redoubt', 'A squat earthwork guarding the causeway, held by ten soldiers.', 'Building'],
+      ['Sluice-Pass Waystation', 'Travellers rest here before the long walk.', 'Building'],
+      ['Eelford', 'A farming village at the river crossing, about 200 people.', 'Village'],
+      ['Lantern Vigil', 'Monks keep a lamp burning at the edge of the fen.', 'Building'],
+      ['Poacher Encampment', 'Tents and a cookfire hidden in the reeds; a dozen poachers sleep here.', 'Landmark'],
+      ['Heron Gap', 'A narrow gap between two hills where the wind never stops.', 'Wilderness']
+    ]
+    const { bundle } = analyzeDocument(places.flatMap(([t, d]) => [B(t, 2), B(d)]), 'Fen Places')
+    expect(bundle.wiki.map((w) => [w.title, w.type, w.fields?.kind])).toEqual(places.map(([t, , k]) => [t, 'location', k]))
+  })
+
+  it('sets titles written in capitals in title case', () => {
+    expect(tidyTitle('QUAG BEHEMOTH')).toBe('Quag Behemoth')
+    expect(tidyTitle('REED-WALL WATCH')).toBe('Reed-Wall Watch')
+    expect(tidyTitle('CHAPTER II: THE TALE OF A MILL')).toBe('Chapter II: The Tale of a Mill')
+    expect(tidyTitle('IMPORTANT NPCS')).toBe('Important NPCs')
+    expect(tidyTitle("O'BRANNAN'S REST")).toBe("O'Brannan's Rest")
+    expect(tidyTitle('Fen Tonic')).toBe('Fen Tonic')
   })
 })

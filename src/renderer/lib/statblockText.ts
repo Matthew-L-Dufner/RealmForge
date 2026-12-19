@@ -16,6 +16,10 @@ const HP_RE = /^(?:Hit Points|HP)\s*[:=]?\s*(\d{1,4})\b(.*)$/i
 const FIELD_RE = /^(Speed|Saving Throws|Saves|Skills|Damage Vulnerabilities|Vulnerabilities|Damage Resistances|Resistances|Damage Immunities|Immunities|Condition Immunities|Senses|Languages|Challenge|CR|Proficiency Bonus|Gear|Initiative)\b\s*[:=]?\s*(.*)$/i
 const SECTION_RE = /^(Traits|Actions|Bonus Actions|Reactions|Legendary Actions|Lair Actions|Mythic Actions|Regional Effects)$/i
 const ABILITY_HEADER_RE = /^STR\s+DEX\s+CON\s+INT\s+WIS\s+CHA$|^(?:MOD\s+SAVE\s*){2,3}$/i
+/** Ability names alone ("STR DEX CON", "WIS"): PDFs split the header row or set each ability over its score. */
+const ABILITY_NAMES_RE = /^(?:(?:STR|DEX|CON|INT|WIS|CHA)\s*)+$/
+/** A line of scores only ("22 (+6) 9 (-1) 20 (+5)", "8 (-1)"): the row under the header, often wrapped. */
+export const SCORE_ROW_RE = /^(?:\d{1,2}\s*\(\s*[+-]?\s?\d{1,2}\s*\)\s*)+$/
 const KEY: Record<string, AbilityKey> = { str: 'str', dex: 'dex', con: 'con', int: 'int', wis: 'wis', cha: 'cha' }
 const ORDER: AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha']
 const SMALL_WORDS = new Set(['of', 'the', 'and', 'in', 'a', 'an', 'to', 'with', 'on', 'or', 'from', 'for', 'at', 'by'])
@@ -70,11 +74,12 @@ function parseAbilities(text: string, stats: StatBlock): boolean {
   return found
 }
 
-function parseScoresRow(text: string, stats: StatBlock): boolean {
+/** Scores in a row, in STR…CHA order from `from` (a wrapped row continues where the last one stopped). Returns how many were read. */
+function parseScoresRow(text: string, stats: StatBlock, from = 0): number {
   const scores = [...text.matchAll(/(\d{1,2})\s*\(\s*[+-]?\s?\d{1,2}\s*\)/g)].map((m) => Number(m[1]))
-  if (scores.length < 6) return false
-  ORDER.forEach((k, i) => (stats.abilities[k] = scores[i]!))
-  return true
+  const keys = ORDER.slice(from, from + scores.length)
+  keys.forEach((k, i) => (stats.abilities[k] = scores[i]!))
+  return keys.length
 }
 
 function parseSaves(text: string, stats: StatBlock) {
@@ -110,6 +115,7 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
   let hasAc = false
   let hasHp = false
   let awaitingScores = false
+  let scoresRead = 0
   let current: StatEntry | null = null
   let prevText = ''
 
@@ -123,6 +129,8 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
     const text = cleanStatText(raw.text)
     // Empty lines and markdown table alignment rows ("|---|---|") carry nothing.
     if (!text || /^[-:\s]+$/.test(text)) continue
+    // "STR DEX CON INT WIS CHA 22 (+6) …" on one line: the scores after the names.
+    const scoreText = text.replace(/^(?:(?:STR|DEX|CON|INT|WIS|CHA)\s+)+(?=\d)/, '')
     const sec = SECTION_RE.exec(text)
     if (sec) {
       flush()
@@ -141,8 +149,16 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
     if (raw.level > 0 && i > 0 && (hasAc || !inHeader)) {
       // A heading inside a block (a bold "STR DEX CON…" row, a field label, a trait or action name on its own
       // line) belongs to it; the next creature (a size or AC line follows) or a styled heading ends it.
-      const own = ABILITY_HEADER_RE.test(text) || FIELD_RE.test(text) || AC_RE.test(text) || HP_RE.test(text)
-      if (!own && (startsBlock(lines, i) || raw.level <= 3 || text.length > 60 || !entryFollows(text, lines[i + 1]))) break
+      const own =
+        ABILITY_HEADER_RE.test(text) || ABILITY_NAMES_RE.test(text) || SCORE_ROW_RE.test(scoreText) ||
+        FIELD_RE.test(text) || AC_RE.test(text) || HP_RE.test(text)
+      // A big heading (level 1–3) stays in the block only with a clear sign: the block's "Actions" still to come,
+      // attack text under it, or a name written as one ("Shadow Step.", "Breath (Recharge 5-6)").
+      const entry =
+        raw.level <= 3
+          ? continuesBlock(lines, i) || /\.$|\((?:recharge|\d+\/day|costs?)/i.test(text) || (section !== 'traits' && ATTACK_TEXT.test(cleanStatText(lines[i + 1]?.text ?? '')))
+          : entryFollows(text, lines[i + 1])
+      if (!own && (startsBlock(lines, i) || text.length > 60 || !entry)) break
       if (!own) {
         flush()
         inHeader = false
@@ -176,14 +192,20 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
         stats.hpFormula = /\(([^)]*)\)/.exec(hp[2]!)?.[1]?.replace(/\s+/g, ' ').trim() ?? ''
         continue
       }
+      // A row of scores, or part of one: PDFs wrap the last score ("8 (-1)") or set each under its own name.
+      if (SCORE_ROW_RE.test(scoreText) && scoresRead < ORDER.length) {
+        scoresRead += parseScoresRow(scoreText, stats, scoresRead)
+        awaitingScores = false
+        continue
+      }
       if (awaitingScores) {
-        if (parseScoresRow(text, stats) || parseAbilities(text, stats)) {
+        if (parseAbilities(text, stats)) {
           awaitingScores = /\b(Str|Dex|Con)\b/i.test(text) && !/\b(Int|Wis|Cha)\b/i.test(text) // 2024 splits into two rows
           continue
         }
         awaitingScores = false
       }
-      if (ABILITY_HEADER_RE.test(text)) {
+      if (ABILITY_HEADER_RE.test(text) || ABILITY_NAMES_RE.test(text)) {
         awaitingScores = true
         continue
       }
@@ -194,7 +216,13 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
       const field = FIELD_RE.exec(text)
       if (field) {
         const key = field[1]!.toLowerCase()
-        const val = field[2]!.trim()
+        let val = field[2]!.trim()
+        // A label on its own line, its value on the next (a two-column layout in a PDF or table).
+        const nextText = cleanStatText(lines[i + 1]?.text ?? '')
+        if (!val && nextText && lines[i + 1]!.level === 0 && !FIELD_RE.test(nextText) && !AC_RE.test(nextText) && !HP_RE.test(nextText) && !SECTION_RE.test(nextText)) {
+          val = nextText
+          i++
+        }
         if (key === 'speed') stats.speed = val
         else if (key === 'saving throws' || key === 'saves') parseSaves(val, stats)
         else if (key === 'skills') stats.skills = val
@@ -252,6 +280,24 @@ const ENTRY_TEXT = /^(?:Melee|Ranged|Hit:|Strength|Dexterity|Constitution|Intell
 function entryFollows(name: string, next: TextLine | undefined): boolean {
   if (/\((?:recharge|\d+\/day|costs?)/i.test(name)) return true
   return !!next && next.level === 0 && ENTRY_TEXT.test(cleanStatText(next.text))
+}
+
+const ATTACK_TEXT = /^(?:Melee|Ranged)\b|\b(?:to hit|Hit:|saving throw|DC \d)/i
+
+/**
+ * True when the block's own sections ("Actions", "Reactions") come after line i, before another creature (a size or
+ * AC line), a higher heading or a long heading: the heading at i is then a trait name inside the block.
+ */
+function continuesBlock(lines: TextLine[], i: number): boolean {
+  const level = lines[i]!.level
+  for (let k = i + 1; k < Math.min(lines.length, i + 40); k++) {
+    const l = lines[k]!
+    const t = cleanStatText(l.text)
+    if (SECTION_RE.test(t)) return true
+    if (AC_RE.test(t) || SIZE_RE.test(t)) return false
+    if (l.level > 0 && (l.level < level || t.length > 60)) return false
+  }
+  return false
 }
 
 /** Lines after an AC line where HP may follow (the 2024 layout puts Initiative between them; some books add Saving Throws). */
