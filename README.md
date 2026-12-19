@@ -71,12 +71,14 @@ node node_modules/electron/install.js
   - NPCs and roleplay notes
   - 2014 and 2024 stat blocks (also Homebrewery markdown); in a 3.5e campaign, encounters in text are matched against the SRD 3.5
   - quests with stages, rewards and XP
-  - locations, factions, lore, shops with price lists, magic items
+  - locations (with kind, population and ruler), factions (leader, headquarters, goals), lore, shops with price lists, magic items (type, rarity, attunement)
   - random tables
   - encounters in adventure text ("4 goblins and a bugbear"), with stat blocks from your world or the SRD
   - lore reactions (with *Analyze with Claude*, or a `## Reactions` list in a markdown note: `- Hostile to Paladins: refuses to speak with them (DC 15 Persuasion)`)
   - house rules: a rules document becomes your house rules (languages and enchantment tables, numbers such as a save DC or a temp HP cap, renamed terms), and so do *House Rules* sections in other documents and rules notes in a notes folder. A rule your world already has is updated instead of added twice.
   - species adjustments: `.overlay.json` files, alone or in a folder, and the `overlays` section of a bundle. One with the same id as an adjustment your world has replaces it, and the characters using it keep their state.
+
+  Group headings such as *Locations*, *Magic Items*, *Bestiary* or *People* tell it what the entries under them are, detail headings (*History*, *Population*) stay inside their entry, and `Label: value` lines (*Population: 2,400*, *Leader: …*) fill the entry's fields. Headings can come from Word styles, a bigger or bold font, or markdown (`#`, `**bold**`, `| STR | DEX |` tables) typed into Word or a text file.
 
   It also reads **Obsidian vaults and markdown notes folders** (each note becomes a page, NPC or quest and `[[links]]` keep working), **D&D Beyond PDF character sheets** (form fields with their spells, offline), **monster files** from 5etools, Foundry VTT and Improved Initiative, and **images** (as maps or handouts).
 

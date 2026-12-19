@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { FolderFile, FolderFileType, FolderSkip, ImportFile } from '../../preload/types'
 import { BUNDLE_EXTENSION, MAX_BUNDLE_IMAGE_BYTES, normalizeBundle, type DocBlock } from '../../shared/importBundle'
+import { markdownToDocBlocks } from '../../shared/docText'
 import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
 import { OVERLAY_SCHEMA, isOverlayPack } from '../../shared/speciesOverlay'
 import { extractDocx } from './docxText'
@@ -17,26 +18,9 @@ export const DOCUMENT_EXTENSIONS = ['json', 'pdf', 'docx', 'txt', 'md', 'markdow
 export const IMAGE_IMPORT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
 export const IMPORT_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_IMPORT_EXTENSIONS]
 
-/** Plain text / markdown: paragraphs by blank lines, `#` headings. */
+/** Plain text / markdown: paragraphs by blank lines, `#` headings, emphasis and table markup stripped. */
 export function textToBlocks(text: string): DocBlock[] {
-  return text
-    .replace(/\r\n?/g, '\n')
-    .split(/\n\s*\n/)
-    .flatMap((para): DocBlock[] => {
-      const lines = para.split('\n').filter((l) => l.trim())
-      const out: DocBlock[] = []
-      let body: string[] = []
-      for (const l of lines) {
-        const h = /^(#{1,6})\s+(.+)$/.exec(l.trim())
-        if (h) {
-          if (body.length) out.push({ text: body.join('\n'), level: 0 })
-          body = []
-          out.push({ text: h[2]!.trim(), level: h[1]!.length })
-        } else body.push(l.trim())
-      }
-      if (body.length) out.push({ text: body.join('\n'), level: 0 })
-      return out
-    })
+  return markdownToDocBlocks(text)
 }
 
 const mb = (n: number) => `${Math.round(n / (1024 * 1024))} MB`

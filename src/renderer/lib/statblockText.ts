@@ -11,16 +11,24 @@ export interface TextLine {
 }
 
 const SIZE_RE = /^(Tiny|Small|Medium|Large|Huge|Gargantuan)(?:\s+or\s+\w+)?\s+(.+?)(?:,\s*(.+))?$/i
-export const AC_RE = /^(?:Armor Class|AC)\s+(\d{1,2})\b(.*)$/i
-const HP_RE = /^(?:Hit Points|HP)\s+(\d{1,4})\b(.*)$/i
+export const AC_RE = /^(?:Armou?r Class|AC)\s*[:=]?\s*(\d{1,2})\b(.*)$/i
+const HP_RE = /^(?:Hit Points|HP)\s*[:=]?\s*(\d{1,4})\b(.*)$/i
+const FIELD_RE = /^(Speed|Saving Throws|Saves|Skills|Damage Vulnerabilities|Vulnerabilities|Damage Resistances|Resistances|Damage Immunities|Immunities|Condition Immunities|Senses|Languages|Challenge|CR|Proficiency Bonus|Gear|Initiative)\b\s*[:=]?\s*(.*)$/i
 const SECTION_RE = /^(Traits|Actions|Bonus Actions|Reactions|Legendary Actions|Lair Actions|Mythic Actions|Regional Effects)$/i
 const ABILITY_HEADER_RE = /^STR\s+DEX\s+CON\s+INT\s+WIS\s+CHA$|^(?:MOD\s+SAVE\s*){2,3}$/i
 const KEY: Record<string, AbilityKey> = { str: 'str', dex: 'dex', con: 'con', int: 'int', wis: 'wis', cha: 'cha' }
 const ORDER: AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha']
 const SMALL_WORDS = new Set(['of', 'the', 'and', 'in', 'a', 'an', 'to', 'with', 'on', 'or', 'from', 'for', 'at', 'by'])
 
-/** Unicode minus / dashes → ASCII so numbers parse. */
-export const cleanStatText = (s: string) => s.replace(/[−–—]/g, '-').replace(/ /g, ' ').replace(/\s+/g, ' ').trim()
+/** Unicode minus / dashes → ASCII so numbers parse; table cell bars (`Armor Class | 15`, Word or markdown tables) become spaces. */
+export const cleanStatText = (s: string) =>
+  s
+    .replace(/[−–—]/g, '-')
+    .replace(/ /g, ' ')
+    .replace(/\s*\|\s*/g, ' ')
+    .replace(/\*+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 const sign = (s: string) => Number(s.replace(/\s/g, ''))
 const mod = (score: number) => Math.floor((score - 10) / 2)
@@ -113,7 +121,8 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
   for (; i < lines.length; i++) {
     const raw = lines[i]!
     const text = cleanStatText(raw.text)
-    if (!text) continue
+    // Empty lines and markdown table alignment rows ("|---|---|") carry nothing.
+    if (!text || /^[-:\s]+$/.test(text)) continue
     const sec = SECTION_RE.exec(text)
     if (sec) {
       flush()
@@ -129,7 +138,19 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
       prevText = text
       continue
     }
-    if (raw.level > 0 && i > 0 && (hasAc || !inHeader)) break // the next creature or section of the book
+    if (raw.level > 0 && i > 0 && (hasAc || !inHeader)) {
+      // A heading inside a block (a bold "STR DEX CON…" row, a field label, a trait or action name on its own
+      // line) belongs to it; the next creature (a size or AC line follows) or a styled heading ends it.
+      const own = ABILITY_HEADER_RE.test(text) || FIELD_RE.test(text) || AC_RE.test(text) || HP_RE.test(text)
+      if (!own && (startsBlock(lines, i) || raw.level <= 3 || text.length > 60 || !entryFollows(text, lines[i + 1]))) break
+      if (!own) {
+        flush()
+        inHeader = false
+        current = { name: text.replace(/[.:]\s*$/, ''), desc: '' }
+        prevText = text
+        continue
+      }
+    }
     if (hasAc && hasHp && AC_RE.test(text) && !inHeader) break // a following stat block without a heading
 
     if (inHeader) {
@@ -170,12 +191,12 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
         awaitingScores = /\b(Str|Dex|Con)\s+\d/i.test(text) && !/\bCha\s+\d/i.test(text)
         continue
       }
-      const field = /^(Speed|Saving Throws|Skills|Damage Vulnerabilities|Vulnerabilities|Damage Resistances|Resistances|Damage Immunities|Immunities|Condition Immunities|Senses|Languages|Challenge|CR|Proficiency Bonus|Gear|Initiative)\b\s*(.*)$/i.exec(text)
+      const field = FIELD_RE.exec(text)
       if (field) {
         const key = field[1]!.toLowerCase()
         const val = field[2]!.trim()
         if (key === 'speed') stats.speed = val
-        else if (key === 'saving throws') parseSaves(val, stats)
+        else if (key === 'saving throws' || key === 'saves') parseSaves(val, stats)
         else if (key === 'skills') stats.skills = val
         else if (key.includes('vulnerabilities')) stats.vulnerabilities = val
         else if (key.includes('resistances')) stats.resistances = val
@@ -226,13 +247,31 @@ export function parseStatBlock(lines: TextLine[]): ParsedStatBlock | null {
   return { name, stats, length: i }
 }
 
+/** A trait or action name on its own line: its text follows ("Melee Weapon Attack…", "The hag can…", a DC or damage). */
+const ENTRY_TEXT = /^(?:Melee|Ranged|Hit:|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma|Each|While|If|When|As (?:a|an) (?:bonus )?action)\b|\b(?:to hit|damage|saving throw|DC \d|reach \d|range \d|\/day|recharges?|regains?|advantage|disadvantage|spell ?casting|innate)\b|^(?:The|This|It|Its|Each)\s+(?:\w+\s+){0,3}(?:can|has|is|makes|gains|regains|deals|takes|attacks|uses|casts|exhales|emits|breathes|moves|becomes|ignores|knows)\b/i
+function entryFollows(name: string, next: TextLine | undefined): boolean {
+  if (/\((?:recharge|\d+\/day|costs?)/i.test(name)) return true
+  return !!next && next.level === 0 && ENTRY_TEXT.test(cleanStatText(next.text))
+}
+
+/** Lines after an AC line where HP may follow (the 2024 layout puts Initiative between them; some books add Saving Throws). */
+const HP_WINDOW = 6
+
+/** True when a stat block starts at line i: a size or AC line within the next few lines. */
+function startsBlock(lines: TextLine[], i: number): boolean {
+  return lines.slice(i + 1, i + 4).some((l) => {
+    const t = cleanStatText(l.text)
+    return SIZE_RE.test(t) || AC_RE.test(t)
+  })
+}
+
 /** Index of each stat block's first line (its name) in a line list. */
 export function findStatBlockStarts(lines: TextLine[]): number[] {
   const starts: number[] = []
   for (let i = 0; i < lines.length; i++) {
     if (!AC_RE.test(cleanStatText(lines[i]!.text))) continue
     // Need HP within the next few lines to be sure.
-    if (!lines.slice(i + 1, i + 4).some((l) => HP_RE.test(cleanStatText(l.text)))) continue
+    if (!lines.slice(i + 1, i + 1 + HP_WINDOW).some((l) => HP_RE.test(cleanStatText(l.text)))) continue
     let s = i
     if (s > 0 && isSizeLine(lines[s - 1]!.text)) s--
     // The name: a heading, or a short line that isn't the end of a sentence.

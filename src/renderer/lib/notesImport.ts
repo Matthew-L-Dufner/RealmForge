@@ -12,7 +12,10 @@
  * rules note) become homebrew library pages, their fields from front matter and those lines.
  */
 import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
+import { markdownToDocBlocks } from '@shared/docText'
+import { analyzeDocument } from './docAnalyzer'
 import { recognizeHomebrew } from './homebrewImport'
+import { kindOfWord, type NoteKind } from './kindWords'
 import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
 import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 
@@ -22,33 +25,7 @@ export interface NoteFile {
   text: string
 }
 
-type HomebrewKind = 'spell' | 'class' | 'subclass' | 'species' | 'feat'
-type NoteKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'rules' | HomebrewKind
-
 const HOMEBREW_KINDS: readonly NoteKind[] = ['spell', 'class', 'subclass', 'species', 'feat']
-
-const KIND_WORDS: [RegExp, NoteKind][] = [
-  [/^(npcs?|characters?|people|persons?|cast|nonplayer.*|non-player.*)$/, 'npc'],
-  [/^(monsters?|bestiary|creatures?|enemies|foes|stat ?blocks?)$/, 'monster'],
-  [/^(quests?|adventures?|missions?|hooks?|plot ?hooks?|jobs?)$/, 'quest'],
-  [/^(locations?|places?|regions?|settlements?|cities|city|towns?|villages?|dungeons?|geography|map ?notes?|areas?|realms?)$/, 'location'],
-  [/^(factions?|organi[sz]ations?|guilds?|groups?|religions?|deities|gods|churches|cults?|houses?)$/, 'faction'],
-  [/^(shops?|stores?|merchants?|markets?|taverns?|inns?)$/, 'shop'],
-  [/^(items?|magic ?items?|artifacts?|artefacts?|treasures?|equipment|loot|gear|weapons?|armou?r)$/, 'item'],
-  [/^(lore|history|notes?|sessions?|session ?notes?|journal|timeline|events?|legends?|myths?|world)$/, 'lore'],
-  [/^((?:homebrew |custom )?(?:spells?|spellbook|cantrips?))$/, 'spell'],
-  [/^((?:homebrew |custom )?(?:subclass(?:es)?|archetypes?))$/, 'subclass'],
-  [/^((?:homebrew |custom )?(?:class(?:es)?))$/, 'class'],
-  [/^((?:homebrew |custom )?(?:species|races?|ancestr(?:y|ies)|lineages?|heritages?|peoples))$/, 'species'],
-  [/^((?:homebrew |custom )?(?:feats?))$/, 'feat'],
-  [/^(rules?|house ?rules?|homebrew( rules?)?|mechanics|variant rules?|table rules?|custom rules?)$/, 'rules']
-]
-
-function kindOfWord(word: string): NoteKind | null {
-  const w = word.toLowerCase().replace(/^#/, '').replace(/[_-]+/g, ' ').replace(/^\d+[\s.)-]*/, '').trim()
-  for (const [re, kind] of KIND_WORDS) if (re.test(w)) return kind
-  return null
-}
 
 /** Simple YAML front matter: `key: value`, `key: [a, b]` and `key:` followed by `- item` lines. */
 export function parseFrontMatter(text: string): { data: Record<string, string | string[]>; body: string } {
@@ -120,6 +97,36 @@ export function obsidianToMarkdown(md: string): string {
 
 const title = (path: string) => path.split('/').pop()!.replace(/\.(md|markdown)$/i, '').trim()
 
+type Read = { kind: NoteKind; fields: Record<string, string> } | { document: ImportBundle }
+
+/**
+ * A note with no type of its own (no front matter type, tag or typed folder) read like a document:
+ * the kind and detail fields of the entry it describes (an item's type line, a stat block, "Population:
+ * 2,400"…), or, when the note holds several entries (a whole campaign document saved as markdown),
+ * all of them.
+ */
+function readUntypedNote(t: string, content: string): Read | null {
+  const result = analyzeDocument(markdownToDocBlocks(`# ${t}\n\n${content}`), t, { entryTitle: true })
+  const b = result.bundle
+  const entries: { name: string; kind: NoteKind; fields: Record<string, string> }[] = [
+    ...b.wiki.map((w) => ({ name: w.title, kind: w.type as NoteKind, fields: (w.fields ?? {}) as Record<string, string> })),
+    ...b.creatures.map((c) => ({ name: c.name, kind: c.kind as NoteKind, fields: {} })),
+    ...b.quests.map((q) => ({ name: q.title, kind: 'quest' as NoteKind, fields: {} }))
+  ]
+  const same = (a: string, b2: string) => a.trim().toLowerCase() === b2.trim().toLowerCase()
+  const own = entries.find((e) => same(e.name, t))
+  const weak = (e: (typeof entries)[number]) => e.kind === 'lore' && result.notes.find((n) => same(n.name, e.name))?.confidence === 'low'
+  // Several entries and nothing that is the note's own (or only an introduction): a document of entries.
+  // A note that describes one place with a few sub-headings stays one note.
+  const others = entries.length - (own ? 1 : 0)
+  // Read again as a document of its own, so its first heading can be the document's title.
+  if ((!own || weak(own)) && others + b.tables.length >= 2) return { document: analyzeDocument(markdownToDocBlocks(content), t).bundle }
+  const hit = own ?? (entries.length === 1 ? entries[0]! : null)
+  // A guess with nothing behind it stays a lore page, as before.
+  if (!hit || weak(hit)) return null
+  return { kind: hit.kind, fields: hit.fields }
+}
+
 export interface NotesResult {
   bundle: ImportBundle
   warnings: string[]
@@ -148,13 +155,21 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
     const { data, body } = parseFrontMatter(n.text.replace(/^﻿/, ''))
     const tags = list(data.tags ?? data.tag)
     const dirs = n.path.split('/').slice(0, -1)
-    const kind =
+    const typed =
       kindOfWord(String(data.type ?? data.category ?? data.kind ?? '')) ??
       tags.map((tg) => kindOfWord(tg.split('/').pop()!)).find(Boolean) ??
       [...dirs].reverse().map(kindOfWord).find(Boolean) ??
-      'lore'
+      null
     // A leading "# Title" repeats the note's name.
     const content = obsidianToMarkdown(body).replace(new RegExp(`^#\\s+${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\n|$)`, 'i'), '').trim()
+    // Untyped notes are read for what they describe instead of all becoming lore.
+    const read = typed ? null : readUntypedNote(t, content)
+    if (read && 'document' in read) {
+      for (const key of ['wiki', 'creatures', 'quests', 'tables', 'reactions', 'houseRules'] as const) (raw[key] ??= []).push(...(read.document[key] as unknown[]))
+      continue
+    }
+    const kind: NoteKind = typed ?? read?.kind ?? 'lore'
+    const readFields = read && !('document' in read) ? read.fields : {}
     // The note's own parent: a folder note of its folder (or of the folder above, for folder notes).
     const dir = dirs.join('/')
     let parent: string | null = folderNote(dir)
@@ -219,7 +234,7 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
         notes: content
       })
     } else {
-      raw.wiki!.push({ title: t, type: kind, parent, tags, content })
+      raw.wiki!.push({ ...(Object.keys(readFields).length ? { fields: readFields } : {}), title: t, type: kind, parent, tags, content })
     }
   }
 
