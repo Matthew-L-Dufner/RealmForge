@@ -165,6 +165,23 @@ describe('calendar files', () => {
     expect(r.warnings.join(' ')).toMatch(/1 event/)
   })
 
+  it('turns HTML event descriptions into plain text', () => {
+    const fc = (description: string) => ({
+      static_data: {
+        year_data: { global_week: ['A', 'B'], timespans: [{ name: 'Wavecrest', length: 20 }] },
+        event_data: { events: [{ name: 'Tide Feast', description, data: { date: [1, 0, 4], conditions: [] } }] }
+      },
+      dynamic_data: { year: 1, timespan: 0, day: 1 }
+    })
+    const notes = (description: string) => readCalendar(fc(description))!.events[0]!.notes
+    expect(notes('<p>Boats &amp; nets</p><p>Line two<br>three</p>')).toBe('Boats & nets\nLine two\nthree')
+    // Nested tags leave no tag behind, and stray brackets go.
+    expect(notes('<<b>script>alert(1)<</b>/script>')).toBe('alert(1)')
+    expect(notes('x <<b>y')).toBe('x y')
+    // Entities are decoded once: "&amp;lt;" is the text "&lt;", not "<".
+    expect(notes('a &amp;lt; b &lt; c &quot;d&quot; &#39;e&#39;&nbsp;f')).toBe('a &lt; b < c "d" \'e\' f')
+  })
+
   it('reads intercalary leap days as a festival day that comes only in leap years', () => {
     const raw = {
       static_data: {

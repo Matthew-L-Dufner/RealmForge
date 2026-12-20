@@ -48,18 +48,24 @@ const int = (v: unknown, fallback: number): number => {
   return Number.isFinite(n) ? Math.round(n) : fallback
 }
 const truthy = (v: unknown) => v === true || v === 1 || (typeof v === 'string' && /^(?:true|yes|y|1|on)$/i.test(v.trim()))
-const stripHtml = (s: string) =>
-  s
-    .replace(/<br\s*\/?>|<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
+/**
+ * An event description written in HTML → plain text: tags are removed until none are left ("<<b>script>"
+ * leaves no "<script" behind), stray angle brackets go, then entities are decoded in one pass (so "&amp;lt;"
+ * stays "&lt;").
+ */
+function stripHtml(s: string): string {
+  let out = s.replace(/<br\s*\/?>|<\/p>/gi, '\n')
+  for (let prev = ''; prev !== out; ) {
+    prev = out
+    out = out.replace(/<[^<>]*>/g, '')
+  }
+  return out
+    .replace(/[<>]/g, '')
+    .replace(/&(nbsp|amp|lt|gt|quot|#39);/g, (_, e: string) => ENTITIES[e] ?? '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
 
 /* --------------------------------- detection -------------------------------- */
 
