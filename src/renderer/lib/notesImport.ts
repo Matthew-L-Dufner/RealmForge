@@ -15,7 +15,7 @@ import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } 
 import { markdownToDocBlocks } from '@shared/docText'
 import { analyzeDocument } from './docAnalyzer'
 import { recognizeHomebrew } from './homebrewImport'
-import { kindOfWord, type NoteKind } from './kindWords'
+import { fieldsOfWord, kindOfWord, type NoteKind } from './kindWords'
 import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
 import { calendarFromBlocks } from './calendarText'
 import type { BundleCalendar } from '@shared/calendarImport'
@@ -252,7 +252,14 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
         notes: content
       })
     } else {
-      raw.wiki!.push({ ...(Object.keys(readFields).length ? { fields: readFields } : {}), title: t, type: kind, parent, tags, content })
+      // "Religions/", "Cities/", #guild: the folder or tag that names the kind can say which kind of group or place too.
+      const words = [String(data.type ?? ''), String(data.kind ?? ''), String(data.category ?? ''), ...tags.map((tg) => tg.split('/').pop()!), ...[...dirs].reverse()]
+      const wordFields = words.map((w) => fieldsOfWord(w, kind)).find((f) => Object.keys(f).length) ?? {}
+      const fields = { ...wordFields, ...readFields }
+      // Deities and groups take their front matter as fields ("domains: Life", "symbol: …"), except the words that named the type.
+      const meta: Record<string, unknown> = kind === 'deity' || kind === 'faction' ? { ...data } : {}
+      for (const k of ['type', 'kind', 'category']) if (typeof meta[k] === 'string' && kindOfWord(meta[k]) === kind) delete meta[k]
+      raw.wiki!.push({ ...meta, ...(Object.keys(fields).length ? { fields } : {}), title: t, type: kind, parent, tags, content })
     }
   }
 

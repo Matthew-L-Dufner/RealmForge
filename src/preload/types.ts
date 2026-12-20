@@ -144,7 +144,8 @@ export interface IpcContract {
   /** Optional Claude API analysis (opt-in, the DM's own key). */
   'ai:status': () => AiStatus
   'ai:setKey': (key: string | null) => AiStatus
-  'ai:analyze': (text: string, label: string) => AiAnalysis
+  /** `hint`: what the DM says the text holds (the import review's "What's in here?"). */
+  'ai:analyze': (text: string, label: string, hint?: string) => AiAnalysis
   'ai:cancel': () => void
 
   /** Creates a world folder and opens its World Hub. */
@@ -462,7 +463,7 @@ export interface RealmForgeApi {
   ai: {
     status(): Promise<AiStatus>
     setKey(key: string | null): Promise<AiStatus>
-    analyze(text: string, label: string): Promise<AiAnalysis>
+    analyze(text: string, label: string, hint?: string): Promise<AiAnalysis>
     cancel(): Promise<void>
   }
   world: {

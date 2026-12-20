@@ -350,6 +350,23 @@ function num(v: unknown, fallback: number): number {
 function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === 'boolean' ? v : fallback
 }
+/** Other words bundles use for a wiki page's type. */
+const WIKI_TYPE_ALIASES: Record<string, WikiType> = {
+  god: 'deity', goddess: 'deity', deities: 'deity', gods: 'deity', divinity: 'deity', 'patron deity': 'deity',
+  group: 'faction', organization: 'faction', organisation: 'faction', guild: 'faction', religion: 'faction', church: 'faction', order: 'faction',
+  place: 'location', region: 'location', city: 'location', town: 'location', village: 'location', dungeon: 'location',
+  'magic item': 'item', 'magic-item': 'item', race: 'species', history: 'lore', legend: 'lore'
+}
+/** The field a type alias also names ("guild" → a faction of kind Guild, "city" → a location of kind City). */
+const TYPE_ALIAS_FIELDS: Record<string, Record<string, string>> = {
+  guild: { kind: 'Guild' }, religion: { kind: 'Religious organization' }, church: { kind: 'Religious organization' },
+  region: { kind: 'Region' }, city: { kind: 'City' }, town: { kind: 'Town' }, village: { kind: 'Village' }, dungeon: { kind: 'Dungeon' },
+  history: { category: 'History' }, legend: { category: 'Legend' }
+}
+
+/** `map[key]` for the map's own keys only ("constructor" is not a type word). */
+const ownValue = <T>(map: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined)
+
 function oneOf<T extends string>(v: unknown, options: readonly T[], fallback: T): T {
   const s = str(v).toLowerCase().replace(/[\s_]+/g, '-')
   return (options as readonly string[]).includes(s) ? (s as T) : fallback
@@ -526,6 +543,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     ...arr(raw.locations).map((x) => (isObj(x) ? { type: 'location', ...x } : x)),
     ...arr(raw.factions).map((x) => (isObj(x) ? { type: 'faction', ...x } : x)),
     ...arr(raw.lore).map((x) => (isObj(x) ? { type: 'lore', ...x } : x)),
+    ...[...arr(raw.deities), ...arr(raw.gods)].map((x) => (isObj(x) ? { ...x, type: 'deity' } : x)),
     ...arr(raw.shops).map((x) => (isObj(x) ? { type: 'shop', ...x } : x)),
     ...arr(raw.items).map((x) => (isObj(x) ? { type: 'item', ...x } : x)),
     // Homebrew library entries (the entry's own `type` is a field of species, see homebrewFieldsFrom).
@@ -544,12 +562,13 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     }
     const fields: Record<string, string> = {}
     if (isObj(w.fields)) for (const [k, val] of Object.entries(w.fields)) if (str(val)) fields[k.slice(0, 40)] = str(val, 400)
-    const type = oneOf(w.type, WIKI_TYPES, 'lore')
+    const typeWord = str(w.type).toLowerCase()
+    const type = oneOf(ownValue(WIKI_TYPE_ALIASES, typeWord) ?? w.type, WIKI_TYPES, 'lore')
     bundle.wiki.push({
       title,
       type,
       parent: nameOrNull(w.parent),
-      fields: homebrewFieldsFrom(type, w, fields),
+      fields: { ...ownValue(TYPE_ALIAS_FIELDS, typeWord), ...homebrewFieldsFrom(type, w, fields) },
       tags: strList(w.tags),
       content: longText(w.content ?? w.notes ?? w.description),
       inventory: arr(w.inventory)

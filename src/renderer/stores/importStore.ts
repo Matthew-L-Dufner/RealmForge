@@ -6,6 +6,7 @@ import { characterFromFormFields } from '../lib/characterSheet'
 import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
 import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
+import { claudeHint, contentChoice, nextChoices, withChoices } from '../lib/contentChoice'
 import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
@@ -45,6 +46,8 @@ interface ImportState {
   /** "Analyze with Claude" waits for the DM to confirm what it sends (folder imports). */
   claudeAsk: boolean
   aiStatus: AiStatus | null
+  /** "What's in here?": the kind the DM chose per scope (`all`, `dir:<folder>` or a file); "" = Mixed. */
+  contentChoices: Record<string, string>
   result: BundleApplyResult | null
   error: string | null
 
@@ -59,6 +62,8 @@ interface ImportState {
   askClaude(ask: boolean): void
   update(uid: string, patch: Partial<Pick<ReviewItem, 'kind' | 'name' | 'include' | 'text'>>): void
   setAll(include: boolean, filter?: (it: ReviewItem) => boolean): void
+  /** "What's in here?": every entry in `scope` takes the choice (`""` = Mixed, the analysis decides). */
+  chooseContent(scope: string, id: string): void
   select(uid: string | null): void
   refreshAiStatus(): Promise<void>
   analyzeWithClaude(): Promise<void>
@@ -131,6 +136,7 @@ const INITIAL = {
   folderDocs: null,
   reading: null,
   claudeAsk: false,
+  contentChoices: {} as Record<string, string>,
   result: null,
   error: null
 }
@@ -336,6 +342,11 @@ export const useImport = create<ImportState>((set, get) => {
 
     update: (uid, patch) => set((s) => ({ items: s.items.map((it) => (it.uid === uid ? { ...it, ...patch } : it)) })),
     setAll: (include, filter) => set((s) => ({ items: s.items.map((it) => (!filter || filter(it) ? { ...it, include } : it)) })),
+    chooseContent: (scope, id) =>
+      set((s) => {
+        const contentChoices = nextChoices(s.contentChoices, scope, id)
+        return { contentChoices, items: withChoices(s.items, contentChoices) }
+      }),
     select: (uid) => set({ selected: uid }),
 
     refreshAiStatus: async () => {
@@ -362,7 +373,8 @@ export const useImport = create<ImportState>((set, get) => {
         for (let i = 0; i < parts.length; i++) {
           set({ ai: { running: true, part: i + 1, total: parts.length } })
           const label = parts.length > 1 ? `${fileName} (part ${i + 1} of ${parts.length})` : fileName
-          const res = await window.api.ai.analyze(parts[i]!, label)
+          const choice = contentChoice(get().contentChoices.all ?? '')
+          const res = await window.api.ai.analyze(parts[i]!, label, choice ? claudeHint(choice) : undefined)
           bundles.push(res.bundle)
           allWarnings.push(...res.warnings)
         }
@@ -384,6 +396,7 @@ export const useImport = create<ImportState>((set, get) => {
           next = combineParts([{ file: 'Folder', items: base }, { file: `Claude (${folderDocs.length} document${folderDocs.length === 1 ? '' : 's'})`, items: next, fromDocument: true }])
           kept = get().offline?.warnings ?? warnings
         }
+        next = withChoices(next, get().contentChoices)
         set({
           items: next,
           selected: next[0]?.uid ?? null,

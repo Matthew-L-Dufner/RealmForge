@@ -17,6 +17,12 @@ export type HomebrewType = (typeof HOMEBREW_TYPES)[number]
 export const isHomebrewType = (t: WikiType): t is HomebrewType => (HOMEBREW_TYPES as readonly WikiType[]).includes(t)
 
 /** The structured fields of each homebrew type (`data.fields` keys; labels are in `renderer/lib/wiki.ts`). */
+/** World entries whose fields a bundle may also write on the entry itself (`"domains": "Life"`). */
+const WORLD_FIELD_KEYS: Partial<Record<WikiType, readonly string[]>> = {
+  deity: ['epithet', 'rank', 'alignment', 'domains', 'symbol', 'pantheon', 'realm', 'worshippers'],
+  faction: ['kind']
+}
+
 export const HOMEBREW_FIELD_KEYS: Record<Exclude<HomebrewType, 'item'>, readonly string[]> = {
   spell: ['level', 'school', 'castingTime', 'range', 'components', 'duration', 'concentration', 'ritual', 'classes', 'damage', 'save'],
   class: ['hitDie', 'caster', 'spellAbility', 'primaryAbility', 'saves', 'armor', 'weapons', 'skills'],
@@ -45,7 +51,19 @@ const FIELD_ALIASES: Record<string, string> = {
   damageTypes: 'damage',
   damage_types: 'damage',
   creature_type: 'creatureType',
-  prerequisites: 'prerequisite'
+  prerequisites: 'prerequisite',
+  epithets: 'epithet',
+  holySymbol: 'symbol',
+  holy_symbol: 'symbol',
+  portfolio: 'domains',
+  domain: 'domains',
+  plane: 'realm',
+  home: 'realm',
+  followers: 'worshippers',
+  worshipers: 'worshippers',
+  factionKind: 'kind',
+  groupType: 'kind',
+  organizationType: 'kind'
 }
 
 /** A field name without case, spaces, underscores or hyphens ("Casting Time", "casting_time" → "castingtime"). */
@@ -57,8 +75,8 @@ const fieldKey = (k: string) => k.toLowerCase().replace(/[\s_-]+/g, '')
  * Names are matched without case, spaces, underscores or hyphens; other fields are kept as they are.
  */
 export function homebrewFieldsFrom(type: WikiType, entry: Record<string, unknown>, fields: Record<string, string>): Record<string, string> {
-  if (!(type in HOMEBREW_FIELD_KEYS)) return fields
-  const keys = HOMEBREW_FIELD_KEYS[type as keyof typeof HOMEBREW_FIELD_KEYS]
+  const keys = type in HOMEBREW_FIELD_KEYS ? HOMEBREW_FIELD_KEYS[type as keyof typeof HOMEBREW_FIELD_KEYS] : WORLD_FIELD_KEYS[type]
+  if (!keys) return fields
   const known = new Map<string, string>([...Object.entries(FIELD_ALIASES).map(([a, k]) => [fieldKey(a), k] as const), ...keys.map((k) => [fieldKey(k), k] as const)])
   const canonical = (raw: string) => {
     const k = known.get(fieldKey(raw))

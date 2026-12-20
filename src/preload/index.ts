@@ -33,7 +33,7 @@ const api: RealmForgeApi = {
   ai: {
     status: () => invoke('ai:status'),
     setKey: (key) => invoke('ai:setKey', key),
-    analyze: (text, label) => invoke('ai:analyze', text, label),
+    analyze: (text, label, hint) => invoke('ai:analyze', text, label, hint),
     cancel: () => invoke('ai:cancel')
   },
   world: {

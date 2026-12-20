@@ -121,14 +121,14 @@ export function registerImportIpc(ctx: MainContext): void {
     return status()
   })
 
-  handle('ai:analyze', async (_e, text, label) => {
+  handle('ai:analyze', async (_e, text, label, hint) => {
     const key = secrets.get()
     if (!key) throw new Error('Add your Claude API key in Settings › AI import first.')
     inFlight?.abort()
     const ctrl = new AbortController()
     inFlight = ctrl
     try {
-      return await analyzeWithClaude(key, String(text), String(label).slice(0, 200), ctrl.signal)
+      return await analyzeWithClaude(key, String(text), String(label).slice(0, 200), ctrl.signal, typeof hint === 'string' ? hint.slice(0, 500) : '')
     } catch (err) {
       throw new Error(describeApiError(err))
     } finally {

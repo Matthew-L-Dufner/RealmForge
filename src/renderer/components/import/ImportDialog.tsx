@@ -16,6 +16,7 @@ import {
   Gavel,
   Gem,
   Landmark,
+  Layers,
   Loader2,
   Map as MapIcon,
   Save,
@@ -35,7 +36,8 @@ import { BUNDLE_EXTENSION, type BundleApplyResult } from '@shared/importBundle'
 import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
 import { CATEGORY_LABELS } from '../../lib/speciesOverlays'
 import { approxTokens } from '../../lib/folderImport'
-import { kindOptions, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, type ReviewItem, type ReviewKind } from '../../lib/importReview'
+import { kindOptions, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, rowFields, type ReviewItem, type ReviewKind } from '../../lib/importReview'
+import { choiceReach, CONTENT_CHOICE_GROUPS, contentChoice, inScope, scopeFolders } from '../../lib/contentChoice'
 import { cn } from '../../lib/utils'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
 import { CLAUDE_PART_CHARS, useImport } from '../../stores/importStore'
@@ -51,6 +53,7 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   location: Castle,
   faction: Landmark,
   lore: BookMarked,
+  deity: WIKI_META.deity.icon,
   shop: Store,
   item: Gem,
   spell: WIKI_META.spell.icon,
@@ -254,11 +257,12 @@ function ReviewStage() {
   const [kindFilter, setKindFilter] = useState<ReviewKind | 'all'>('all')
   const [chosenFile, setFileFilter] = useState<string>('all')
   const files = useMemo(() => [...new Set(s.items.map((it) => it.file).filter((f): f is string => !!f))], [s.items])
+  const folders = useMemo(() => scopeFolders(files), [files])
   // After "Analyze with Claude" a document's file can disappear from the list.
-  const fileFilter = files.includes(chosenFile) ? chosenFile : 'all'
-  const inFile = (it: ReviewItem) => fileFilter === 'all' || it.file === fileFilter
+  const fileFilter = files.includes(chosenFile) || (chosenFile.startsWith('dir:') && folders.includes(chosenFile.slice(4))) ? chosenFile : 'all'
+  const inFile = (it: ReviewItem) => inScope(fileFilter, it)
   const groups = useMemo(
-    () => REVIEW_KINDS.map((k) => ({ kind: k, items: s.items.filter((it) => it.kind === k && (fileFilter === 'all' || it.file === fileFilter)) })).filter((g) => g.items.length > 0),
+    () => REVIEW_KINDS.map((k) => ({ kind: k, items: s.items.filter((it) => it.kind === k && inScope(fileFilter, it)) })).filter((g) => g.items.length > 0),
     [s.items, fileFilter]
   )
   const shown = kindFilter === 'all' ? groups : groups.filter((g) => g.kind === kindFilter)
@@ -324,6 +328,7 @@ function ReviewStage() {
       <div className="flex min-h-0 flex-1">
         {/* List */}
         <div className="flex w-[46%] min-w-0 flex-col border-r border-border">
+          <ContentPicker scope={fileFilter} />
           <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs">
             <NativeSelect value={kindFilter} onChange={(e) => setKindFilter(e.target.value as ReviewKind | 'all')} className="h-7 w-auto text-xs" aria-label="Show">
               <option value="all">All kinds ({s.items.length})</option>
@@ -336,11 +341,22 @@ function ReviewStage() {
             {files.length > 1 && (
               <NativeSelect value={fileFilter} onChange={(e) => setFileFilter(e.target.value)} className="h-7 w-auto min-w-0 max-w-48 text-xs" aria-label="File">
                 <option value="all">All files ({files.length})</option>
-                {files.map((f) => (
-                  <option key={f} value={f}>
-                    {f} ({s.items.filter((it) => it.file === f).length})
-                  </option>
-                ))}
+                {folders.length > 0 && (
+                  <optgroup label="Folders">
+                    {folders.map((d) => (
+                      <option key={d} value={`dir:${d}`}>
+                        {d}/ ({s.items.filter((it) => inScope(`dir:${d}`, it)).length})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Files">
+                  {files.map((f) => (
+                    <option key={f} value={f}>
+                      {f} ({s.items.filter((it) => it.file === f).length})
+                    </option>
+                  ))}
+                </optgroup>
               </NativeSelect>
             )}
             <span className="flex-1" />
@@ -404,6 +420,47 @@ function ReviewStage() {
   )
 }
 
+/**
+ * "What's in here?": the DM says what the import (or the folder or file shown) holds, and every
+ * entry read from its text takes that kind: all deities, groups › religious organizations…
+ */
+function ContentPicker({ scope }: { scope: string }) {
+  const items = useImport((s) => s.items)
+  const choices = useImport((s) => s.contentChoices)
+  const choose = useImport((s) => s.chooseContent)
+  const value = choices[scope] ?? ''
+  const choice = contentChoice(value)
+  const reach = choice ? choiceReach(items, choice, (it) => inScope(scope, it)) : null
+  const where = scope === 'all' ? 'this import' : scope.startsWith('dir:') ? `${scope.slice(4)}/` : scope
+  return (
+    <div className="flex flex-col gap-1 border-b border-border bg-accent/30 px-4 py-2 text-xs" data-testid="content-picker">
+      <div className="flex items-center gap-2">
+        <Layers className="size-3.5 shrink-0 text-primary" />
+        <label htmlFor="content-choice" className="shrink-0 truncate font-medium" title={where}>
+          Everything in {scope === 'all' ? 'here' : <span className="font-mono">{where}</span>} is
+        </label>
+        <NativeSelect id="content-choice" value={value} onChange={(e) => choose(scope, e.target.value)} className="h-7 min-w-0 flex-1 text-xs" aria-label="What's in here?">
+          <option value="">Mixed: RealmForge decides each entry</option>
+          {CONTENT_CHOICE_GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </NativeSelect>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {reach
+          ? `${reach.take} entr${reach.take === 1 ? 'y takes' : 'ies take'} this kind${reach.keep ? `; ${reach.keep} keep${reach.keep === 1 ? 's' : ''} theirs (stat blocks, maps, tables, rules…)` : ''}.`
+          : `Tell the import what ${scope === 'all' ? 'this holds' : 'it holds'} when every entry is the same kind${scope === 'all' ? ' (pick a folder or file in the list to set it for that part)' : ''}.`}
+      </p>
+    </div>
+  )
+}
+
 function Row({ it, active }: { it: ReviewItem; active: boolean }) {
   const update = useImport((s) => s.update)
   const select = useImport((s) => s.select)
@@ -460,6 +517,11 @@ function Detail({ it }: { it: ReviewItem }) {
       {it.file && (
         <p className="truncate text-xs text-muted-foreground" data-testid="import-from">
           From <span className="font-mono">{it.file}</span>
+        </p>
+      )}
+      {it.autoKind && it.autoKind !== it.kind && (
+        <p className="text-xs text-muted-foreground" data-testid="import-chosen-kind">
+          Set by “Everything in … is”; the analysis read it as {REVIEW_KIND_LABEL[it.autoKind].toLowerCase()}.
         </p>
       )}
       {(it.reason || it.exists || it.duplicateOf || it.updates) && (
@@ -525,8 +587,12 @@ function Detail({ it }: { it: ReviewItem }) {
           ))}
         </ol>
       )}
-      {wiki && Object.keys(wiki.fields).length > 0 && it.kind === wiki.type && (
-        <p className="text-xs text-muted-foreground">{Object.entries(wiki.fields).map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
+      {(wiki || it.preset) && Object.keys(rowFields(it)).length > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="import-fields">
+          {Object.entries(rowFields(it))
+            .map(([k, v]) => `${(it.kind in WIKI_META && WIKI_META[it.kind as keyof typeof WIKI_META].fields.find((f) => f.key === k)?.label) || k}: ${v}`)
+            .join(' · ')}
+        </p>
       )}
 
       {it.kind === 'overlay' && it.source.overlay && <OverlayImportPreview overlay={it.source.overlay} />}

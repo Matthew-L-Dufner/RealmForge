@@ -31,6 +31,7 @@ export const REVIEW_KINDS = [
   'location',
   'faction',
   'lore',
+  'deity',
   'shop',
   'item',
   'spell',
@@ -58,6 +59,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   location: 'Location',
   faction: 'Faction',
   lore: 'Lore',
+  deity: 'Deity',
   shop: 'Shop',
   item: 'Magic item',
   spell: 'Spell',
@@ -121,6 +123,10 @@ export interface ReviewItem {
   duplicateOf?: string
   /** House rules and overlays: the world's entry this one replaces when imported (it is updated, not added). */
   updates?: string
+  /** The kind the analysis gave the row, kept while "What's in here?" sets another (choosing "Mixed" restores it). */
+  autoKind?: ReviewKind
+  /** Fields "What's in here?" sets (a group's kind, a place's kind…); used while the row has that kind. */
+  preset?: { kind: ReviewKind; fields: Record<string, string> }
   source: {
     wiki?: BundleWikiPage
     creature?: BundleCreature
@@ -207,6 +213,12 @@ const firstLine = (text: string) => {
   return (m ? m[1]! : flat).slice(0, 200)
 }
 
+/** A wiki row's page fields as they will be imported: the analysis's (when the kind is unchanged) plus a preset's. */
+export function rowFields(it: Pick<ReviewItem, 'kind' | 'source' | 'preset'>): Record<string, string> {
+  const wiki = it.source.wiki
+  return { ...(wiki && wiki.type === it.kind ? wiki.fields : {}), ...(it.preset?.kind === it.kind ? it.preset.fields : {}) }
+}
+
 /** Builds the bundle to import from the checked rows. */
 export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   const out = emptyBundle(name)
@@ -224,6 +236,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'location':
       case 'faction':
       case 'lore':
+      case 'deity':
       case 'shop':
       case 'item':
       case 'spell':
@@ -236,7 +249,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
           title,
           type,
           parent: wiki?.parent ?? null,
-          fields: wiki && wiki.type === type ? wiki.fields : {},
+          fields: rowFields(it),
           tags: wiki?.tags ?? creature?.tags ?? [],
           content: it.text,
           inventory: type === 'shop' ? (wiki?.inventory ?? []) : []
@@ -346,7 +359,7 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')
-  const f = wiki?.type === it.kind ? wiki.fields : null
+  const f = wiki || it.preset ? rowFields(it) : null
   if (it.kind === 'spell' && f) {
     const s = homebrewSpell({ id: '', title: it.name, data: { fields: f } })
     return [s.level === 0 ? 'Cantrip' : `Level ${s.level}`, s.school, s.concentration && 'concentration', s.ritual && 'ritual', s.classes.join(', ')].filter(Boolean).join(' · ')
@@ -357,5 +370,6 @@ export function reviewSummary(it: ReviewItem): string {
   }
   if (it.kind === 'species' && f && (f.size || f.speed)) return [f.size, f.speed && `speed ${f.speed}`, f.darkvision && `darkvision ${f.darkvision}`].filter(Boolean).join(' · ')
   if (it.kind === 'feat' && f && (f.category || f.prerequisite)) return [f.category, f.prerequisite && `needs ${f.prerequisite}`, isOn(f.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
-  return firstLine(it.text)
+  const lead = !f ? '' : it.kind === 'location' || it.kind === 'faction' ? f.kind : it.kind === 'lore' ? f.category : it.kind === 'deity' ? f.epithet || f.domains || f.rank : ''
+  return [lead, firstLine(it.text)].filter(Boolean).join(' · ')
 }

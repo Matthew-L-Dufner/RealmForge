@@ -21,7 +21,7 @@ import {
 } from '@shared/importBundle'
 import type { StatBlock, StatEntry } from '@shared/statblock'
 import { recognizeHomebrew, type HomebrewGuess } from './homebrewImport'
-import { kindOfWord, type NoteKind } from './kindWords'
+import { fieldsOfWord, kindOfWord, type NoteKind } from './kindWords'
 import { cleanStatText, entryStart, findStatBlockStarts, parseStatBlock, SCORE_ROW_RE, type TextLine } from './statblockText'
 import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
 import { calendarFromBlocks, calendarPageText, isCalendarDocument, splitCalendarSections } from './calendarText'
@@ -46,7 +46,7 @@ interface Section {
   container?: boolean
 }
 
-export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule' | 'calendar'
+export type GuessKind = 'location' | 'faction' | 'lore' | 'deity' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule' | 'calendar'
 
 export interface AnalysisNote {
   /** Bundle entry name this note is about. */
@@ -136,6 +136,10 @@ const GROUP_WORDS =
   'faction|guild|order|cult|company|clan|brotherhood|sisterhood|society|alliance|league|circle|syndicate|gang|band|council|church|house|tribe|pact|coven|conclave|fellowship|legion|cabal|covenant|consortium|collective|network|organi[sz]ation|cartel|mercenar(?:y|ies)|thieves|assassins|knighthood|harpers|zhentarim|lords\'? alliance|emerald enclave'
 const FACTION_TITLE = new RegExp(`\\b(${GROUP_WORDS})\\b`, 'i')
 const SHOP_TITLE = /\b(shop|store|smithy|emporium|market|trading post|outfitter|apothecary|alchemist|general store|provisioner|armory|armourer|weaponsmith|bookshop|jeweler)\b/i
+/** Words for a god: "the goddess of the hunt", "a lesser deity". */
+const DEITY_WORD = /\b(gods?|goddess(?:es)?|deit(?:y|ies)|demi-?gods?|demigoddess|divinit(?:y|ies)|primordials?|divine (?:being|power)s?)\b/i
+/** Labelled lines of a god's entry: "Domains: Life, Light", "Holy symbol: a white stag". */
+const DEITY_LABEL = /^(?:domains?|portfolio|holy symbol|divine rank|pantheon|worshippers|worshipers|clerical domains?|cleric domains?|divine realm)\s*[:.]/i
 const LORE_TITLE = /\b(history|legend|lore|religion|gods?|pantheon|calendar|prophecy|myth|background|culture|timeline|chronicle)\b/i
 
 /* ------------------------------ magic items ------------------------------ */
@@ -306,10 +310,21 @@ const FIELD_LABELS: Partial<Record<BundleWikiPage['type'], [RegExp, string][]>> 
     [/^(?:kind|type|settlement type|settlement)$/, 'kind']
   ],
   faction: [
+    [/^(?:kind|type|kind of (?:group|organi[sz]ation)|group type|organi[sz]ation(?: type)?)$/, 'kind'],
     [/^(?:leaders?|led by|head|master|grandmaster|guildmaster|ruler)$/, 'leader'],
     [/^(?:headquarters|hq|base|based in|seat|home|stronghold)$/, 'headquarters'],
     [/^alignment$/, 'alignment'],
     [/^(?:goals?|aims?|agenda|motivations?|purpose|objectives?)$/, 'goals']
+  ],
+  deity: [
+    [/^(?:known as|epithets?|titles?|also called|aka)$/, 'epithet'],
+    [/^(?:rank|divine rank|status|power)$/, 'rank'],
+    [/^alignment$/, 'alignment'],
+    [/^(?:domains?|portfolio|spheres?|clerical domains?|cleric domains?)$/, 'domains'],
+    [/^(?:holy symbol|symbol|sacred symbol|emblem|sigil)$/, 'symbol'],
+    [/^(?:pantheon|family)$/, 'pantheon'],
+    [/^(?:realm|home plane|plane|home|abode|divine realm)$/, 'realm'],
+    [/^(?:worshippers|worshipers|followers|faithful|worshipped by|worshiped by|clergy)$/, 'worshippers']
   ],
   lore: [
     [/^(?:category|type|kind)$/, 'category'],
@@ -325,6 +340,41 @@ const FIELD_LABELS: Partial<Record<BundleWikiPage['type'], [RegExp, string][]>> 
   ]
 }
 const LOCATION_KINDS = ['Region', 'City', 'Town', 'Village', 'Dungeon', 'Wilderness', 'Landmark', 'Building', 'Plane']
+
+/** The kind of group a name or a description names ("Thieves' Guild" → Guild); the values of the faction page's Kind field. */
+function factionKind(text: string): string {
+  const t = words(text)
+  const pairs: [RegExp, string][] = [
+    [/\b(cult|cultists|coven)\b/, 'Cult'],
+    [/\bsecret societ(?:y|ies)\b|\bcabal\b/, 'Secret society'],
+    [/\b(thieves|syndicate|gang|cartel|smugglers?|crime|criminals?|criminal|assassins?|underworld)\b/, 'Criminal organization'],
+    [/\bguild\b/, 'Guild'],
+    [/\b(mercenar(?:y|ies)|sellswords?|free company)\b/, 'Mercenary company'],
+    [/\badventur(?:ing|ers)\b/, 'Adventuring company'],
+    [/\b(merchants?|trading company|trade consortium|consortium|trading house|merchant house)\b/, 'Merchant company'],
+    [/\b(knights?|knighthood|knightly|paladins)\b/, 'Knightly order'],
+    [/\b(church|temple|faith|priesthood|clergy|religion|religious|clerics|worshippers|worshipers|monastic|monks)\b/, 'Religious organization'],
+    [/\b(mages|wizards|sorcerers|arcane|magi|arcanists|conclave of)\b/, 'Arcane order'],
+    [/\b(army|legion|regiment|militia|military|soldiers|garrison)\b/, 'Military order'],
+    [/\b(council|senate|parliament|government|crown|assembly|magistrates?|court of)\b/, 'Government'],
+    [/\b(tribe|tribal|clan)\b/, 'Tribe or clan'],
+    [/^(?:the )?house \w|\bnoble (?:house|family)\b|\bdynasty\b/, 'Noble house']
+  ]
+  return pairs.find(([re]) => re.test(t))?.[1] ?? ''
+}
+const FACTION_KIND_VALUES = new Set(['Religious organization', 'Guild', 'Noble house', 'Government', 'Military order', 'Knightly order', 'Arcane order', 'Criminal organization', 'Secret society', 'Cult', 'Mercenary company', 'Merchant company', 'Adventuring company', 'Tribe or clan'])
+
+/** A deity's rank from its description ("a lesser goddess of the hunt" → Lesser deity). */
+function deityRank(text: string): string {
+  const t = words(text)
+  if (/\bdemi-?god(?:dess)?s?\b/.test(t)) return 'Demigod'
+  if (/\bprimordials?\b/.test(t)) return 'Primordial'
+  if (/\blesser (?:god|goddess|deity|divinity|power)\b/.test(t)) return 'Lesser deity'
+  if (/\b(?:greater|chief|high|supreme) (?:god|goddess|deity|divinity|power)\b/.test(t)) return 'Greater deity'
+  if (/^saint\b|\b(?:is|was) a saint\b/.test(t)) return 'Saint'
+  return ''
+}
+const DEITY_RANK_VALUES = ['Greater deity', 'Lesser deity', 'Demigod', 'Saint', 'Primordial', 'Patron']
 const LORE_CATEGORIES: [RegExp, string][] = [
   [/\b(history|chronicle|timeline|war|founding|fall)\b/i, 'History'],
   [/\b(religion|gods?|goddess|pantheon|church|faith|deity|deities|worship)\b/i, 'Religion'],
@@ -347,6 +397,16 @@ function extractFields(type: BundleWikiPage['type'], lines: Line[]): { fields: R
   const set = (key: string, value: string): boolean => {
     const v = value.replace(/\s+/g, ' ').trim()
     if (!v || v.length > 150 || fields[key]) return false
+    if (key === 'kind' && type === 'faction') {
+      const k = [...FACTION_KIND_VALUES].find((o) => o.toLowerCase() === v.toLowerCase()) ?? (factionKind(v) || (v.length <= 40 ? v : ''))
+      if (!k) return false
+      fields.kind = k
+      return true
+    }
+    if (key === 'rank') {
+      fields.rank = DEITY_RANK_VALUES.find((o) => o.toLowerCase() === v.toLowerCase()) ?? (deityRank(v) || v)
+      return true
+    }
     if (key === 'kind') {
       const k = LOCATION_KINDS.find((o) => o.toLowerCase() === v.toLowerCase()) ?? locationKind(v)
       if (!k) return false
@@ -438,7 +498,7 @@ function groupKind(title: string): NoteKind | null {
 }
 
 /** The noun phrase after "<Name> is a …", for telling people, places and groups apart. */
-function introducedAs(name: string, head: string): 'person' | 'place' | 'group' | null {
+function introducedAs(name: string, head: string): 'person' | 'place' | 'group' | 'deity' | null {
   const bare = name.replace(/^(?:the|a|an)\s+/i, '')
   const first = bare.split(/\s+/)[0]
   if (!first) return null
@@ -449,7 +509,8 @@ function introducedAs(name: string, head: string): 'person' | 'place' | 'group' 
     const i = phrase.search(re)
     return i < 0 ? Infinity : i
   }
-  const hits: [number, 'person' | 'place' | 'group'][] = [
+  const hits: [number, 'person' | 'place' | 'group' | 'deity'][] = [
+    [at(DEITY_WORD), 'deity'],
     [Math.min(at(SPECIES), at(PERSON)), 'person'],
     [at(LOCATION_TITLE), 'place'],
     [at(FACTION_TITLE), 'group']
@@ -469,7 +530,7 @@ interface Classified {
 }
 
 const GROUP_GUESS: Partial<Record<NoteKind, GuessKind>> = {
-  npc: 'npc', monster: 'monster', quest: 'quest', location: 'location', faction: 'faction', shop: 'shop', item: 'item', lore: 'lore',
+  npc: 'npc', monster: 'monster', quest: 'quest', location: 'location', faction: 'faction', shop: 'shop', item: 'item', lore: 'lore', deity: 'deity',
   spell: 'spell', class: 'class', subclass: 'subclass', species: 'species', feat: 'feat'
 }
 
@@ -500,8 +561,8 @@ function classify(sec: Section, body: string): Classified {
   // Entries under a "Magic Items" heading are items even without a type line.
   if (group?.kind === 'item') return { kind: 'item', confidence: 'medium', reason: under, item: { itemType: itemTypeFromName(title), rarity: '', attunement: '', used: [], title } }
 
-  const scores: Record<string, number> = { npc: 0, monster: 0, quest: 0, location: 0, faction: 0, shop: 0, lore: 0 }
-  const why: Record<string, string[]> = { npc: [], monster: [], quest: [], location: [], faction: [], shop: [], lore: [] }
+  const scores: Record<string, number> = { npc: 0, monster: 0, quest: 0, location: 0, faction: 0, shop: 0, lore: 0, deity: 0 }
+  const why: Record<string, string[]> = { npc: [], monster: [], quest: [], location: [], faction: [], shop: [], lore: [], deity: [] }
   const hit = (k: string, n: number, r: string) => {
     if (scores[k] === undefined) return
     scores[k]! += n
@@ -517,6 +578,7 @@ function classify(sec: Section, body: string): Classified {
   if (intro === 'person') hit('npc', 3, 'introduced as a person')
   else if (intro === 'place') hit('location', 3, 'introduced as a place')
   else if (intro === 'group') hit('faction', 3, 'introduced as a group')
+  else if (intro === 'deity') hit('deity', 4, 'introduced as a god')
   if (/\(([^)]{2,40})\)\s*$/.test(title) && PERSON.test(title)) hit('npc', 2, 'role in the title')
   if (nameWords.length <= 4 && !/^the$/i.test(nameWords[0] ?? '') && nameWords.every((w) => /^[A-Z]/.test(w)) && /\b(he|she|his|her|him)\b/i.test(head.slice(0, 400)) && !LOCATION_TITLE.test(title) && !FACTION_TITLE.test(title))
     hit('npc', 1, 'a name, described with pronouns')
@@ -532,6 +594,19 @@ function classify(sec: Section, body: string): Classified {
 
   if (FACTION_TITLE.test(title)) hit('faction', 3, 'faction word in the title')
   if (/\b(members?|leader|headquarters|recruits?)\b/i.test(head)) hit('faction', 1, 'members / leadership')
+
+  // Gods: "Tymora, Goddess of Luck", "Domains: Trickery", "worshipped by sailors".
+  // Not "Shrine of Pelor, the Sun God" or "Temple of the God of Storms": those are places named after a god.
+  const lead = name.split(',')[0]!
+  const named = !LOCATION_TITLE.test(lead) && !FACTION_TITLE.test(lead) && !SHOP_TITLE.test(lead)
+  const firstName = name.replace(/^(?:the|a|an)\s+/i, '').split(/[\s,]+/)[0] ?? ''
+  if (named && (/,\s*(?:the\s+)?(?:[\w'-]+\s+){0,3}(?:god|goddess|deity|demigod|demigoddess)\b/i.test(title) || /^(?:the\s+)?(?:(?!of\b)[\w'-]+\s+){0,2}(?:god|goddess|deity) of\b/i.test(title)))
+    hit('deity', 4, 'a god in the title')
+  else if (named && firstName && new RegExp(`^(?:the\\s+)?${escapeRe(firstName)}\\b[^.]{0,40}?,\\s+(?:the\\s+)?(?:[\\w'-]+\\s+){0,3}(?:god|goddess|deity|demigod)\\s+of\\b`, 'i').test(head))
+    hit('deity', 4, 'introduced as a god')
+  const deityLabels = lines.filter((l) => DEITY_LABEL.test(l)).length
+  if (deityLabels) hit('deity', Math.min(4, deityLabels + 2), 'domains / holy symbol')
+  if (scores.deity && /\b(worshipp?ed|worshipp?ers|prayers? to|clerics of|priests of|followers of|faithful of|holy symbol)\b/i.test(head)) hit('deity', 1, 'worship wording')
 
   if (SHOP_TITLE.test(title)) hit('shop', 4, 'shop word in the title')
   const priced = lines.filter((l) => /\b\d[\d,]*\s*(gp|sp|cp|pp)\b/.test(l)).length
@@ -1081,12 +1156,28 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
         page.content = toMarkdown(sec.lines.filter((_, i) => !found.used.has(i)))
         const parent = [...sec.path].reverse().find((p) => locationTitles.has(key(p)))
         page.parent = parent ?? null
-      } else if (c.kind === 'faction' || c.kind === 'lore') {
+      } else if (c.kind === 'faction' || c.kind === 'lore' || c.kind === 'deity') {
         const found = extractFields(c.kind, sec.lines)
         page.fields = found.fields
         if (c.kind === 'lore' && !page.fields.category) {
           const cat = LORE_CATEGORIES.find(([re]) => re.test(title))?.[1]
           if (cat) page.fields.category = cat
+        }
+        if (c.kind === 'faction' && !page.fields.kind) {
+          const kind = factionKind(title) || factionKind(firstSentences(body, 160))
+          if (kind) page.fields.kind = kind
+        }
+        if (c.kind === 'deity') {
+          // "Tymora, Goddess of Luck" → the page "Tymora", known as "Goddess of Luck".
+          const m = /^([^,]{2,40}),\s+(.{3,60})$/.exec(title)
+          if (m && m[1]!.trim().split(/\s+/).length <= 3) {
+            page.title = m[1]!.trim()
+            if (!page.fields.epithet) page.fields.epithet = m[2]!.trim()
+          }
+          if (!page.fields.rank) {
+            const rank = deityRank(title) || deityRank(firstSentences(body, 200))
+            if (rank) page.fields.rank = rank
+          }
         }
         page.content = toMarkdown(sec.lines.filter((_, i) => !found.used.has(i)))
       } else if (c.kind === 'shop') {
@@ -1098,6 +1189,11 @@ function analyzeContent(blocks: DocBlock[], name: string, opts: AnalyzeOptions):
           .filter((m): m is RegExpExecArray => !!m)
           .map((m) => ({ name: m[1]!.trim(), price: m[2]!.replace(/\s+/g, ' '), qty: '', notes: '' }))
           .slice(0, 100)
+      }
+      // "Religions" over a group → Kind: Religious organization; "Cities" → City; "Demigods" → Demigod.
+      if (sec.group && !c.homebrew) {
+        const byHeading = fieldsOfWord(sec.group.heading.replace(/[:.]\s*$/, '').trim(), page.type as NoteKind)
+        for (const [k, v] of Object.entries(byHeading)) if (!page.fields[k]) page.fields[k] = v
       }
       bundle.wiki.push(page)
       notes.push({ name: page.title, kind: c.kind, confidence: c.confidence, reason: c.reason })

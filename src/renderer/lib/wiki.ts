@@ -1,4 +1,4 @@
-import { Award, BookMarked, Castle, Footprints, Gem, GitBranch, Landmark, Store, Swords, WandSparkles, type LucideIcon } from 'lucide-react'
+import { Award, BookMarked, Castle, Footprints, Gem, GitBranch, Landmark, Store, Sun, Swords, WandSparkles, type LucideIcon } from 'lucide-react'
 import { SPELL_SCHOOLS } from '@shared/compendium'
 import type { WikiType } from '@shared/domain'
 import { CASTER_LABELS, homebrewSpell, isOn } from '@shared/homebrew'
@@ -28,6 +28,27 @@ export interface WikiTypeMeta {
 export const ITEM_RARITIES = ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Legendary', 'Artifact'] as const
 
 const ABILITY_OPTIONS = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'] as const
+
+/** Kinds of place, group, lore and deity: the suggestions of each type's kind field (any text is kept). */
+export const LOCATION_KINDS = ['Region', 'City', 'Town', 'Village', 'Dungeon', 'Wilderness', 'Landmark', 'Building', 'Plane'] as const
+export const FACTION_KINDS = [
+  'Religious organization',
+  'Guild',
+  'Noble house',
+  'Government',
+  'Military order',
+  'Knightly order',
+  'Arcane order',
+  'Criminal organization',
+  'Secret society',
+  'Cult',
+  'Mercenary company',
+  'Merchant company',
+  'Adventuring company',
+  'Tribe or clan'
+] as const
+export const LORE_CATEGORIES = ['History', 'Religion', 'Legend', 'Culture', 'Magic', 'Prophecy'] as const
+export const DEITY_RANKS = ['Greater deity', 'Lesser deity', 'Demigod', 'Saint', 'Primordial', 'Patron'] as const
 const CASTER_OPTIONS = Object.values(CASTER_LABELS)
 
 export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
@@ -41,7 +62,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
       {
         key: 'kind',
         label: 'Kind',
-        options: ['Region', 'City', 'Town', 'Village', 'Dungeon', 'Wilderness', 'Landmark', 'Building', 'Plane']
+        options: LOCATION_KINDS
       },
       { key: 'region', label: 'Region', placeholder: 'Sword Coast' },
       { key: 'population', label: 'Population', placeholder: '~1,200' },
@@ -55,6 +76,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
     icon: Landmark,
     color: '#f472b6',
     fields: [
+      { key: 'kind', label: 'Kind', options: FACTION_KINDS, placeholder: 'Guild, religious organization…' },
       { key: 'leader', label: 'Leader' },
       { key: 'headquarters', label: 'Headquarters' },
       { key: 'alignment', label: 'Alignment' },
@@ -69,8 +91,25 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
     icon: BookMarked,
     color: '#a78bfa',
     fields: [
-      { key: 'category', label: 'Category', options: ['History', 'Religion', 'Legend', 'Culture', 'Magic', 'Prophecy'] },
+      { key: 'category', label: 'Category', options: LORE_CATEGORIES },
       { key: 'era', label: 'Era / date' }
+    ]
+  },
+  deity: {
+    group: 'world',
+    label: 'Deity',
+    plural: 'Deities',
+    icon: Sun,
+    color: '#fde047',
+    fields: [
+      { key: 'epithet', label: 'Known as', placeholder: 'The Lady of Tides' },
+      { key: 'rank', label: 'Rank', options: DEITY_RANKS },
+      { key: 'alignment', label: 'Alignment' },
+      { key: 'domains', label: 'Domains', placeholder: 'Life, Tempest' },
+      { key: 'symbol', label: 'Holy symbol', placeholder: 'A silver wave' },
+      { key: 'pantheon', label: 'Pantheon' },
+      { key: 'realm', label: 'Realm', placeholder: 'Where the deity dwells' },
+      { key: 'worshippers', label: 'Worshippers', placeholder: 'Sailors, fishers' }
     ]
   },
   shop: {
@@ -182,7 +221,7 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
 }
 
 /** World Wiki types and Homebrew types, in list order (magic items are in both). */
-export const WORLD_WIKI_TYPES: WikiType[] = ['location', 'faction', 'lore', 'shop', 'item']
+export const WORLD_WIKI_TYPES: WikiType[] = ['location', 'faction', 'lore', 'deity', 'shop', 'item']
 export const HOMEBREW_WIKI_TYPES: WikiType[] = ['spell', 'class', 'subclass', 'species', 'feat', 'item']
 
 /** One-line subtitle for lists, built from the most telling field. */
@@ -196,9 +235,11 @@ export function wikiSubtitle(type: WikiType, fields: Record<string, string>): st
     case 'location':
       return pick('kind', 'region')
     case 'faction':
-      return pick('leader')
+      return pick('kind', 'leader')
     case 'lore':
       return pick('category', 'era')
+    case 'deity':
+      return pick('epithet', 'domains') || pick('rank', 'pantheon')
     case 'shop':
       return pick('owner', 'location')
     case 'item':

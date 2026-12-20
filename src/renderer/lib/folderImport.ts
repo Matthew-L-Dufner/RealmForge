@@ -82,7 +82,7 @@ export interface FolderPart {
 
 /** Bundle entries that share one name space when imported (wiki pages, creatures, …). */
 function nameSpace(kind: ReviewKind): string {
-  if (kind === 'location' || kind === 'faction' || kind === 'lore' || kind === 'shop' || kind === 'item') return 'wiki'
+  if (kind === 'location' || kind === 'faction' || kind === 'lore' || kind === 'deity' || kind === 'shop' || kind === 'item') return 'wiki'
   if (kind === 'npc' || kind === 'monster') return 'creature'
   return kind
 }
