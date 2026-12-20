@@ -648,7 +648,7 @@ export const HOUSE_RULE_META: Record<HouseRuleKind, HouseRuleKindMeta> = {
     area: 'Combat',
     where: 'Every HP box (party cards, combat tracker): temporary hit points add up to the cap (if any); a grant can be marked as not stacking.',
     title: 'Temporary hit points stack',
-    text: 'Temporary hit points from different sources add up, to a maximum of 10.',
+    text: 'Temporary hit points from different sources add up instead of replacing each other, up to the cap if one is set.',
     editions: []
   },
   critShatter: {

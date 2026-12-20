@@ -6,6 +6,8 @@
 import { emptyRoleplay, type WikiType } from '@shared/domain'
 import { CASTER_LABELS, homebrewSpell, isOn, parseCasterProgression } from '@shared/homebrew'
 import { describeParams, HOUSE_RULE_META, isAutomated, type HouseRuleKind } from '@shared/houseRules'
+import { calendarSummary, type BundleCalendar } from '@shared/calendarImport'
+import { formatYear } from '@shared/calendar'
 import {
   emptyBundle,
   type BundleCharacter,
@@ -29,6 +31,7 @@ export const REVIEW_KINDS = [
   'location',
   'faction',
   'lore',
+  'deity',
   'shop',
   'item',
   'spell',
@@ -47,7 +50,8 @@ export const REVIEW_KINDS = [
   'handout',
   'reaction',
   'houseRule',
-  'overlay'
+  'overlay',
+  'calendar'
 ] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
@@ -55,6 +59,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   location: 'Location',
   faction: 'Faction',
   lore: 'Lore',
+  deity: 'Deity',
   shop: 'Shop',
   item: 'Magic item',
   spell: 'Spell',
@@ -73,11 +78,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   handout: 'Handout',
   reaction: 'Lore reaction',
   houseRule: 'House rule',
-  overlay: 'Species adjustment'
+  overlay: 'Species adjustment',
+  calendar: 'Calendar'
 }
 
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
-const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay']
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay', 'calendar']
 
 const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 
@@ -117,6 +123,10 @@ export interface ReviewItem {
   duplicateOf?: string
   /** House rules and overlays: the world's entry this one replaces when imported (it is updated, not added). */
   updates?: string
+  /** The kind the analysis gave the row, kept while "What's in here?" sets another (choosing "Mixed" restores it). */
+  autoKind?: ReviewKind
+  /** Fields "What's in here?" sets (a group's kind, a place's kind…); used while the row has that kind. */
+  preset?: { kind: ReviewKind; fields: Record<string, string> }
   source: {
     wiki?: BundleWikiPage
     creature?: BundleCreature
@@ -133,6 +143,8 @@ export interface ReviewItem {
     houseRule?: BundleHouseRule
     /** A species adjustment overlay: the row's name is its name, its text the lore summary. */
     overlay?: SpeciesOverlayDefinition
+    /** The campaign's new calendar: the row's name is the calendar's name. */
+    calendar?: BundleCalendar
   }
 }
 
@@ -149,6 +161,8 @@ export interface ExistingNames {
   houseRule?: { kind: HouseRuleKind; title: string }[]
   /** The world's overlays by id (→ name), so an import can say which one it replaces. */
   overlay?: Map<string, string>
+  /** The open campaign's calendar name, which an imported calendar replaces. */
+  calendar?: string
 }
 
 /** Kinds whose rules are combined in play: an imported one is added unless a rule has the same title. */
@@ -188,7 +202,8 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...(bundle.overlays ?? []).map((o) => {
       const updates = existing.overlay?.get(o.id)
       return { ...row('overlay', o.name, o.loreSummary, false, { overlay: o }), ...(updates ? { updates } : {}) }
-    })
+    }),
+    ...(bundle.calendar ? [{ ...row('calendar', bundle.calendar.calendar.name, '', false, { calendar: bundle.calendar }), ...(existing.calendar ? { updates: existing.calendar } : {}) }] : [])
   ]
 }
 
@@ -196,6 +211,12 @@ const firstLine = (text: string) => {
   const flat = text.replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1').replace(/[#>*_[\]]/g, '').replace(/\s+/g, ' ').trim()
   const m = /^(.{10,}?[.!?])(\s|$)/.exec(flat)
   return (m ? m[1]! : flat).slice(0, 200)
+}
+
+/** A wiki row's page fields as they will be imported: the analysis's (when the kind is unchanged) plus a preset's. */
+export function rowFields(it: Pick<ReviewItem, 'kind' | 'source' | 'preset'>): Record<string, string> {
+  const wiki = it.source.wiki
+  return { ...(wiki && wiki.type === it.kind ? wiki.fields : {}), ...(it.preset?.kind === it.kind ? it.preset.fields : {}) }
 }
 
 /** Builds the bundle to import from the checked rows. */
@@ -210,11 +231,12 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay, calendar } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
       case 'lore':
+      case 'deity':
       case 'shop':
       case 'item':
       case 'spell':
@@ -227,7 +249,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
           title,
           type,
           parent: wiki?.parent ?? null,
-          fields: wiki && wiki.type === type ? wiki.fields : {},
+          fields: rowFields(it),
           tags: wiki?.tags ?? creature?.tags ?? [],
           content: it.text,
           inventory: type === 'shop' ? (wiki?.inventory ?? []) : []
@@ -288,6 +310,9 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'overlay':
         if (overlay) out.overlays.push({ ...overlay, name: title, loreSummary: it.text.trim() || overlay.loreSummary })
         break
+      case 'calendar':
+        if (calendar) out.calendar = { ...calendar, calendar: { ...calendar.calendar, name: title } }
+        break
     }
   }
   return out
@@ -326,10 +351,15 @@ export function reviewSummary(it: ReviewItem): string {
     const o = it.source.overlay
     return [o.category, `fork at level ${o.forkLevel}`, o.variants.length && `${o.variants.length} variant${o.variants.length === 1 ? '' : 's'}`, o.exhaustionClock && o.exhaustionClock.name, `id ${o.id}`].filter(Boolean).join(' · ')
   }
+  if (it.kind === 'calendar' && it.source.calendar) {
+    const { calendar: cal, today } = it.source.calendar
+    const month = today ? cal.months[today.monthIndex] : undefined
+    return [calendarSummary(cal), today && month && `today: ${today.day} ${month.name} ${formatYear(cal, today.year)}`].filter(Boolean).join(' · ')
+  }
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')
-  const f = wiki?.type === it.kind ? wiki.fields : null
+  const f = wiki || it.preset ? rowFields(it) : null
   if (it.kind === 'spell' && f) {
     const s = homebrewSpell({ id: '', title: it.name, data: { fields: f } })
     return [s.level === 0 ? 'Cantrip' : `Level ${s.level}`, s.school, s.concentration && 'concentration', s.ritual && 'ritual', s.classes.join(', ')].filter(Boolean).join(' · ')
@@ -340,5 +370,6 @@ export function reviewSummary(it: ReviewItem): string {
   }
   if (it.kind === 'species' && f && (f.size || f.speed)) return [f.size, f.speed && `speed ${f.speed}`, f.darkvision && `darkvision ${f.darkvision}`].filter(Boolean).join(' · ')
   if (it.kind === 'feat' && f && (f.category || f.prerequisite)) return [f.category, f.prerequisite && `needs ${f.prerequisite}`, isOn(f.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
-  return firstLine(it.text)
+  const lead = !f ? '' : it.kind === 'location' || it.kind === 'faction' ? f.kind : it.kind === 'lore' ? f.category : it.kind === 'deity' ? f.epithet || f.domains || f.rank : ''
+  return [lead, firstLine(it.text)].filter(Boolean).join(' · ')
 }

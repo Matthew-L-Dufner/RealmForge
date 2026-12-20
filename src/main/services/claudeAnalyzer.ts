@@ -35,7 +35,9 @@ export async function analyzeWithClaude(
   apiKey: string,
   text: string,
   label: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** What the DM says the text holds ("everything here is a deity"), from the import review. */
+  hint = ''
 ): Promise<ClaudeAnalysis> {
   if (!text.trim()) throw new Error('There is no text to analyze.')
   if (text.length > MAX_PART_CHARS) throw new Error('This part of the document is too long to send in one request.')
@@ -53,7 +55,7 @@ export async function analyzeWithClaude(
           ...(structured ? { format: { type: 'json_schema' as const, schema: ANALYSIS_JSON_SCHEMA as Record<string, unknown> } } : {})
         },
         system: structured ? DOCUMENT_ANALYSIS_SYSTEM : `${DOCUMENT_ANALYSIS_SYSTEM}\n\nAnswer with the bundle as one JSON object and nothing else.`,
-        messages: [{ role: 'user', content: `Document: ${label}\n\n<document>\n${text}\n</document>` }]
+        messages: [{ role: 'user', content: `Document: ${label}\n${hint ? `${hint}\n` : ''}\n<document>\n${text}\n</document>` }]
       },
       { signal }
     )

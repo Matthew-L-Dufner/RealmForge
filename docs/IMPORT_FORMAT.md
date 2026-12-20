@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, calendar events, handouts, lore reactions, house rules, species adjustment overlays and homebrew (spells, classes, subclasses, species, feats) in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, a calendar and its events, handouts, lore reactions, house rules, species adjustment overlays and homebrew (spells, classes, subclasses, species, feats) in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -19,18 +19,49 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
   "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
   "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [],
-  "overlays": [] }
+  "overlays": [], "calendar": null }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
 common alternatives:
 
-- `npcs`, `monsters`, `locations`, `factions`, `lore`, `shops` or `items` arrays, and the homebrew
-  arrays `spells`, `classes`, `subclasses`, `species` and `feats` (see below).
+- `npcs`, `monsters`, `locations`, `factions`, `deities` (or `gods`), `lore`, `shops` or `items` arrays,
+  and the homebrew arrays `spells`, `classes`, `subclasses`, `species` and `feats` (see below).
+- Other words for a wiki entry's `type`: `god`, `goddess` (deity); `group`, `organization`, `guild`,
+  `religion`, `church`, `order` (faction); `place`, `region`, `city`, `town`, `village`, `dungeon`
+  (location); `magic item` (item); `race` (species); `history`, `legend` (lore). `guild`,
+  `religion`, `church`, `region`, `city`, `town`, `village`, `dungeon`, `history` and `legend` also
+  set the page's kind or category.
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
 - `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
   `rules` for `houseRules`, `speciesOverlays` for `overlays`.
+
+## Deities and kinds of groups
+
+A god is a wiki page of type `deity`, in the World Wiki with places, groups and lore:
+
+```json
+{ "title": "Solmara", "type": "deity", "content": "The dawn goddess…",
+  "fields": { "epithet": "The Dawnmother", "rank": "Lesser deity", "alignment": "Neutral good",
+    "domains": "Life, Light", "symbol": "A rising sun", "pantheon": "The Bright Court",
+    "realm": "The Bright Fields", "worshippers": "Farmers and healers" } }
+```
+
+`epithet` is shown as *Known as*. `rank` is one of *Greater deity*, *Lesser deity*, *Demigod*,
+*Saint*, *Primordial* or *Patron* (other text is kept). The fields may also sit on the entry itself,
+and are read under other names: `epithets`, `holySymbol`, `portfolio` or `domain`, `plane` or `home`,
+`followers` or `worshipers`.
+
+A faction's `kind` says what sort of group it is: *Religious organization*, *Guild*, *Noble house*,
+*Government*, *Military order*, *Knightly order*, *Arcane order*, *Criminal organization*,
+*Secret society*, *Cult*, *Mercenary company*, *Merchant company*, *Adventuring company* or
+*Tribe or clan* (other text is kept). It is also read from `factionKind`, `groupType` or
+`organizationType` on the entry.
+
+```json
+{ "title": "The Lantern Choir", "type": "faction", "fields": { "kind": "Religious organization", "leader": "Mother Ysel" } }
+```
 
 ## Lore reactions
 
@@ -264,8 +295,9 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
   or `{ name, count, stats }`. A name matches an NPC/monster in the bundle or the world (singular
   or plural); otherwise the creature's `stats` are used, else it becomes a blank custom combatant.
   The DM's import dialog also fills in SRD stat blocks for the campaign's rules edition.
-- **Events** use the campaign's calendar: `month` is a month name (a unique prefix is enough) or
-  its number. Without `year` the event goes in the current year.
+- **Events** use the campaign's calendar (the bundle's own calendar when it has one): `month` is a
+  month name (a unique prefix is enough) or its number. Without `year` the event goes in the
+  current year.
 - **3.5e stat blocks:** a creature's `stats` can carry a `d35` object (initiative, touch and
   flat-footed AC, base attack, grapple, attack and full attack lines, space/reach, special attacks and
   qualities, Fort/Ref/Will with `null` for no save, feats, environment, organization, treasure,
@@ -280,6 +312,59 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
 - **Quests** also need an open campaign. `"playerVisible": true` (or `"known": true`) puts a quest
   on the players' quest board in the Player View (title, status, summary, giver and the stages not
   marked `hidden`); it defaults to false.
+
+## Calendar
+
+A bundle can bring the campaign's calendar. Importing it replaces the open campaign's calendar;
+the campaign clock doesn't move: *today* is renamed to the bundle's `today` (or keeps its date
+number when there is none), so events, trackers and the timeline stay where they were.
+
+```json
+{ "calendar": {
+    "calendar": {
+      "name": "Velmoran Reckoning",
+      "months": [ { "name": "Frostmoon", "days": 30 },
+                  { "name": "Lanternfast", "days": 1, "intercalary": true },
+                  { "name": "Seedmoon", "days": 30, "leapDays": 1 } ],
+      "weekdays": ["Moonday", "Tirsday", "Wendday", "Thorday", "Freyday"],
+      "weekMode": "continuous",
+      "leapRule": "every4",
+      "yearSuffix": "AC"
+    },
+    "today": { "year": 1024, "monthIndex": 0, "day": 3, "minuteOfDay": 540 } },
+  "events": [ { "title": "Founding Day", "month": "Seedmoon", "day": 12, "yearly": true } ] }
+```
+
+- `months`: `days` each year, `leapDays` added in leap years (a month of `"days": 0, "leapDays": 1`
+  only comes in leap years), `intercalary` for festival days outside the months. Strings such as
+  `"Frostmoon (30)"` work too.
+- `weekMode`: `continuous` (weeks run across months) or `perMonth` (each month starts a new week);
+  `weekdayOffset` shifts which weekday year 0 starts on, `firstWeekday` (a weekday name or number)
+  sets the one year 1 starts on.
+- `leapRule`: `none`, `every4` or `gregorian`.
+- `today`: `monthIndex` counts from 0; `month` (a name or a number from 1) and `time` (`"18:45"`)
+  are accepted too.
+- A calendar JSON file on its own (`{ "months": [...], "weekdays": [...] }`) is read the same way.
+
+The Calendar page's **Import calendar…** button and the import dialog also read:
+
+- **Fantasy-Calendar** exports (`static_data.year_data`): months (timespans), leap days (an
+  intercalary leap day becomes a festival day in leap years), the week, `first_day`, a single era as
+  the year suffix, the current date (`dynamic_data`) and events dated on a day or repeating on a
+  month and day. Other repeat rules, moons, seasons, per-month weeks and days that aren't 24 hours
+  are left out with a warning; leap rules other than every 4 years or the Gregorian rule are read as
+  every 4 years.
+- **Simple Calendar** (Foundry VTT) exports: months (with leap-year lengths), weekdays, the leap
+  rule, the year postfix, the first weekday and the current date. Notes are left out.
+- **Documents** (Word, PDF, text, markdown) with a calendar: a month list or table (`1. Frostmoon
+  (30 days)`, `Frostmoon: 30 days`, `| Month | Days |`), or "N months of M days" with the names
+  listed; festival days ("1 day", *festival*, *holiday*); leap days ("31 days (32 in leap years)",
+  "every fourth year"); the week ("Days of the week: …", a list under a *Week* heading, "each month
+  starts a new week"); today ("The current date is the 3rd of Thawmoon, 1024 AC") and holidays
+  listed under a *Holidays* or *Festivals* heading, which become yearly events. A document titled as
+  a calendar (or named *calendar* / *reckoning*) becomes the calendar plus a lore page with its
+  text; a *Calendar* section in another document sets the calendar and the rest is read as usual. A
+  note named or filed as a calendar in a notes folder does the same.
 
 ## Other formats
 
@@ -301,9 +386,17 @@ The import dialog also reads these and turns them into a bundle for review:
   onto a second line, labels and values on separate lines (PDF columns) and trait names set as
   headings. Places are also known by their names (*Watch Post*, *Redoubt*, *Waystation*,
   *Encampment*, *Gap*, names ending in *-ford*, *-gate*, *-haven*…). Titles written in capitals
-  are set in title case. `Label: value` lines fill a page's fields: locations' kind, population,
-  region and ruler; factions' leader, headquarters, alignment and goals; lore's category and era;
-  items' value and attunement; shops' owner and location.
+  are set in title case. Gods are found by their title (*Solmara, Goddess of the Dawn*: the page
+  *Solmara*, known as *Goddess of the Dawn*), their introduction (*Veyrath is a lesser god of
+  storms…*), `Domains:` or `Holy symbol:` lines and a *Gods*, *Deities* or *Pantheon* heading; a
+  place named after a god (*Shrine of Solmara, the Dawn Goddess*) stays a place. A group's kind
+  comes from its `Kind:` line, its name or first lines (*guild*, *church*, *cult*, *a gang of
+  smugglers*…) or the heading it is under (*Religions*, *Guilds*, *Noble Houses*, *Cults*…); a
+  heading such as *Cities*, *Villages*, *Demigods* or *History* fills a place's kind, a god's rank
+  or a lore page's category the same way. `Label: value` lines fill a page's fields: locations' kind,
+  population, region and ruler; factions' kind, leader, headquarters, alignment and goals; deities'
+  known as, rank, alignment, domains, holy symbol, pantheon, realm and worshippers; lore's category
+  and era; items' value and attunement; shops' owner and location.
 - **Monster files:** 5etools JSON (`{ "monster": [...] }`, including homebrew), Foundry VTT dnd5e
   actor exports (one actor or a list) and Improved Initiative exports or stat block lists
   (`src/shared/monsterFormats.ts`).
@@ -312,8 +405,12 @@ The import dialog also reads these and turns them into a bundle for review:
 - **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
   embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
-  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Shops/`, `Items/`, `Spells/`,
-  `Classes/`, `Species/`, `Feats/`. A note with none of these is read like a document: an item's type
+  names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Gods/`, `Shops/`, `Items/`, `Spells/`,
+  `Classes/`, `Species/`, `Feats/`. Folder, tag and `type:` words that name a kind of group, place,
+  god or lore fill that field too: `Religions/` gives factions of kind *Religious organization*,
+  `Guilds/`, `Noble Houses/`, `Cults/`, `Tribes/` likewise, `Cities/` or `Villages/` a place's kind,
+  `Saints/` or `Demigods/` a god's rank, `History/` a lore category. A god's or group's front matter
+  (`domains: Life, Light`, `symbol: …`, `leader: …`) fills its fields. A note with none of these is read like a document: an item's type
   line, a stat block or a place's `Population:` line decide its kind and fill its fields, and a note
   that holds a whole document (group headings such as `## Locations`) gives all of its entries; anything
   else is lore. A note named like its folder (`Waterdeep/Waterdeep.md`) becomes the parent of the others
@@ -339,6 +436,15 @@ The import dialog also reads these and turns them into a bundle for review:
   it came from; a later entry with the same kind and name as an earlier one starts unticked, as do
   images that a note shows (`![[Map.png]]`). *Analyze with Claude* sends only the documents' text
   (PDF, Word, text) and asks first, showing about how many tokens and requests it will use.
+- **What's in here?** When you know what a file or folder holds, tell the review: *Everything in here
+  is* (above the list of entries) sets one kind for the whole import, or for the folder or file
+  picked in the list's filter: *Places › City*, *Groups › Religious organization*, *Deities ›
+  Demigod*, *Lore › History*, *NPCs*, *Monsters*, *Magic items*, *Shops*, *Quests* or a homebrew
+  type. Every entry read from text takes it, with that field. Printed stat blocks stay creatures
+  (unless you pick NPCs or Monsters), and maps, tables, characters, encounters, events, handouts,
+  rules, overlays and the calendar keep their kind. A folder's choice wins over the whole import's
+  and a file's over its folder's; *Mixed* gives every entry back the kind the analysis found.
+  *Analyze with Claude* is told the choice made for the whole import.
 
 ## Cross-references
 
@@ -386,7 +492,7 @@ plain text.
 
 World content goes to the world: wiki pages, creatures, tables, maps, house rules, (unless
 `campaignOnly`) handouts and reactions on wiki pages and creatures. Quests, characters, encounters,
-calendar events and reactions on quests or PCs go to the **active campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
+the calendar, calendar events and reactions on quests or PCs go to the **active campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
 
 A map whose image can't be read (wrong type, too big, no size) is skipped with a warning. The
 rest of the import runs in one database transaction: if anything fails, nothing is added and the

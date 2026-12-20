@@ -25,6 +25,7 @@ const api: RealmForgeApi = {
     openFile: () => invoke('import:openFile'),
     readPath: (path) => invoke('import:readPath', path),
     openFolder: () => invoke('import:openFolder'),
+    openCalendar: () => invoke('import:openCalendar'),
     folderFile: (id, path) => invoke('import:folderFile', id, path),
     apply: (bundle) => invoke('import:apply', bundle),
     saveBundle: (bundle) => invoke('import:saveBundle', bundle)
@@ -32,7 +33,7 @@ const api: RealmForgeApi = {
   ai: {
     status: () => invoke('ai:status'),
     setKey: (key) => invoke('ai:setKey', key),
-    analyze: (text, label) => invoke('ai:analyze', text, label),
+    analyze: (text, label, hint) => invoke('ai:analyze', text, label, hint),
     cancel: () => invoke('ai:cancel')
   },
   world: {

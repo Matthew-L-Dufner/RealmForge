@@ -172,6 +172,33 @@ function EnchantmentsEditor({ items, onChange }: { items: Enchantment[]; onChang
 /* -------------------------------- editor --------------------------------- */
 
 /** The settings of one house rule; every change is saved (validated in Main). */
+/** Temp HP stacking: a cap the DM can switch off. Turning it back on brings back the last cap (10 at first). */
+function TempHpParamsEditor({ value, set }: { value: HouseRuleParamsMap['tempHp']; set(patch: Partial<HouseRuleParamsMap['tempHp']>): void }) {
+  const [lastCap, setLastCap] = useState(value.cap ?? 10)
+  const capped = value.cap !== null
+  return (
+    <div className={grid}>
+      <Toggle label="Cap the stack" checked={capped} onChange={(on) => set({ cap: on ? lastCap : null })} />
+      {capped ? (
+        <Num
+          label="Stack up to"
+          value={value.cap}
+          min={0}
+          hint="The most temporary hit points a creature can have at once"
+          onChange={(cap) => {
+            if (cap === null) return
+            setLastCap(cap)
+            set({ cap })
+          }}
+        />
+      ) : (
+        <p className="self-center text-xs text-muted-foreground">No cap: temporary hit points from different sources add up without limit.</p>
+      )}
+      <Toggle label="Temp HP that don’t stack block later stacking" checked={value.lockNonStacking} onChange={(lockNonStacking) => set({ lockNonStacking })} />
+    </div>
+  )
+}
+
 export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: { kind: K; params: HouseRuleParamsMap[K]; onChange(p: HouseRuleParamsMap[K]): void }) {
   const p = params as unknown as Record<string, unknown>
   const set = (patch: Record<string, unknown>) => onChange(normalizeParams(kind, { ...p, ...patch }) as HouseRuleParamsMap[K])
@@ -280,15 +307,8 @@ export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: 
         </div>
       )
     }
-    case 'tempHp': {
-      const v = params as HouseRuleParamsMap['tempHp']
-      return (
-        <div className={grid}>
-          <Num label="Stack up to" value={v.cap} min={0} blank="no cap" hint="Leave empty for no cap" onChange={(cap) => set({ cap })} />
-          <Toggle label="Temp HP that don’t stack block later stacking" checked={v.lockNonStacking} onChange={(lockNonStacking) => set({ lockNonStacking })} />
-        </div>
-      )
-    }
+    case 'tempHp':
+      return <TempHpParamsEditor value={params as HouseRuleParamsMap['tempHp']} set={set} />
     case 'critHealing': {
       const v = params as HouseRuleParamsMap['critHealing']
       return (

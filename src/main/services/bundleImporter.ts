@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { harptos, normalizeCalendar, minutesToDate, dateToDay, type CalendarConfig } from '../../shared/calendar'
+import { harptos, normalizeCalendar, minutesToDate, dateToDay, dateToMinutes, redateCalendar, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
 import { emptySheet } from '../../shared/pcSheet'
 import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory, type ReactionSourceKind } from '../../shared/domain'
@@ -83,6 +83,18 @@ export function eventDay(cal: CalendarConfig, currentYear: number, ev: BundleEve
   return dateToDay(cal, year, monthIndex, ev.day)
 }
 
+/**
+ * The calendar a bundle gives the campaign: today (the campaign's clock) is renamed to the
+ * bundle's "today" without moving time; a campaign whose clock never started starts on it.
+ */
+export function importedCalendar(imported: NonNullable<ImportBundle['calendar']>, gameTime: number | null): CalendarConfig {
+  const cal = normalizeCalendar({ ...imported.calendar, dayOffset: 0 })
+  const t = imported.today
+  if (!t) return cal
+  if (gameTime === null) return { ...cal, start: dateToMinutes(cal, t.year, t.monthIndex, t.day, t.minuteOfDay ?? 8 * 60) }
+  return redateCalendar(cal, gameTime, t.year, t.monthIndex, t.day)
+}
+
 /** Builds a character row from a bundle entry, filling derived numbers (level, initiative, passives). */
 export function characterInput(c: BundleCharacter) {
   const mod = (k: keyof BundleCharacter['abilities']) => abilityMod(c.abilities[k])
@@ -123,7 +135,7 @@ export function characterInput(c: BundleCharacter) {
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0 },
     created: [],
     warnings: []
   }
@@ -259,8 +271,17 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           })
         : []
       if (!campaignId && bundle.encounters.length) result.warnings.push('Encounters were skipped: open a campaign to import them.')
+      // The calendar first, so the bundle's events are dated in it.
+      let campaignCalendar = campaign?.calendar ?? null
+      if (bundle.calendar && campaignId && campaign) {
+        const next = importedCalendar(bundle.calendar, campaign.gameTime ?? null)
+        repo.updateCampaign(db, campaignId, { calendar: next })
+        campaignCalendar = next
+        result.calendar = next
+        result.counts.calendar = 1
+      } else if (bundle.calendar) result.warnings.push('The calendar was skipped: open a campaign to use it.')
       if (campaignId && campaign) {
-        const cal = normalizeCalendar(campaign.calendar ?? harptos())
+        const cal = normalizeCalendar(campaignCalendar ?? harptos())
         const year = minutesToDate(cal, campaign.gameTime ?? cal.start).year
         for (const ev of bundle.events) {
           const day = eventDay(cal, year, ev)

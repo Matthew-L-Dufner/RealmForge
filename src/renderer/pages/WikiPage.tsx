@@ -179,7 +179,7 @@ export function WikiPage() {
       emptyTitle="Your world, written down"
       emptyBody={
         <>
-          Locations, factions, lore, shops and magic items live here and are shared by every campaign in this world.
+          Locations, factions, deities, lore, shops and magic items live here and are shared by every campaign in this world.
           Type <span className="font-mono text-foreground">[[</span> in any notes to link pages, NPCs and quests.
         </>
       }

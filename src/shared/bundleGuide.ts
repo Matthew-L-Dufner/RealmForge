@@ -6,6 +6,7 @@
 import { CRIT_MODES, defaultParams, ENCHANTMENT_EFFECTS, HOUSE_RULE_KINDS, HOUSE_RULE_META, INITIATIVE_GROUPINGS, REST_PRESETS } from './houseRules'
 import { BUNDLE_EXTENSION } from './importBundle'
 import { HOMEBREW_FIELD_KEYS } from './homebrew'
+import { WIKI_TYPES } from './domain'
 
 const CONVENTIONS = `Text fields named "content" or "notes" use light markdown:
 - Blank lines separate paragraphs. "## Heading" / "### Heading" for headings.
@@ -37,12 +38,13 @@ export const HOUSE_RULE_SHAPES = [
 const ENTRY_SHAPES = `{
   "format": "realmforge", "version": 1, "name": "<adventure or set name>",
   "wiki": [ {
-    "title": "...", "type": "location" | "faction" | "lore" | "shop" | "item" | "spell" | "class" | "subclass" | "species" | "feat",
+    "title": "...", "type": "location" | "faction" | "lore" | "deity" | "shop" | "item" | "spell" | "class" | "subclass" | "species" | "feat",
     "parent": "<title of the containing page, e.g. the town a tavern is in> or null",
     "fields": { /* optional, by type:
        location: kind (Region|City|Town|Village|Dungeon|Wilderness|Landmark|Building|Plane), region, population, ruler
-       faction:  leader, headquarters, alignment, goals
+       faction:  kind (Religious organization|Guild|Noble house|Government|Military order|Knightly order|Arcane order|Criminal organization|Secret society|Cult|Mercenary company|Merchant company|Adventuring company|Tribe or clan), leader, headquarters, alignment, goals
        lore:     category (History|Religion|Legend|Culture|Magic|Prophecy), era
+       deity:    epithet (e.g. "The Lady of Tides"), rank (Greater deity|Lesser deity|Demigod|Saint|Primordial|Patron), alignment, domains, symbol (holy symbol), pantheon, realm, worshippers
        shop:     owner, location, prices (Cheap (×0.8)|Standard|Expensive (×1.5))
        item:     itemType (Armor|Potion|Ring|Rod|Scroll|Staff|Wand|Weapon|Wondrous Item), rarity (Common|Uncommon|Rare|Very Rare|Legendary|Artifact), attunement, value
        homebrew (the world's own rules content; the description goes in "content"):
@@ -107,6 +109,11 @@ const ENTRY_SHAPES = `{
     "creatures": [ { "name": "Goblin", "count": 4 }, { "name": "Bugbear", "count": 1 } ]   // names of creatures in this bundle, the world or the SRD
   } ],
   "events": [ { "title": "Greengrass festival", "year": 1492 or null, "month": "Greengrass" or 3, "day": 1, "yearly": true, "notes": "" } ],   // campaign calendar
+  "calendar": {                                     // optional: the setting's own calendar (replaces the campaign's; no time passes)
+    "calendar": { "name": "...", "months": [ { "name": "...", "days": 30, "leapDays": 0, "intercalary": false } ],
+                  "weekdays": ["..."], "weekMode": "continuous" | "perMonth", "leapRule": "none" | "every4" | "gregorian", "yearSuffix": "..." },
+    "today": { "year": 1024, "monthIndex": 0, "day": 1, "minuteOfDay": 480 } or null   // monthIndex counts from 0
+  },
   "handouts": [ { "title": "Letter from Sildar", "text": "<what the players read>", "notes": "<DM-only>", "campaignOnly": false } ],
   "characters": [ {                                 // player characters for the open campaign
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
@@ -167,7 +174,7 @@ Extract every distinct, reusable entry the text describes:
 - tables: every random/rollable table, with weights equal to the number of die faces each row covers.
 - encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
-- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions, shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore; and the homebrew spells, classes, subclasses, species and feats the text defines (types spell, class, subclass, species, feat, with their fields; the rules text goes in "content").
+- wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions and other groups (with their kind: religious organization, guild, noble house…), deities (gods, goddesses, saints and other divine beings, type deity, with domains, holy symbol, alignment and pantheon; their churches and orders are factions), shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore; and the homebrew spells, classes, subclasses, species and feats the text defines (types spell, class, subclass, species, feat, with their fields; the rules text goes in "content").
 - reactions: how an NPC, place, faction or quest reacts to a kind of character or what they carry or cast, when the text says so ("the priests attack anyone bearing the symbol of Bane", "the dryad flees from fire", "elves are refused entry"). "source" is the exact name of the NPC, wiki entry or quest; "trigger" is item, spell, school (of magic), damage (type), class, species or trait; "target" is what they react to; "check" a DC the text gives.
 - houseRules: rule changes the text states (house rules, variant or setting rules). "kind" is the matching kind from the list below and "params" its settings as a JSON object written as a string, read from the text; a rule no kind covers is "reference" with "params": "{}". "text" is the rule as written. "editions" lists the game rules it is limited to ("3.5e", "5e", "5.5e"), or [] for all. A document that is a set of rules gives only houseRules.
 
@@ -206,13 +213,14 @@ export const ANALYSIS_JSON_SCHEMA = obj({
   wiki: list(
     obj({
       title: S,
-      type: enumOf(['location', 'faction', 'lore', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat']),
+      type: enumOf([...WIKI_TYPES]),
       parent: NS,
       fields: obj(
         Object.fromEntries(
           [
             ...new Set([
               ...['kind', 'region', 'population', 'ruler', 'leader', 'headquarters', 'alignment', 'goals', 'category', 'era', 'owner', 'location', 'prices', 'itemType', 'rarity', 'attunement', 'value'],
+              ...['epithet', 'rank', 'domains', 'symbol', 'pantheon', 'realm', 'worshippers'],
               ...Object.values(HOMEBREW_FIELD_KEYS).flat()
             ])
           ].map((k) => [k, NS])
