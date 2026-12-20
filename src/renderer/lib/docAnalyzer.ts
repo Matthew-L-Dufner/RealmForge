@@ -25,6 +25,7 @@ import { fieldsOfWord, kindOfWord, type NoteKind } from './kindWords'
 import { cleanStatText, entryStart, findStatBlockStarts, parseStatBlock, SCORE_ROW_RE, type TextLine } from './statblockText'
 import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
 import { calendarFromBlocks, calendarPageText, isCalendarDocument, splitCalendarSections } from './calendarText'
+import { isTimelineDocument, splitTimelineSections, timelineDocument } from './historyText'
 import type { CalendarRead } from '@shared/calendarImport'
 import { parseTableText } from './tables'
 
@@ -825,11 +826,18 @@ function addCalendar(result: AnalysisResult, cal: CalendarRead, blocks: DocBlock
     result.bundle.wiki.push({ title: cal.calendar.name, type: 'lore', parent: null, fields: { category: 'Culture' }, tags: ['calendar'], content: text, inventory: [] })
 }
 
+/** A timeline's introduction (text before its first dated line) stays as a history lore page, unless it is a line or two. */
+function addTimelineIntro(result: AnalysisResult, title: string, text: string) {
+  if (text.trim().length < 80 || result.bundle.wiki.some((w) => w.title.toLowerCase() === title.toLowerCase())) return
+  result.bundle.wiki.push({ title, type: 'lore', parent: null, fields: { category: 'History' }, tags: ['timeline'], content: text, inventory: [] })
+}
+
 /**
  * Turns document blocks into a bundle. A rules document (see `houseRulesFromBlocks`) becomes house
  * rules only, with their settings read from the text; a "House Rules" section inside another
  * document is read the same way and left out of the pages. A calendar document becomes the
  * campaign's calendar (plus a page with its text); a calendar section inside another document too.
+ * A timeline document, or a timeline section ("Timeline", "Chronology"), becomes World History.
  */
 export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOptions = {}): AnalysisResult {
   const asRules = houseRulesFromBlocks(blocks, { fileName: name })
@@ -846,11 +854,26 @@ export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOpti
       return result
     }
   }
+  if (isTimelineDocument(blocks, name)) {
+    const read = timelineDocument(blocks)
+    if (read.history.length >= 2) {
+      const result: AnalysisResult = { bundle: emptyBundle(name), notes: [] }
+      result.bundle.history = read.history
+      addTimelineIntro(result, read.title || 'Timeline', read.intro)
+      return result
+    }
+  }
   const { sections, rest: withoutRules } = splitHouseRuleSections(blocks)
-  const calendarPart = splitCalendarSections(sections.length ? withoutRules : blocks)
-  const rest = calendarPart.calendar ? calendarPart.rest : withoutRules
-  const result = analyzeContent(sections.length || calendarPart.calendar ? rest : blocks, name, opts)
+  let rest = sections.length ? withoutRules : blocks
+  const calendarPart = splitCalendarSections(rest)
+  if (calendarPart.calendar) rest = calendarPart.rest
+  // Timeline sections ("Timeline", "Chronology", "World History") become World History entries.
+  const timeline = splitTimelineSections(rest)
+  if (timeline.history.length) rest = timeline.rest
+  const result = analyzeContent(rest, name, opts)
   if (calendarPart.calendar) addCalendar(result, calendarPart.calendar, calendarPart.sections)
+  result.bundle.history.push(...timeline.history)
+  for (const intro of timeline.intros) addTimelineIntro(result, intro.title, intro.text)
   for (const section of sections) {
     const found = houseRulesFromBlocks(section)
     result.bundle.houseRules.push(...found.rules)

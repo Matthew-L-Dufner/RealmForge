@@ -9,12 +9,14 @@ import { matchesQuery } from '../lib/entities'
 import { useHouseRules } from '../stores/codexStores'
 import { useImport } from '../stores/importStore'
 import { useUi } from '../stores/uiStore'
-import { useActiveCampaign } from '../stores/worldStore'
+import { useActiveCampaign, useGameRules } from '../stores/worldStore'
 
 /** House rules of the world: each one is either run by the app (with settings) or kept for reference. */
 export function HouseRulesPage() {
   const { items, selectedId, select, create } = useHouseRules()
   const campaign = useActiveCampaign()
+  // With no campaign open, a rule applies when it is on for the world's default game rules.
+  const rules = useGameRules()
   const [query, setQuery] = useState('')
   const selected = items.find((r) => r.id === selectedId)
 
@@ -93,7 +95,7 @@ export function HouseRulesPage() {
             <div key={area}>
               <ListGroupLabel count={rows.length}>{area}</ListGroupLabel>
               {rows.map((r) => {
-                const on = campaign ? ruleApplies(r, campaign.rules, campaign.houseRulesOff) : r.enabled
+                const on = ruleApplies(r, rules, campaign?.houseRulesOff ?? [])
                 return (
                   <ListItem
                     key={r.id}

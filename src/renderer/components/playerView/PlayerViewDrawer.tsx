@@ -1,6 +1,6 @@
 import { ClipboardList, FileText, Image, Link2, Map as MapIcon, Maximize, MonitorPlay, MonitorX, Plus, Square, Trash2, Upload } from 'lucide-react'
 import { useState } from 'react'
-import type { HandoutRecord } from '@shared/domain'
+import type { HandoutRecord, HandoutSourceKind } from '@shared/domain'
 import { assetUrl } from '@preload/types'
 import type { PlayerSceneMode } from '../../lib/playerFrame'
 import { cn, errorMessage } from '../../lib/utils'
@@ -281,7 +281,7 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
 }
 
 /** The wiki page or NPC a handout was made from. */
-function HandoutSource({ kind, id }: { kind: 'wiki' | 'creature'; id: string }) {
+function HandoutSource({ kind, id }: { kind: HandoutSourceKind; id: string }) {
   const title = useEntityTitle({ kind, id })
   if (!title) return null
   return (

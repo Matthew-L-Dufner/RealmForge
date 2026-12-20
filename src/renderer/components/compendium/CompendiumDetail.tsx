@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { CompendiumText } from './CompendiumText'
 import { useMemo } from 'react'
 import { renameDeep } from '../../lib/houseRules'
+import { useWorld } from '../../stores/worldStore'
 import { useActiveRules } from '../../stores/houseRulesStore'
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -41,6 +42,8 @@ export function spellDuration(s: Pick<SrdSpell, 'duration' | 'concentration'>): 
 }
 
 function SpellView({ edition, spell, compact }: { edition: SrdEdition; spell: SrdSpell; compact: boolean }) {
+  // Characters and loot are the campaign's: working on the world alone has neither.
+  const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
   const party = useParty((s) => s.items)
   const ref = compendiumId('spell', edition, spell.slug)
   const casters = party.filter((p) => !p.spellcasting.spells.some((s) => s.ref === ref))
@@ -86,22 +89,24 @@ function SpellView({ edition, spell, compact }: { edition: SrdEdition; spell: Sr
       )}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="outline" disabled={party.length === 0} title={party.length === 0 ? 'Add characters on the Party page first' : undefined}>
-              <UserPlus /> Add to a character
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="min-w-44">
-            <DropdownMenuLabel>Add {spell.name} to…</DropdownMenuLabel>
-            {casters.length === 0 && <div className="px-2 py-1.5 text-xs text-muted-foreground">Every character has it</div>}
-            {casters.map((pc) => (
-              <DropdownMenuItem key={pc.id} onSelect={() => addSpellToCharacter(pc, characterSpellFrom(edition, spell))}>
-                {pc.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {inCampaign && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" disabled={party.length === 0} title={party.length === 0 ? 'Add characters on the Party page first' : undefined}>
+                <UserPlus /> Add to a character
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="min-w-44">
+              <DropdownMenuLabel>Add {spell.name} to…</DropdownMenuLabel>
+              {casters.length === 0 && <div className="px-2 py-1.5 text-xs text-muted-foreground">Every character has it</div>}
+              {casters.map((pc) => (
+                <DropdownMenuItem key={pc.id} onSelect={() => addSpellToCharacter(pc, characterSpellFrom(edition, spell))}>
+                  {pc.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <span className="flex-1" />
         {compact && (
           <Button size="sm" variant="ghost" onClick={() => openEntityPage({ kind: 'compendium', id: ref })}>
@@ -115,6 +120,8 @@ function SpellView({ edition, spell, compact }: { edition: SrdEdition; spell: Sr
 }
 
 function ItemView({ edition, item, compact }: { edition: SrdEdition; item: SrdMagicItem; compact: boolean }) {
+  // Characters and loot are the campaign's: working on the world alone has neither.
+  const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
   const party = useParty((s) => s.items)
   const page = useWiki((s) => s.items.find((p) => p.type === 'item' && p.title.trim().toLowerCase() === item.name.toLowerCase()))
   const data = useCompendium((s) => s.data[edition])
@@ -183,23 +190,25 @@ function ItemView({ edition, item, compact }: { edition: SrdEdition; item: SrdMa
       )}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm">
-              <HandCoins /> Add to loot
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="min-w-44">
-            <DropdownMenuLabel>Give {item.name} to…</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => void addItemToLoot(edition, item, null)}>Party stash</DropdownMenuItem>
-            {party.length > 0 && <DropdownMenuSeparator />}
-            {party.map((pc) => (
-              <DropdownMenuItem key={pc.id} onSelect={() => void addItemToLoot(edition, item, pc.id)}>
-                {pc.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {inCampaign && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm">
+                <HandCoins /> Add to loot
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="min-w-44">
+              <DropdownMenuLabel>Give {item.name} to…</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => void addItemToLoot(edition, item, null)}>Party stash</DropdownMenuItem>
+              {party.length > 0 && <DropdownMenuSeparator />}
+              {party.map((pc) => (
+                <DropdownMenuItem key={pc.id} onSelect={() => void addItemToLoot(edition, item, pc.id)}>
+                  {pc.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {page && (
           <Button size="sm" variant="outline" onClick={() => openEntity({ kind: 'wiki', id: page.id })} title="This world's page for the item">
             <Sparkles /> World page

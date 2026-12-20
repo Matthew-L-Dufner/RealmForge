@@ -43,7 +43,10 @@ import { WelcomePage } from './pages/WelcomePage'
 import { WorldHubPage } from './pages/WorldHubPage'
 import { useUi } from './stores/uiStore'
 import { useWorldBackups } from './stores/worldBackups'
-import { useWorld } from './stores/worldStore'
+import { useWorld, useWorldOnly, WORLD_PAGES } from './stores/worldStore'
+import { HistoryPage } from './pages/HistoryPage'
+import { Button } from './components/ui/button'
+import { Play } from 'lucide-react'
 
 function useGlobalShortcuts(enabled: boolean) {
   useEffect(() => {
@@ -64,9 +67,32 @@ function useGlobalShortcuts(enabled: boolean) {
   }, [enabled])
 }
 
+/** A Campaign page while working on the world alone. */
+function NeedsCampaign() {
+  const session = useWorld((s) => s.session)
+  const openCampaign = useWorld((s) => s.openCampaign)
+  return (
+    <div className="grid h-full place-items-center p-10" data-testid="needs-campaign">
+      <div className="flex max-w-md flex-col items-center gap-3 text-center">
+        <p className="font-display text-lg font-semibold">This page belongs to a campaign</p>
+        <p className="text-sm text-muted-foreground">You are working on the world without a campaign. Open one to use the party, quests, combat, the calendar and the clock.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {session?.campaigns.map((c) => (
+            <Button key={c.id} size="sm" variant="secondary" onClick={() => void openCampaign(c.id)}>
+              <Play /> {c.name}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Shell() {
   const page = useUi((s) => s.page)
   const drawer = useUi((s) => s.drawer)
+  const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
+  const campaignPage = !inCampaign && !WORLD_PAGES.includes(page)
 
   return (
     <div className="flex h-full">
@@ -81,21 +107,27 @@ function Shell() {
           </div>
           {page === 'settings' && <SettingsPage />}
           {page === 'wiki' && <WikiPage />}
-          {page === 'quests' && <QuestsPage />}
           {page === 'npcs' && <NpcsPage />}
-          {page === 'party' && <PartyPage />}
-          {page === 'combat' && <CombatPage />}
-          {page === 'loot' && <LootPage />}
+          {page === 'history' && <HistoryPage />}
           {page === 'tables' && <TablesPage />}
           {page === 'compendium' && <CompendiumPage />}
           {page === 'homebrew' && <HomebrewPage />}
-          {page === 'calendar' && <CalendarPage />}
-          {page === 'sessions' && <SessionsPage />}
-          {page === 'tracker' && <TrackerPage />}
-          {page === 'gathering' && <GatheringPage />}
           {page === 'rules' && <HouseRulesPage />}
           {page === 'species' && <SpeciesPage />}
-          {page === 'saves' && <SavesPage />}
+          {campaignPage && <NeedsCampaign />}
+          {inCampaign && (
+            <>
+              {page === 'quests' && <QuestsPage />}
+              {page === 'party' && <PartyPage />}
+              {page === 'combat' && <CombatPage />}
+              {page === 'loot' && <LootPage />}
+              {page === 'calendar' && <CalendarPage />}
+              {page === 'sessions' && <SessionsPage />}
+              {page === 'tracker' && <TrackerPage />}
+              {page === 'gathering' && <GatheringPage />}
+              {page === 'saves' && <SavesPage />}
+            </>
+          )}
 
           {drawer?.kind === 'dice' && <DiceTray />}
           {drawer?.kind === 'pin' && <PinDetailDrawer key={drawer.pinId} pinId={drawer.pinId} />}
@@ -110,11 +142,15 @@ function Shell() {
         </main>
       </div>
       <CommandPalette />
-      <PlayerViewSync />
-      <LoreWatcher />
-      <ArmorSync />
-      <HomebrewSync />
-      <LoreAlertCard />
+      {inCampaign && (
+        <>
+          <PlayerViewSync />
+          <LoreWatcher />
+          <ArmorSync />
+          <HomebrewSync />
+          <LoreAlertCard />
+        </>
+      )}
       <ImportDialog />
       <LinkSuggestMenu />
     </div>
@@ -123,18 +159,19 @@ function Shell() {
 
 export default function App() {
   const { session, ready, init } = useWorld()
-  const inCampaign = !!session?.activeCampaignId
+  const worldOnly = useWorldOnly()
+  const inShell = !!session?.activeCampaignId || worldOnly
   const restores = useWorldBackups((s) => s.restores)
 
   useEffect(() => {
     void init()
   }, [init])
 
-  useGlobalShortcuts(inCampaign)
+  useGlobalShortcuts(inShell)
 
   return (
     <TooltipProvider delayDuration={300}>
-      {!ready ? null : !session ? <WelcomePage /> : inCampaign ? <Shell /> : <WorldHubPage key={`${session.world.id}:${restores}`} />}
+      {!ready ? null : !session ? <WelcomePage /> : inShell ? <Shell /> : <WorldHubPage key={`${session.world.id}:${restores}`} />}
       <Toaster />
     </TooltipProvider>
   )

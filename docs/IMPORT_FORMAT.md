@@ -19,7 +19,7 @@ and writing to the database lives in `applyBundle()` (`src/main/services/bundleI
 { "format": "realmforge", "version": 1, "name": "Saltmarsh",
   "wiki": [], "creatures": [], "quests": [], "tables": [], "maps": [],
   "characters": [], "encounters": [], "events": [], "handouts": [], "reactions": [], "houseRules": [],
-  "overlays": [], "calendar": null }
+  "overlays": [], "calendar": null, "history": [] }
 ```
 
 Every section is optional. Unknown fields are ignored. `normalizeBundle()` also accepts some
@@ -35,7 +35,8 @@ common alternatives:
 - A table entry `range` such as `"3-4"` in place of `weight`.
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
 - `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
-  `rules` for `houseRules`, `speciesOverlays` for `overlays`.
+  `rules` for `houseRules`, `speciesOverlays` for `overlays`, `timeline`, `worldHistory`, `eras` and
+  `holidays` for `history`.
 
 ## Deities and kinds of groups
 
@@ -315,9 +316,16 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
 
 ## Calendar
 
-A bundle can bring the campaign's calendar. Importing it replaces the open campaign's calendar;
-the campaign clock doesn't move: *today* is renamed to the bundle's `today` (or keeps its date
-number when there is none), so events, trackers and the timeline stay where they were.
+A bundle can bring the setting's calendar. It becomes the **world calendar**: every campaign that
+follows it reads its dates in it, each with its own *today*. With `"scope": "campaign"` (or
+`"for": "campaign"`) it is only the open campaign's own calendar, and the world and the other
+campaigns keep theirs; that needs an open campaign. The campaign clock doesn't move: *today* is
+renamed to the bundle's `today` (or keeps its date number when there is none), so events, trackers
+and the timeline stay where they were. On the World Hub (no campaign open) a world calendar is
+saved and new campaigns start on `today`.
+
+With a world calendar, the bundle's **yearly** events become World History holidays (shared by every
+campaign); one-off events stay events of the open campaign.
 
 ```json
 { "calendar": {
@@ -365,6 +373,53 @@ The Calendar page's **Import calendar…** button and the import dialog also rea
   a calendar (or named *calendar* / *reckoning*) becomes the calendar plus a lore page with its
   text; a *Calendar* section in another document sets the calendar and the rest is read as usual. A
   note named or filed as a calendar in a notes folder does the same.
+
+## World History
+
+`history` lists the world's past. It is world content: shared by every campaign and imported on the
+World Hub too. Dates are in the world calendar.
+
+```json
+{ "history": [
+    { "kind": "era", "title": "The Age of Ash", "year": 1201, "endYear": 1240, "content": "An age of fire." },
+    { "kind": "event", "title": "The Fall of Highkeep", "year": 1210, "month": "Secondmonth", "day": 15,
+      "content": "A dragon burned [[Highkeep]]." },
+    { "kind": "event", "title": "The Long Siege", "year": 1250, "endYear": 1255 },
+    { "kind": "event", "title": "The First Song", "era": "The Age of Ash" },
+    { "kind": "holiday", "title": "Lantern Night", "month": "Firstmonth", "day": 15 }
+  ] }
+```
+
+- `kind`: `event` (default), `era` (also `age`, `epoch`, `period`, `reign`, `dynasty`) or `holiday`
+  (also `festival`, `feast`, `observance`; or `"yearly": true`).
+- Events are dated as exactly as they say: `year` (a number or text such as `"1024 DR"`, `"Year
+  312"`, negative before year 0), `month` (a name in the world calendar or a number from 1) and
+  `day`; `precision` (`day`, `month`, `year`, `era`) is worked out from what is given. A month the
+  calendar doesn't have dates the event to its year, with a warning. `endYear` for events that lasted
+  years. An event known only by its era names it in `era` (an era of this bundle or of the world).
+- Eras have `year` (first year) and `endYear` (last year; leave it out while the era goes on).
+  `start`/`end`, `from`/`to` and a `date` object are accepted too.
+- Holidays need `month` and `day`.
+- `content` is markdown; `[[links]]` resolve like wiki content, and the linked pages and NPCs list
+  the entry under *In world history*.
+- `timeline`, `worldHistory`, `eras` (as eras) and `holidays` (as holidays) are read as `history`.
+- An entry with the same kind, title and year as one the world has is skipped with a warning.
+
+**Documents:** a *Timeline*, *Chronology*, *World History* or *History of the world/realm* section
+(or a document titled so) becomes World History: lines that start with a date are events
+(`Year 312 — the founding of Highkeep.`, `1024 DR: The Fall of Highkeep. A dragon came.`,
+`15 Mirtul 1024: …`, `Mirtul 1024: …`, `50 BC: …`, `| 1024 DR | The fall | text |` table rows);
+the first sentence is the title and the rest its text, and paragraphs that follow join the entry
+above. A range with an era word (`1201–1240: The Age of Ash`) is an era; other ranges are events
+that lasted years. A heading with its years (`### The Third Age (1201 DR – present)`) is an era, and
+undated list items under it are events of that era. A bare *History* heading inside an entry stays
+part of that entry, and a section with no dated lines stays prose.
+
+**Notes:** notes in `History/`, `Timeline/` or `Eras/` folders, or with `type: history`,
+`timeline`, `era`, `event` or `holiday`: a note dated in its front matter (`year`/`date`/`start`,
+`end`, `month`, `day`, `era`) or its file name (`1024 DR - The Sundering.md`) is one entry with the
+note as its text; a timeline note's dated lines are entries of their own; an undated note stays a
+lore page.
 
 ## Other formats
 

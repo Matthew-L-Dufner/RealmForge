@@ -7,7 +7,7 @@ import { cn } from '../../lib/utils'
 import { useCompendium } from '../../stores/compendiumStore'
 import { useCreatures, useLoot, useParty, useQuests, useReactions, useWiki } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
-import { useActiveCampaign } from '../../stores/worldStore'
+import { currentGameRules, useActiveCampaign, useGameRules } from '../../stores/worldStore'
 import { EntityPicker } from '../codex/EntityPicker'
 import { Button } from '../ui/button'
 import { Input, NativeSelect, Textarea } from '../ui/input'
@@ -29,8 +29,8 @@ const DESCRIPTORS = ['evil', 'good', 'chaotic', 'lawful', 'death', 'fear', 'mind
 function useSuggestions(trigger: ReactionTrigger): string[] {
   const party = useParty((s) => s.items)
   const wiki = useWiki((s) => s.items)
-  const campaign = useActiveCampaign()
-  const edition = editionForRules(campaign?.rules ?? '5.5e')
+  const gameRules = useGameRules()
+  const edition = editionForRules(gameRules)
   const spells = useCompendium((s) => (trigger === 'spell' ? s.data[edition]?.spells : undefined))
   return useMemo(() => {
     // The world's homebrew library pages of a type.
@@ -151,7 +151,7 @@ function TargetInput({
         aria-label={TRIGGER_LABELS[trigger].label}
         placeholder={TRIGGER_LABELS[trigger].hint}
         onFocus={() => {
-          if (trigger === 'spell') void useCompendium.getState().load(editionForRules(campaign?.rules ?? '5.5e'))
+          if (trigger === 'spell') void useCompendium.getState().load(editionForRules(currentGameRules()))
         }}
         onChange={(e) => {
           const text = e.target.value

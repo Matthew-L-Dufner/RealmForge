@@ -108,12 +108,18 @@ const ENTRY_SHAPES = `{
     "name": "Goblin Ambush", "notes": "<markdown: tactics, terrain, treasure>",
     "creatures": [ { "name": "Goblin", "count": 4 }, { "name": "Bugbear", "count": 1 } ]   // names of creatures in this bundle, the world or the SRD
   } ],
-  "events": [ { "title": "Greengrass festival", "year": 1492 or null, "month": "Greengrass" or 3, "day": 1, "yearly": true, "notes": "" } ],   // campaign calendar
-  "calendar": {                                     // optional: the setting's own calendar (replaces the campaign's; no time passes)
+  "events": [ { "title": "Greengrass festival", "year": 1492 or null, "month": "Greengrass" or 3, "day": 1, "yearly": true, "notes": "" } ],   // campaign calendar (with a world calendar, yearly ones become World History holidays)
+  "calendar": {                                     // optional: the setting's own calendar (becomes the world calendar; "scope": "campaign" for the open campaign only; no time passes)
     "calendar": { "name": "...", "months": [ { "name": "...", "days": 30, "leapDays": 0, "intercalary": false } ],
                   "weekdays": ["..."], "weekMode": "continuous" | "perMonth", "leapRule": "none" | "every4" | "gregorian", "yearSuffix": "..." },
     "today": { "year": 1024, "monthIndex": 0, "day": 1, "minuteOfDay": 480 } or null   // monthIndex counts from 0
   },
+  "history": [                                     // World History, shared by every campaign (dates in the world calendar)
+    { "kind": "era", "title": "The Age of Ash", "year": 1201, "endYear": 1240, "content": "<markdown>" },   // endYear null = still going
+    { "kind": "event", "title": "The Fall of Highkeep", "year": 1024, "month": "Mirtul" or null, "day": 15 or null, "content": "<markdown with [[links]]>" },
+    { "kind": "event", "title": "The First Song", "era": "The Age of Ash", "year": null },   // known only by its era
+    { "kind": "holiday", "title": "Midwinter", "month": "Hammer", "day": 1 }   // every year
+  ],
   "handouts": [ { "title": "Letter from Sildar", "text": "<what the players read>", "notes": "<DM-only>", "campaignOnly": false } ],
   "characters": [ {                                 // player characters for the open campaign
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
@@ -174,6 +180,7 @@ Extract every distinct, reusable entry the text describes:
 - tables: every random/rollable table, with weights equal to the number of die faces each row covers.
 - encounters: fights the text sets up ("4 goblins and a bugbear wait in ambush"), named after the place or situation, with each kind of foe and how many. Creature names must match the creatures you extract or standard 5e monsters.
 - events: dated happenings (festivals, deadlines, a ritual on a given day) with month and day as the text gives them; year null when not stated.
+- history: the setting's past as a timeline (World History): "event" entries for things that happened, dated as exactly as the text says (precision "day", "month" or "year"; "era" with the era's name in "era" when only the age is known; endYear for events that lasted years), "era" entries for ages, epochs and reigns with their first and last years (endYear null when still going), and "holiday" entries for days celebrated every year (month and day). Negative years are before year 0 (BC). Text about an entry goes in "content".
 - wiki: locations (including keyed areas like "A1. Guard Room", nested under their dungeon/town via "parent"), factions and other groups (with their kind: religious organization, guild, noble house…), deities (gods, goddesses, saints and other divine beings, type deity, with domains, holy symbol, alignment and pantheon; their churches and orders are factions), shops (with inventory and prices), magic items (with itemType, rarity, attunement) and lore; and the homebrew spells, classes, subclasses, species and feats the text defines (types spell, class, subclass, species, feat, with their fields; the rules text goes in "content").
 - reactions: how an NPC, place, faction or quest reacts to a kind of character or what they carry or cast, when the text says so ("the priests attack anyone bearing the symbol of Bane", "the dryad flees from fire", "elves are refused entry"). "source" is the exact name of the NPC, wiki entry or quest; "trigger" is item, spell, school (of magic), damage (type), class, species or trait; "target" is what they react to; "check" a DC the text gives.
 - houseRules: rule changes the text states (house rules, variant or setting rules). "kind" is the matching kind from the list below and "params" its settings as a JSON object written as a string, read from the text; a rule no kind covers is "reference" with "params": "{}". "text" is the rule as written. "editions" lists the game rules it is limited to ("3.5e", "5e", "5.5e"), or [] for all. A document that is a set of rules gives only houseRules.
@@ -272,6 +279,19 @@ export const ANALYSIS_JSON_SCHEMA = obj({
   tables: list(obj({ name: S, dice: S, folder: S, description: S, entries: list(obj({ text: S, weight: I })) })),
   encounters: list(obj({ name: S, notes: S, creatures: list(obj({ name: S, count: I })) })),
   events: list(obj({ title: S, year: NI, month: S, day: I, yearly: { type: 'boolean' }, notes: S })),
+  history: list(
+    obj({
+      kind: enumOf(['event', 'era', 'holiday']),
+      title: S,
+      precision: enumOf(['day', 'month', 'year', 'era']),
+      year: NI,
+      month: S,
+      day: NI,
+      endYear: NI,
+      era: S,
+      content: S
+    })
+  ),
   reactions: list(
     obj({
       source: S,

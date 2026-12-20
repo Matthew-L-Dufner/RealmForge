@@ -25,6 +25,7 @@ import {
 } from './statblock'
 import { homebrewFieldsFrom } from './homebrew'
 import type { CalendarConfig } from './calendar'
+import { HISTORY_PRECISIONS, type HistoryKind, type HistoryPrecision } from './history'
 import { normalizeBundleCalendar, type BundleCalendar } from './calendarImport'
 import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
 import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
@@ -201,6 +202,23 @@ export interface BundleEvent {
   notes: string
 }
 
+/** A World History entry (world content). Months are names or 1-based numbers in the world calendar. */
+export interface BundleHistoryEntry {
+  title: string
+  kind: HistoryKind
+  /** How exactly an event is dated (eras and holidays: ignored). */
+  precision: HistoryPrecision
+  year: number | null
+  month: string
+  day: number | null
+  /** Last year of an era or of an event that lasted years. */
+  endYear: number | null
+  /** The era an event is dated to when its year is unknown (an era of this bundle or of the world, by name). */
+  era: string
+  /** Markdown; `[[links]]` resolve like wiki content. */
+  content: string
+}
+
 /** A player handout: text, or an image with a caption. */
 export interface BundleHandout {
   title: string
@@ -264,8 +282,10 @@ export interface ImportBundle {
   houseRules: BundleHouseRule[]
   /** Species adjustment overlays (`realmforge.species_overlay/1` definitions, checked). */
   overlays: SpeciesOverlayDefinition[]
-  /** A calendar for the open campaign (replaces its calendar; campaign content). */
+  /** A calendar for the world (or only the open campaign: `scope`). */
   calendar?: BundleCalendar | null
+  /** World History: dated events, eras and yearly holidays (world content). */
+  history: BundleHistoryEntry[]
 }
 
 export function emptyBundle(name = ''): ImportBundle {
@@ -285,7 +305,8 @@ export function emptyBundle(name = ''): ImportBundle {
     reactions: [],
     houseRules: [],
     overlays: [],
-    calendar: null
+    calendar: null,
+    history: []
   }
 }
 
@@ -306,11 +327,15 @@ export interface BundleApplyResult {
     reactions: number
     houseRules: number
     overlays: number
-    /** 1 when the campaign's calendar was replaced. */
+    /** 1 when the calendar was replaced. */
     calendar: number
+    /** World History entries added. */
+    history: number
   }
-  /** The campaign's calendar after the import, when the bundle had one. */
+  /** The open campaign's calendar after the import, when the bundle had one. */
   calendar?: CalendarConfig
+  /** The world calendar after the import, when the bundle replaced it. */
+  worldCalendar?: CalendarConfig
   /** Linkable entries created, in bundle order (wiki, creatures, quests, tables, maps, characters, encounters). */
   created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map' | 'character' | 'encounter'; id: string }[]
   warnings: string[]
@@ -520,6 +545,45 @@ export interface NormalizeResult {
 }
 
 /** Validates and cleans a bundle from JSON. Throws only when the input isn't a bundle at all. */
+const HISTORY_KIND_WORDS: Record<string, HistoryKind> = {
+  event: 'event', happening: 'event', battle: 'event', war: 'event', founding: 'event',
+  era: 'era', age: 'era', epoch: 'era', period: 'era', reign: 'era', dynasty: 'era',
+  holiday: 'holiday', festival: 'holiday', feast: 'holiday', 'holy day': 'holiday', celebration: 'holiday', observance: 'holiday'
+}
+
+/** A year from a number or text ("1371", "1371 DR", "-50", "Year 312"); null if there is none. */
+export function yearOf(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v) : null
+  if (typeof v !== 'string') return null
+  const m = /(^|[^\d-])(-?\d{1,7})(?!\d)/.exec(v.replace(/,(?=\d{3})/g, ''))
+  return m ? Number(m[2]) : null
+}
+
+/** One World History entry from a bundle, or the reason it was skipped. */
+function historyEntry(h: unknown): BundleHistoryEntry | string {
+  if (!isObj(h)) return 'Skipped a history entry that is not an object.'
+  const title = str(h.title ?? h.name ?? h.event, 300)
+  if (!title) return 'Skipped a history entry without a title.'
+  const kindWord = str(h.kind ?? h.type, 40).toLowerCase()
+  const kind: HistoryKind = ownValue(HISTORY_KIND_WORDS, kindWord) ?? (h.yearly === true || h.everyYear === true ? 'holiday' : 'event')
+  const date = isObj(h.date) ? h.date : h
+  const year = kind === 'holiday' ? null : yearOf(date.year ?? date.start ?? date.from ?? (typeof h.date === 'string' || typeof h.date === 'number' ? h.date : undefined))
+  const month = str(date.month, 60)
+  const dayN = Math.round(num(date.day, NaN))
+  const day = dayN >= 1 && dayN <= 1000 ? dayN : null
+  const endYear = yearOf(date.endYear ?? date.end ?? date.to ?? date.until ?? h.endYear)
+  const era = str(h.era ?? date.era, 200)
+  if (kind === 'holiday' && (!month || day === null)) return `Skipped holiday "${title}": it needs a month and a day.`
+  const precisionWord = str(h.precision, 20).toLowerCase()
+  // Holidays are dated to the day and eras by years; an event as exactly as it says, else by what it has.
+  let precision: HistoryPrecision
+  if (kind === 'holiday') precision = 'day'
+  else if (kind === 'era') precision = 'year'
+  else if ((HISTORY_PRECISIONS as readonly string[]).includes(precisionWord)) precision = precisionWord as HistoryPrecision
+  else precision = year === null ? 'era' : month && day !== null ? 'day' : month ? 'month' : 'year'
+  return { title, kind, precision, year, month, day, endYear, era, content: longText(h.content ?? h.description ?? h.text ?? h.notes ?? h.summary) }
+}
+
 export function normalizeBundle(raw: unknown): NormalizeResult {
   // An overlay file (one definition or a list of them) is a bundle of overlays; `{ overlays }`
   // is read below like any bundle.
@@ -766,6 +830,12 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       yearly: bool(ev.yearly ?? ev.repeatsYearly, false),
       notes: str(ev.notes ?? ev.description, 4000)
     })
+  }
+
+  for (const h of [...arr(raw.history), ...arr(raw.timeline), ...arr(raw.worldHistory), ...arr(raw.eras).map((e) => (isObj(e) ? { kind: 'era', ...e } : e)), ...arr(raw.holidays).map((e) => (isObj(e) ? { kind: 'holiday', ...e } : e))]) {
+    const entry = historyEntry(h)
+    if (typeof entry === 'string') warnings.push(entry)
+    else bundle.history.push(entry)
   }
 
   for (const h of arr(raw.handouts)) {
@@ -1167,6 +1237,8 @@ export function mergeBundles(name: string, parts: ImportBundle[]): ImportBundle 
     }
     for (const o of p.overlays ?? []) if (!out.overlays.some((x) => x.id === o.id)) out.overlays.push(o)
     if (p.calendar) out.calendar = p.calendar
+    const hkey = (h: BundleHistoryEntry) => `${h.kind}|${key(h.title)}|${h.year ?? ''}`
+    for (const h of p.history ?? []) if (!out.history.some((x) => hkey(x) === hkey(h))) out.history.push(h)
   }
   return out
 }
@@ -1185,6 +1257,7 @@ export function bundleItemCount(b: ImportBundle): number {
     b.reactions.length +
     (b.houseRules?.length ?? 0) +
     (b.overlays?.length ?? 0) +
+    (b.history?.length ?? 0) +
     (b.calendar ? 1 : 0)
   )
 }

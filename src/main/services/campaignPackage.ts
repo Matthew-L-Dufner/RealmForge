@@ -18,6 +18,7 @@ import type {
   CampaignSaveInfo,
   CampaignSnapshot,
   CreatureRecord,
+  GameRules,
   HandoutRecord,
   LoreAlertRecord,
   LoreReactionRecord,
@@ -34,6 +35,8 @@ import { isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleReco
 import { validateOverlay, type SpeciesOverlayRecord } from '../../shared/speciesOverlay'
 import { normalizeSheet } from '../../shared/pcSheet'
 import { isHomebrewType } from '../../shared/homebrew'
+import { cleanDayOffset, normalizeCalendar, sameCalendar, withoutDayOffset, type CalendarConfig } from '../../shared/calendar'
+import { normalizeHistoryDates, type HistoryEventRecord } from '../../shared/history'
 import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
 import {
@@ -53,7 +56,9 @@ import {
   randomTables,
   sessionLog,
   sessions,
-  wikiPages
+  wikiPages,
+  worldEvents,
+  worlds
 } from '../db/schema'
 import * as timeline from '../db/timeline'
 import { ASSET_FOLDERS, resolveAssetPath } from './assetStore'
@@ -67,9 +72,11 @@ export interface PackageManifest {
   format: typeof CAMPAIGN_FORMAT
   version: number
   exportedAt: number
-  world: { id: string; name: string }
+  /** The world; `calendar` is its calendar (files from before Phase 19 have none). */
+  world: { id: string; name: string; calendar?: CalendarConfig; rules?: GameRules }
+  /** `calendar` is the calendar the campaign reads dates in (with its today); `ownCalendar` = not the world's. */
   campaign: Pick<CampaignInfo, 'id' | 'name' | 'description' | 'xpMode' | 'calendar' | 'gameTime' | 'rules' | 'stashCoins' | 'createdAt'> &
-    Partial<Pick<CampaignInfo, 'houseRulesOff'>>
+    Partial<Pick<CampaignInfo, 'houseRulesOff' | 'ownCalendar'>>
   /** True when the whole world was included, not only what the campaign uses. */
   wholeWorld: boolean
   saves: Pick<CampaignSaveInfo, 'id' | 'name' | 'kind' | 'gameTime' | 'createdAt'>[]
@@ -107,6 +114,8 @@ export interface WorldContent {
   overlays: SpeciesOverlayRecord[]
   /** Link index rows of the included world entries. */
   links: SnapshotLink[]
+  /** World History (every entry: a campaign is played in the world's history). */
+  history: HistoryEventRecord[]
 }
 
 export interface CampaignPackage {
@@ -130,7 +139,7 @@ export interface BuildOptions {
   noWorld?: boolean
 }
 
-const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], houseRules: [], overlays: [], links: [] })
+const emptyWorld = (): WorldContent => ({ maps: [], pins: [], zones: [], wiki: [], creatures: [], tables: [], handouts: [], reactions: [], houseRules: [], overlays: [], links: [], history: [] })
 
 /** Overlays (by their own id) on the snapshots' characters and monsters and on the included creatures. */
 function usedOverlays(db: WorldDb, snapshots: CampaignSnapshot[], worldCreatures: Pick<CreatureRecord, 'overlay'>[]): SpeciesOverlayRecord[] {
@@ -198,6 +207,9 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
   // The homebrew library (spells, classes, subclasses, species, feats) goes with every campaign, like house rules:
   // characters name its classes and species in plain text, so "used" can't be told reliably.
   for (const w of allWiki.values()) if (w.type !== 'item' && isHomebrewType(w.type)) add('wiki', w.id)
+  // World History goes with every campaign too, with the pages and NPCs it mentions.
+  const history = repo.listHistory(db)
+  const historyIds = new Set(history.map((h) => h.id))
   const worldPins = db.select().from(mapPins).where(isNull(mapPins.campaignId)).all()
   const worldZones = db.select().from(mapZones).where(isNull(mapZones.campaignId)).all()
   const worldLinks = db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
@@ -220,7 +232,7 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
       add(p.entityKind, p.entityId)
     }
     for (const z of worldZones) if (ids.map.has(z.mapId)) add('table', z.randomTableId)
-    for (const l of worldLinks) if ((ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId)) add(l.toKind, l.toId)
+    for (const l of worldLinks) if ((ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId) || (l.fromKind === 'history' && historyIds.has(l.fromId))) add(l.toKind, l.toId)
     for (const r of worldReactions) if (sourceUsed(r) && r.trigger === 'item') add('wiki', r.targetRef)
     changed = ids.map.size + ids.wiki.size + ids.creature.size + ids.table.size !== before
   }
@@ -237,7 +249,8 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     reactions: worldReactions.filter(sourceUsed),
     houseRules: repo.listHouseRules(db),
     overlays: [],
-    links: worldLinks.filter((l) => (ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId))
+    links: worldLinks.filter((l) => (ids as Record<string, Set<string>>)[l.fromKind]?.has(l.fromId) || (l.fromKind === 'history' && historyIds.has(l.fromId))),
+    history
   }
 }
 
@@ -253,7 +266,8 @@ function wholeWorld(db: WorldDb): WorldContent {
     reactions: db.select().from(loreReactions).where(isNull(loreReactions.campaignId)).all(),
     houseRules: repo.listHouseRules(db),
     overlays: repo.listSpeciesOverlays(db),
-    links: db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all()
+    links: db.select().from(entityLinks).where(isNull(entityLinks.campaignId)).all(),
+    history: repo.listHistory(db)
   }
 }
 
@@ -301,13 +315,14 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
       format: CAMPAIGN_FORMAT,
       version: CAMPAIGN_FORMAT_VERSION,
       exportedAt: Date.now(),
-      world: { id: world.id, name: world.name },
+      world: { id: world.id, name: world.name, calendar: repo.worldFields(db).calendar, rules: world.rules },
       campaign: {
         id: campaign.id,
         name: campaign.name,
         description: campaign.description,
         xpMode: campaign.xpMode,
         calendar: campaign.calendar,
+        ownCalendar: campaign.ownCalendar,
         gameTime: opts.fromSaveId ? snapshot.gameTime : campaign.gameTime,
         rules: campaign.rules,
         houseRulesOff: campaign.houseRulesOff,
@@ -372,6 +387,7 @@ export function readCampaignFile(file: string): CampaignPackage {
   const world = { ...emptyWorld(), ...(read('world.json') as Partial<WorldContent>) }
   if (!Array.isArray(world.houseRules)) world.houseRules = []
   if (!Array.isArray(world.overlays)) world.overlays = []
+  if (!Array.isArray(world.history)) world.history = []
   const names = new Set(listZipEntries(zip, what))
   const saves = (Array.isArray(manifest.saves) ? manifest.saves : [])
     .filter((s) => names.has(`saves/${s.id}.json`))
@@ -505,6 +521,8 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
       insert(mapZones, w.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId: null, resources: z.resources ?? [] })))
       insert(handouts, w.handouts.map((h) => ({ ...worldRow(h), campaignId: null })))
       insert(entityLinks, w.links.map((l) => ({ ...l, campaignId: null })))
+      // World History keeps its ids, like house rules: copying a campaign back adds nothing.
+      insert(worldEvents, w.history.map((h) => ({ ...worldRow(h), ...normalizeHistoryDates(h) })))
       // World reactions only for entries the world has (it may have deleted some since).
       const worldHas: Record<'wiki' | 'creature', Set<string>> = {
         wiki: new Set(tx.select({ id: wikiPages.id }).from(wikiPages).all().map((r) => r.id)),
@@ -532,6 +550,15 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
       )
 
       const now = Date.now()
+      // The campaign follows this world's calendar when it reads dates the same way; otherwise it keeps
+      // its own. A world with no campaigns and no calendar of its own takes the file's world calendar.
+      const fileCalendar = normalizeCalendar(manifest.campaign.calendar ?? null)
+      const fileWorldCalendar = manifest.world.calendar ? normalizeCalendar(manifest.world.calendar) : null
+      const freshWorld = !world.calendar && !tx.select({ id: campaigns.id }).from(campaigns).limit(1).get()
+      if (freshWorld && (fileWorldCalendar || !sameCalendar(fileCalendar, null))) {
+        tx.update(worlds).set({ calendar: withoutDayOffset(fileWorldCalendar ?? fileCalendar) }).where(eq(worlds.id, world.id)).run()
+      }
+      const targetCalendar = tx.select({ calendar: worlds.calendar }).from(worlds).where(eq(worlds.id, world.id)).get()?.calendar ?? null
       tx.insert(campaigns)
         .values({
           id: campaignId,
@@ -539,7 +566,9 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
           name: uniqueName(tx, opts.name ?? manifest.campaign.name),
           description: manifest.campaign.description ?? '',
           xpMode: manifest.campaign.xpMode ?? 'xp',
-          calendar: manifest.campaign.calendar ?? null,
+          // A copy inside its own world keeps its own calendar even when the two read the same.
+          calendar: sameCalendar(fileCalendar, targetCalendar) && !(manifest.campaign.ownCalendar && manifest.world.id === world.id) ? null : withoutDayOffset(fileCalendar),
+          dayOffset: cleanDayOffset(fileCalendar.dayOffset),
           rules: manifest.campaign.rules ?? '5.5e',
           houseRulesOff: Array.isArray(manifest.campaign.houseRulesOff) ? manifest.campaign.houseRulesOff.filter((x) => typeof x === 'string') : [],
           gameTime: manifest.campaign.gameTime ?? null,

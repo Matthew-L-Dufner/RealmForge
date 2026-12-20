@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import type { BackupInfo, BackupOverview, BackupSettings, CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldSession } from '../../shared/domain'
+import type { BackupInfo, BackupOverview, BackupSettings, CampaignInfo, CampaignPatch, RecentWorld, WorldInfo, WorldPatch, WorldSession } from '../../shared/domain'
 import { connection, openDatabase } from '../db/client'
 import {
   buildCampaignPackage,
@@ -149,8 +149,7 @@ export class WorldManager {
 
   world(): WorldInfo | null {
     if (!this.activeDir || !connection.isOpen) return null
-    const row = repo.getWorldRow(connection.db)
-    return row ? { ...row, dir: this.activeDir } : null
+    return repo.getWorldRow(connection.db) ? { ...repo.worldFields(connection.db), dir: this.activeDir } : null
   }
 
   session(): WorldSession | null {
@@ -159,12 +158,12 @@ export class WorldManager {
     return { world, campaigns: repo.listCampaigns(connection.db), activeCampaignId: this.activeCampaign }
   }
 
-  updateWorld(patch: { name?: string; description?: string }): WorldInfo {
+  updateWorld(patch: WorldPatch): WorldInfo {
     const dir = this.requireDir()
     if (patch.name !== undefined && !patch.name.trim()) throw new Error('World name is required')
-    const row = repo.updateWorldRow(connection.db, patch)
+    repo.updateWorldRow(connection.db, patch)
     this.touchRecent(this.session()!)
-    return { ...row, dir }
+    return { ...repo.worldFields(connection.db), dir }
   }
 
   private worldRef(): WorldRef {

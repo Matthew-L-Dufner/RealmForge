@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { rulesEdition, type CampaignInfo, type CampaignPatch, type RecentWorld, type WorldSession } from '@shared/domain'
+import { rulesEdition, type CampaignInfo, type CampaignPatch, type GameRules, type RecentWorld, type WorldPatch, type WorldSession } from '@shared/domain'
+import { withoutDayOffset, type CalendarConfig } from '@shared/calendar'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { flushCodex, loadCodex, resetCodex } from './codexStores'
@@ -9,12 +10,14 @@ import { usePlayerView } from './playerViewStore'
 import { useSessionLog } from './sessionLogStore'
 import { useMapState } from './mapStateStore'
 import { blockedInPast, usePastLock } from './pastLock'
-import { useUi } from './uiStore'
+import { useUi, type PageId } from './uiStore'
 
 interface WorldState {
   session: WorldSession | null
   recent: RecentWorld[]
   ready: boolean
+  /** Working on the world without a campaign: the main screen with the World pages only. */
+  worldOnly: boolean
 
   init(): Promise<void>
   createWorld(parentDir: string, name: string): Promise<boolean>
@@ -24,7 +27,13 @@ interface WorldState {
   /** Unpacks a `.rfworld` file into a new folder under `parentDir` and opens it on the World Hub. */
   importWorldFile(parentDir: string): Promise<boolean>
   closeWorld(): Promise<void>
-  updateWorld(patch: { name?: string; description?: string }): Promise<void>
+  updateWorld(patch: WorldPatch): Promise<void>
+  /** From the World Hub: the World pages with no campaign open. */
+  enterWorld(page?: PageId): Promise<void>
+  /** Back to the World Hub from working on the world alone. */
+  exitWorld(): Promise<void>
+  /** From a campaign: close it and keep working on the world. */
+  worldFromCampaign(): Promise<void>
   removeRecent(dir: string): Promise<void>
 
   createCampaign(name: string, description?: string): Promise<CampaignInfo | null>
@@ -44,6 +53,18 @@ interface WorldState {
 
 const toast = (err: unknown) => useUi.getState().toast(errorMessage(err), 'error')
 
+/** The session with a new world calendar: campaigns that follow it read their dates in it (each with its own today). */
+function withWorldCalendar(session: WorldSession, calendar: CalendarConfig): WorldSession {
+  const plain = withoutDayOffset(calendar)
+  return {
+    ...session,
+    world: { ...session.world, calendar: plain },
+    campaigns: session.campaigns.map((c) =>
+      c.ownCalendar ? c : { ...c, calendar: c.calendar.dayOffset ? { ...plain, dayOffset: c.calendar.dayOffset } : plain }
+    )
+  }
+}
+
 const campaignSaver = createDebouncedSaver<CampaignPatch>((id, patch) => window.api.campaign.update(id, patch), 400, (err) =>
   useUi.getState().toast(`Auto-save failed: ${errorMessage(err)}`, 'error')
 )
@@ -61,6 +82,8 @@ export const useWorld = create<WorldState>((set, get) => {
   const apply = async (session: WorldSession | null) => {
     const prevCampaign = get().session?.activeCampaignId ?? null
     const prevWorld = get().session?.world.id ?? null
+    // Working on the world alone ends with the world, or when a campaign opens.
+    if (!session || session.world.id !== prevWorld || session.activeCampaignId) set({ worldOnly: false })
     set({ session })
     setTitle(session)
     const changed = session?.activeCampaignId !== prevCampaign || session?.world.id !== prevWorld
@@ -100,6 +123,7 @@ export const useWorld = create<WorldState>((set, get) => {
     session: null,
     recent: [],
     ready: false,
+    worldOnly: false,
 
     init: async () => {
       const [session, recent] = await Promise.all([window.api.world.session(), window.api.world.recent()])
@@ -185,13 +209,45 @@ export const useWorld = create<WorldState>((set, get) => {
     updateWorld: async (patch) => {
       const session = get().session
       if (!session) return
+      if (patch.calendar) set({ session: withWorldCalendar(session, patch.calendar) })
       try {
         const world = await window.api.world.update(patch)
-        set({ session: { ...session, world } })
+        const latest = get().session ?? session
+        set({ session: patch.calendar ? withWorldCalendar({ ...latest, world }, world.calendar) : { ...latest, world } })
         setTitle(get().session)
       } catch (err) {
         toast(err)
       }
+    },
+
+    enterWorld: async (page = 'wiki') => {
+      const session = get().session
+      if (!session || session.activeCampaignId) return
+      useUi.getState().closeDrawer()
+      resetCodex()
+      useMaps.getState().reset()
+      useMapState.getState().reset()
+      useLore.getState().reset()
+      useUi.getState().setRulesEdition(rulesEdition(session.world.rules))
+      useUi.getState().setPage(page)
+      set({ worldOnly: true })
+      await Promise.all([useMaps.getState().load(), loadCodex(false), useLore.getState().load()])
+    },
+
+    exitWorld: async () => {
+      await leaveCurrent()
+      useUi.getState().closeDrawer()
+      set({ worldOnly: false })
+      useMaps.getState().reset()
+      useMapState.getState().reset()
+      useLore.getState().reset()
+      resetCodex()
+    },
+
+    worldFromCampaign: async () => {
+      const page = useUi.getState().page
+      await get().leaveCampaign()
+      if (!get().session?.activeCampaignId) await get().enterWorld(WORLD_PAGES.includes(page) ? page : 'wiki')
     },
 
     removeRecent: async (dir) => {
@@ -235,8 +291,11 @@ export const useWorld = create<WorldState>((set, get) => {
       if (!session) return
       try {
         const updated = await window.api.campaign.update(id, patch)
+        // Calendar changes may have changed the world calendar (and every campaign on it).
+        const fresh = patch.calendar !== undefined || patch.ownCalendar !== undefined ? await window.api.world.session() : null
         const latest = get().session ?? session
-        set({ session: { ...latest, campaigns: latest.campaigns.map((c) => (c.id === id ? updated : c)) } })
+        const next = fresh ? { ...latest, world: fresh.world, campaigns: fresh.campaigns } : latest
+        set({ session: { ...next, campaigns: next.campaigns.map((c) => (c.id === id ? updated : c)) } })
         setTitle(get().session)
       } catch (err) {
         toast(err)
@@ -248,7 +307,10 @@ export const useWorld = create<WorldState>((set, get) => {
       if (!session) return
       // The clock and the stash belong to the timeline; they can't change while viewing the past.
       if (('gameTime' in patch || 'stashCoins' in patch) && blockedInPast()) return
-      set({ session: { ...session, campaigns: session.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
+      const campaign = session.campaigns.find((c) => c.id === id)
+      // A campaign on the world calendar edits the world's: every campaign on it changes too.
+      const base = patch.calendar && campaign && !campaign.ownCalendar ? withWorldCalendar(session, patch.calendar) : session
+      set({ session: { ...base, campaigns: base.campaigns.map((c) => (c.id === id ? { ...c, ...patch } : c)) } })
       campaignSaver.schedule(id, patch)
     },
 
@@ -276,6 +338,24 @@ export const useWorld = create<WorldState>((set, get) => {
     }
   }
 })
+
+/** Pages of the World group: they work with or without a campaign open. */
+export const WORLD_PAGES: PageId[] = ['maps', 'wiki', 'npcs', 'history', 'homebrew', 'species', 'rules', 'tables', 'compendium', 'settings']
+
+/** Game rules in force: the open campaign's, else the world's default (World pages without a campaign). */
+export function useGameRules(): GameRules {
+  return useWorld((s) => s.session?.campaigns.find((c) => c.id === s.session?.activeCampaignId)?.rules ?? s.session?.world.rules ?? '5.5e')
+}
+
+export function currentGameRules(): GameRules {
+  const session = useWorld.getState().session
+  return session?.campaigns.find((c) => c.id === session.activeCampaignId)?.rules ?? session?.world.rules ?? '5.5e'
+}
+
+/** True while working on the world with no campaign open. */
+export function useWorldOnly(): boolean {
+  return useWorld((s) => s.worldOnly && !!s.session && !s.session.activeCampaignId)
+}
 
 /** The campaign currently being played, if any. */
 export function useActiveCampaign(): CampaignInfo | null {

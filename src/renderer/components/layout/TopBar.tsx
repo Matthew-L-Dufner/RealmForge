@@ -21,8 +21,9 @@ import { Tooltip } from '../ui/tooltip'
 
 export function TopBar() {
   const session = useWorld((s) => s.session)
-  const { openCampaign, leaveCampaign, closeWorld } = useWorld()
+  const { openCampaign, leaveCampaign, closeWorld, exitWorld, worldFromCampaign } = useWorld()
   const campaign = useActiveCampaign()
+  const toHub = () => void (campaign ? leaveCampaign() : exitWorld())
   const { setPaletteOpen, toggleDice, toggleTables, togglePlayerView, toggleReference, toggleLore, drawer } = useUi()
   const playerOpen = usePlayerView((s) => s.open)
   const loreCount = useLore((s) => s.alerts.filter((a) => !a.dismissed).length)
@@ -32,7 +33,7 @@ export function TopBar() {
       <nav className="flex min-w-0 items-center gap-1 text-sm" aria-label="World and campaign">
         <Tooltip content="Back to the World Hub">
           <button
-            onClick={() => void leaveCampaign()}
+            onClick={toHub}
             className="flex max-w-56 cursor-pointer items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted-foreground hover:text-foreground"
           >
             <Globe2 className="size-4 shrink-0" />
@@ -45,8 +46,9 @@ export function TopBar() {
             <button
               className="flex max-w-72 cursor-pointer items-center gap-1 rounded px-1.5 py-1 font-display font-semibold hover:bg-accent"
               aria-label="Switch campaign"
+              data-testid="campaign-switch"
             >
-              <span className="truncate">{campaign?.name}</span>
+              <span className={campaign ? 'truncate' : 'truncate font-normal text-muted-foreground'}>{campaign?.name ?? 'World only'}</span>
               <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
@@ -59,10 +61,15 @@ export function TopBar() {
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void leaveCampaign()}>
+            {campaign && (
+              <DropdownMenuItem onSelect={() => void worldFromCampaign()}>
+                <Globe2 /> Work on the world only
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={toHub}>
               <Plus /> New campaign…
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void leaveCampaign()}>
+            <DropdownMenuItem onSelect={toHub}>
               <Globe2 /> World Hub
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -95,6 +102,7 @@ export function TopBar() {
             <Table2 />
           </Button>
         </Tooltip>
+        {campaign && (
         <Tooltip content="Lore inbox: reactions that came up in play">
           <Button variant={drawer?.kind === 'lore' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleLore} aria-label="Lore inbox" className="relative">
             <Sparkles />
@@ -105,11 +113,13 @@ export function TopBar() {
             )}
           </Button>
         </Tooltip>
+        )}
         <Tooltip content="Rules quick reference">
           <Button variant={drawer?.kind === 'reference' ? 'secondary' : 'ghost'} size="icon-sm" onClick={toggleReference} aria-label="Quick reference">
             <BookMarked />
           </Button>
         </Tooltip>
+        {campaign && (
         <Tooltip content="Player View: what your players see on the second screen">
           <Button
             variant={drawer?.kind === 'playerView' ? 'secondary' : 'ghost'}
@@ -122,6 +132,7 @@ export function TopBar() {
             {playerOpen && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-400" />}
           </Button>
         </Tooltip>
+        )}
         <Tooltip content="Open world folder">
           <Button variant="ghost" size="icon-sm" onClick={() => void window.api.world.revealFolder()} aria-label="Open world folder">
             <FolderOpen />

@@ -31,7 +31,8 @@ import { FogPanel } from './FogPanel'
 import { PartyToken } from './PartyToken'
 import { GridOverlay } from './GridLayer'
 import { GridSettingsPanel } from './GridSettingsPanel'
-import { MapToolbar } from './MapToolbar'
+import { CAMPAIGN_TOOLS, MapToolbar } from './MapToolbar'
+import { useWorld } from '../../stores/worldStore'
 import { PinLayer } from './PinLayer'
 import { translatePolygon } from '../../lib/zones'
 import { useHtmlImage } from './useHtmlImage'
@@ -78,9 +79,14 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const fogBrush = useMaps((s) => s.fogBrush)
   const fogRadius = useMaps((s) => s.fogRadius)
 
+  // Fog of war and the party token are the campaign's: working on the world alone has neither.
+  const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
   useEffect(() => {
-    void useMapState.getState().load(map.id)
-  }, [map.id])
+    if (inCampaign) void useMapState.getState().load(map.id)
+  }, [map.id, inCampaign])
+  useEffect(() => {
+    if (!inCampaign && CAMPAIGN_TOOLS.includes(tool)) setTool('select')
+  }, [inCampaign, tool, setTool])
 
   /** Fog shape being drawn (box / brush drag, or polygon clicks). */
   const [fogDraft, setFogDraft] = useState<FogShape | null>(null)
@@ -231,9 +237,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       else if (k === 'r') setTool('ruler')
       else if (k === 'c') setTool('calibrate')
       else if (k === 'z') setTool('zone')
-      else if (k === 'o') setTool(tool === 'fog' ? 'select' : 'fog')
-      else if (k === 't') setTool(tool === 'party' ? 'select' : 'party')
-      else if (k === 'a') setTool(tool === 'tracker' ? 'select' : 'tracker')
+      else if (k === 'o' && inCampaign) setTool(tool === 'fog' ? 'select' : 'fog')
+      else if (k === 't' && inCampaign) setTool(tool === 'party' ? 'select' : 'party')
+      else if (k === 'a' && inCampaign) setTool(tool === 'tracker' ? 'select' : 'tracker')
       else if (k === 'g') setGridOpen((o) => !o)
       else if (k === 'w' && map.vtt) toggleWalls()
       else if (k === 'f') fit()

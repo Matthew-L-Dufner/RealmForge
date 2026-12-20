@@ -66,6 +66,7 @@ export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, setPage, openDrawer, toggleNav } = useUi()
   const maps = useMaps((s) => s.maps)
   const session = useWorld((s) => s.session)
+  const inCampaign = !!session?.activeCampaignId
   const entities = useEntities()
   const tables = useTables((s) => s.items)
   const wikiPages = useWiki((s) => s.items)
@@ -83,7 +84,7 @@ export function CommandPalette() {
 
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = [
-      ...NAV_ITEMS.map((n) => ({
+      ...NAV_ITEMS.filter((n) => n.group === 'world' || inCampaign).map((n) => ({
         id: `nav:${n.id}`,
         label: `Go to ${n.label}`,
         group: 'Navigate',
@@ -284,7 +285,7 @@ export function CommandPalette() {
         label: 'Go to World Hub',
         group: 'World',
         icon: Globe2,
-        run: () => void useWorld.getState().leaveCampaign()
+        run: () => void (useWorld.getState().session?.activeCampaignId ? useWorld.getState().leaveCampaign() : useWorld.getState().exitWorld())
       },
       { id: 'toggle-nav', label: 'Toggle Navigation Rail', group: 'View', icon: PanelLeft, run: toggleNav },
       {
@@ -302,8 +303,9 @@ export function CommandPalette() {
         run: () => void useWorld.getState().closeWorld()
       }
     ]
-    return list
-  }, [maps, tables, shops, session, setPage, openDrawer, toggleNav])
+    // Without a campaign only the world's tools are offered (no party, quests, clock or Player View).
+    return inCampaign ? list : list.filter((c) => !/^(new-encounter|new-quest|new-pc|new-session|player-view|time:)/.test(c.id))
+  }, [maps, tables, shops, session, inCampaign, setPage, openDrawer, toggleNav])
 
   const results = useMemo(() => {
     const q = query.trim()

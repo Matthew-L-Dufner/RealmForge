@@ -327,3 +327,29 @@ function dayOffsetOf(v: unknown): { dayOffset?: number } {
 export function sameDayOfYear(a: { monthIndex: number; day: number }, b: { monthIndex: number; day: number }): boolean {
   return a.monthIndex === b.monthIndex && a.day === b.day
 }
+
+/** The calendar without a campaign's day offset (what the world, or a campaign's own calendar, stores). */
+export function withoutDayOffset(cal: CalendarConfig): CalendarConfig {
+  const { dayOffset: _offset, ...rest } = cal
+  return rest
+}
+
+/** A campaign's day offset (`campaigns.day_offset`), cleaned. */
+export function cleanDayOffset(v: unknown): number {
+  return dayOffsetOf(v).dayOffset ?? 0
+}
+
+/**
+ * The calendar a campaign reads its dates in: its own calendar if it keeps one, else the world's
+ * (null = Calendar of Harptos), with the campaign's day offset (its own today).
+ */
+export function campaignCalendar(world: CalendarConfig | null | undefined, own: CalendarConfig | null | undefined, dayOffset: number): CalendarConfig {
+  const base = withoutDayOffset(normalizeCalendar(own ?? world ?? null))
+  const offset = cleanDayOffset(dayOffset)
+  return offset ? { ...base, dayOffset: offset } : base
+}
+
+/** Do two calendars read dates the same way (day offsets aside)? */
+export function sameCalendar(a: CalendarConfig | null | undefined, b: CalendarConfig | null | undefined): boolean {
+  return JSON.stringify(withoutDayOffset(normalizeCalendar(a ?? null))) === JSON.stringify(withoutDayOffset(normalizeCalendar(b ?? null)))
+}
