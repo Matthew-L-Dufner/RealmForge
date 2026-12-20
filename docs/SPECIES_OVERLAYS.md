@@ -7,14 +7,15 @@ game clock. Nothing about a particular overlay is built into the app. Everything
 
 - **JSON Schema:** [`schemas/realmforge_species_overlay_v1.schema.json`](../schemas/realmforge_species_overlay_v1.schema.json)
   (draft 2020-12). The app can also save it from the *Species Adjustments* page (*Save JSON Schema…*).
-- **Example:** [`docs/examples/thornbound.overlay.json`](examples/thornbound.overlay.json), a made-up overlay
-  that uses every part of the format.
+- **Examples:** [`docs/examples/thornbound.overlay.json`](examples/thornbound.overlay.json), a made-up overlay
+  with breeds, archetypes, a clock and weaknesses, and [`docs/examples/kettlesoul.overlay.json`](examples/kettlesoul.overlay.json),
+  one with a pool that fills by itself and boils over, a scaling die and ability-choice bonuses in the steps.
 - **Validation:** `validateOverlay()` in `src/shared/speciesOverlay.ts`. Anything the schema refuses, the
   app refuses too, and the message gives the path (`baseProgression[2].features[0].uses.per: must be one
   of …`). Unknown fields are allowed by the schema: the app warns about them and drops them. Keys that
   start with `$` or `x-` are ignored without a warning, so you can keep your own notes in `x-notes`.
-- **Engine:** `src/renderer/lib/speciesOverlays.ts` (pure, unit-tested in `tests/phase17.test.ts` and
-  `tests/overlayChoices.test.ts`).
+- **Engine:** `src/renderer/lib/speciesOverlays.ts` (pure, unit-tested in `tests/phase17.test.ts`,
+  `tests/overlayChoices.test.ts` and `tests/overlayPools.test.ts`).
 
 ## Getting overlays into a world
 
@@ -41,6 +42,7 @@ the overlays their characters, NPCs and monsters use.
 {
   "schema": "realmforge.species_overlay/1",
   "id": "thornbound",                 // a-z, 0-9, _ and -, up to 64 characters
+  "version": 2,                       // optional: your own revision number, shown on the pack page
   "name": "Thornbound",
   "category": "cursed",               // cursed | planar | spiritual | template
   "loreSummary": "…",
@@ -50,6 +52,7 @@ the overlays their characters, NPCs and monsters use.
   "breeds": [ … ],
   "archetypes": [ … ],
   "saveDcFormula": { "base": 8, "levelScaling": "proficiency", "ability": "WIS" },
+  "scalingDice": [ … ],
   "abilityRules": { "locks": { … }, "substitutions": { … } },
   "resourcePool": { … },
   "exhaustionClock": { … },
@@ -60,12 +63,25 @@ the overlays their characters, NPCs and monsters use.
 }
 ```
 
-Abilities are written `STR`, `DEX`, `CON`, `INT`, `WIS`, `CHA`.
+Abilities are written `STR`, `DEX`, `CON`, `INT`, `WIS`, `CHA`. Where the bearer chooses the ability
+(see *Ability choice*), the save DC, a step's `abilityBonuses` and the pool's capacity can name the
+choice instead:
+
+| Name | Means |
+|---|---|
+| `CHOICE_PRIMARY` | the first ability of the choice |
+| `CHOICE_SECONDARY` | the second ability of a split; with a single ability, that one |
+| `CHOICE_LEVEL_BONUS` | the ability picked for a level bonus |
+
+So `"abilityBonuses": { "CHOICE_PRIMARY": 1 }` at level 6 adds 1 to whatever the bearer chose. They need an
+`abilityChoice` (the app warns without one).
 
 ### Save DC
 
 `base + level part + ability modifier`. The level part is the total level (`total_level`), half of it
 rounded down (`half_level`) or the proficiency bonus (`proficiency`). `save_dc` modifiers add to it.
+With `"ability": "CHOICE_PRIMARY"` the DC follows the bearer's choice; `fallbackAbility` (an ability) is
+used until it is made, otherwise the sheet shows the DC without an ability and asks for the choice.
 
 ### Ability rules
 
@@ -111,6 +127,10 @@ shown on the sheet and in combat: the DM applies them.
 `per` is `turn`, `round`, `encounter`, `short_rest`, `long_rest` or `day`. A feature's id also counts as
 one of its tags.
 
+A feature can also be written as its id alone: `"features": ["warm_hands", { … }]`. The id must follow
+the id rules; the sheet names it from the id (`warm_hands` → *Warm hands*) with no description, so
+use the full object for anything the table needs to read.
+
 ### Modifiers
 
 | `type` | Fields | What the app does |
@@ -140,8 +160,64 @@ one of its tags.
                "modifiers": [ { "type": "speed", "value": 5 } ], "description": "…" } ] }
 ```
 
-The bearer's points are set on the sheet, up to the cap. The highest unlocked tier the points reach is in
-force. The `resource_tiers` tag switches every tier off.
+Only `id` and `name` are required. The bearer's points are set on the sheet (or with − / +), up to the
+cap. The highest unlocked tier the points reach is in force. The `resource_tiers` tag switches every
+tier off. A tier needs `minPoints` or `minFraction`; `unlockAtLevel` defaults to 1 and `modifiers` to none.
+
+**Capacity from a formula** (in place of `baseCapsByLevel`):
+
+```jsonc
+"capacity": { "base": 0,
+              "abilities": ["CON", "WIS", "CHA"], "pick": "chosen",   // or "best" (the default)
+              "proficiency": true, "perLevel": 0.5, "min": 2, "max": 12 }
+```
+
+The cap is `base` + an ability modifier + the proficiency bonus (with `proficiency`) + `perLevel` × the
+total level (rounded down), then held between `min` and `max` and never below 0. With `"pick": "best"`
+the highest modifier of `abilities` counts; with `"chosen"` the sheet lets the bearer choose one of them
+(the first until then). `abilities` may name the choice (`CHOICE_PRIMARY`). The modifier is taken from
+the bearer's scores with the overlay's bonuses, but before tier modifiers. A variant's
+`resourceCapBonusPerLevelAbove8` and `resourceCapMax` apply on top of either way of giving the cap.
+
+**Stages by fraction:** `"minFraction": 0.5` puts a tier in force from half the cap (rounded up) and
+`1` at the full cap, so the stages follow the cap as it grows.
+
+**Filling by itself:**
+
+```jsonc
+"gain": { "perTurn": 1, "everyHours": 4, "amount": 1, "description": "…" }
+```
+
+`perTurn` points are added at the start of each of the bearer's turns in the combat tracker. `amount`
+points (1 by default) are added every `everyHours` of game time for player characters; the clock carries
+the part of a period already passed (`resourceHours` on the state), and the past view does the same.
+
+**Past the top:**
+
+```jsonc
+"overflow": { "name": "Boil over", "description": "…",
+              "resetTo": 0,                           // the points left after it (0 by default)
+              "diePerPoint": "steam_die",            // a scaling die, rolled once per point released
+              "damageType": "fire",
+              "selfDamage": "half",                   // none | half | full: the bearer's share
+              "selfSave": { "ability": "CON", "base": 10, "perPoint": 1 } }   // the bearer's save DC
+```
+
+With an `overflow`, adding a point at the cap releases the whole pool (the cap + 1 points): the app rolls
+the die once per point released, toasts the damage, the bearer's share and save DC, writes it to the
+session log and sets the pool to `resetTo`. On the sheet and in the combat tracker the bearer's share comes
+off its hit points; when game time sets it off, the toast says it and the DM applies it. Creatures around
+it are damaged by the DM. Without an `overflow` the pool simply stops at the cap.
+
+### Scaling dice
+
+```jsonc
+"scalingDice": [ { "id": "steam_die", "name": "Steam die",
+                   "byLevel": { "1": "1d4", "5": "1d6", "11": "1d8", "17": "1d10" } } ]
+```
+
+A die that grows with the total level (the highest key at or below it counts). The sheet shows it with a
+roll button, and an overflow can roll it per point. Formulas are dice like `2d8` or `1d6+1`, or a number.
 
 ### Exhaustion clock
 
@@ -200,8 +276,10 @@ force. The `resource_tiers` tag switches every tier off.
                 "milestones": [ { "level": 12, "title": "…", "features": [ … ] } ] } ]
 ```
 
-From `forkLevel` the bearer chooses a variant. The sheet asks for one until then. Milestones are at
-levels 9, 12, 15, 18 and 20 (the fork level or later) and stack with the base progression.
+From `forkLevel` the bearer chooses a variant. The sheet asks for one until then. Milestones may be at
+any level from 1 to 20 and stack with the base progression. They count once the variant is chosen, so a
+milestone below the fork level waits for it (the app warns). With `"forkLevel": 1` the variant is chosen
+with the overlay.
 
 ### Ability choice
 
@@ -218,6 +296,11 @@ total level on. The choices are made on the sheet; until they are, the sheet and
 is still to place. The bonuses come after the progression's `abilityBonuses` and before modifiers, so
 `locks` still win. Every field has a default (`"Ability choice"`, 2, `[1, 1]`, no level bonus), so
 `"abilityChoice": {}` is the usual +2 or +1/+1.
+
+To spread the bonus over levels, put `0` in `single` and `split` and give it in the steps with the choice
+names: `{ "level": 6, "abilityBonuses": { "CHOICE_PRIMARY": 1 } }`, `{ "level": 10, "abilityBonuses":
+{ "CHOICE_SECONDARY": 1 } }` and `{ "level": 4, "abilityBonuses": { "CHOICE_LEVEL_BONUS": 1 } }` (a pick of its
+own, made on the sheet). The sheet's labels add the steps up.
 
 ### Breeds
 
@@ -279,6 +362,8 @@ state. A monster added to an encounter gets its own copy, so each goblin has its
   "abilityChoice": { "mode": "split", "primaryAbility": "WIS", "secondaryAbility": "CON",
                      "levelBonusAbility": "STR" },   // single: no secondaryAbility
   "currentResourcePoints": 0,
+  "resourceAbility": null,            // the ability the pool's capacity uses ("pick": "chosen")
+  "resourceHours": 0,                 // game hours toward the pool's next timed gain
   "hoursSinceLastFed": 0,
   "overlayExhaustionLevel": 0,
   "hoursAtMaxLevel": 0,               // soul consumption countdown

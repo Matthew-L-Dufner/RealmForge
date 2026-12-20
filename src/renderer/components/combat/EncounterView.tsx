@@ -22,7 +22,7 @@ import { applyHpChange, resolveHpChange } from '../../lib/dnd'
 import { addBleed, critHealText, critHealThreshold, hpRuleOptions, rollCritHeal, turnReminders, turnStartDamage } from '../../lib/houseRules'
 import { xpModeFor } from '../../lib/variantRules'
 import { applyPcHp } from '../../stores/houseRuleActions'
-import { expireSuppressions, turnStartEffects } from '../../lib/speciesOverlays'
+import { expireSuppressions, gainResource, overflowResult, turnStartEffects } from '../../lib/speciesOverlays'
 import { combatantOverlay, currentOverlayView } from '../../stores/overlayStore'
 import { useActiveRules } from '../../stores/houseRulesStore'
 import { combatantVitals } from './CombatantRow'
@@ -115,8 +115,9 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
     // Creatures without initiative roll automatically; PCs keep theirs (enter what the players rolled).
     const withInit = rollInitiatives(e.combatants, houseRules.initiative).combatants
     const s = startCombat(withInit)
-    set({ ...s, status: 'running' }, true)
     logToLiveSession('combat', `Combat started: ${e.name}`)
+    // The first turn starts with the fight: its start-of-turn effects (bleeding, regeneration, pools) run too.
+    set({ ...s, combatants: startOfTurn(s.turnId, s.combatants), status: 'running' }, true)
   }
 
   /** Toasts ended conditions and mirrors them onto PCs' party cards. */
@@ -204,6 +205,19 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
       logToLiveSession('combat', text)
     }
     for (const m of fx.manual) useUi.getState().toast(`${who.name}, start of turn: ${m}`, 'info')
+    if (fx.gain > 0 && ov.state) {
+      // The pool fills at the start of the bearer's turn; points past the top are released.
+      const g = gainResource(view, ov.state, fx.gain)
+      if (pc) useParty.getState().update(pc.id, { overlay: g.state })
+      else out = out.map((x) => (x.id === who.id ? { ...x, overlay: g.state } : x))
+      for (const points of g.overflows) {
+        const o = overflowResult(view, who.name, points)
+        if (!o) continue
+        if (o.self > 0) out = damageCombatants(out, who.id, o.self)
+        useUi.getState().toast(o.text, 'error')
+        logToLiveSession('combat', o.text)
+      }
+    }
     return out
   }
 

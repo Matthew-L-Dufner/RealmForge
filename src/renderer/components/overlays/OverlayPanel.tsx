@@ -1,4 +1,4 @@
-import { Dice5, Dna, Plus, Utensils, X, Zap } from 'lucide-react'
+import { Dice5, Dna, Minus, Plus, Utensils, X, Zap } from 'lucide-react'
 import { useState } from 'react'
 import {
   OVERLAY_ABILITIES,
@@ -16,7 +16,7 @@ import {
 } from '@shared/speciesOverlay'
 import type { AbilityKey } from '@shared/statblock'
 import { roll } from '../../lib/diceEngine'
-import { abilityName, overlaySummary, restraintResult, rollOverlayFormula, suggestArchetype, tagLabel, triggerWeakness } from '../../lib/speciesOverlays'
+import { abilityName, choiceTotals, gainResource, overflowResult, overlaySummary, restraintResult, rollOverlayFormula, suggestArchetype, tagLabel, triggerWeakness } from '../../lib/speciesOverlays'
 import { cn } from '../../lib/utils'
 import { overlayDefinition, useOverlays, useOverlayView } from '../../stores/overlayStore'
 import { logToLiveSession } from '../../stores/sessionLogStore'
@@ -167,7 +167,30 @@ export function OverlayPanel({ state, onChange, name, abilities, level, classes,
   const places = state.sanctuaryLocations ?? []
   const suggestion = classes ? suggestArchetype(def, classes) : null
   const choice = view.abilityChoice
+  const totals = choiceTotals(def, view.breed)
+  const picks = totals?.levelPicks ?? []
   const picked = state.abilityChoice
+  /** Points past the cap: the pool releases them (toast, session log, the bearer's share in combat). */
+  const released = (points: number) => {
+    const o = overflowResult(view, name, points)
+    const rule = res?.overflow
+    if (!o || !rule) return
+    if (o.self > 0) onDamage?.(o.self, o.damage?.damageType ?? '', rule.name)
+    useUi.getState().toast(o.text, 'error')
+    logToLiveSession('note', `${o.text}. ${rule.description}`)
+  }
+  const addPoints = (n: number) => {
+    const r = gainResource(view, state, n)
+    onChange(r.state)
+    for (const p of r.overflows) released(p)
+  }
+  const rollDie = (d: { name: string; formula: string }) => {
+    const value = rollOverlayFormula(d.formula)
+    if (value === null) return
+    const text = `${name} rolls ${d.name} (${d.formula}): ${value}`
+    useUi.getState().toast(text, 'info')
+    logToLiveSession('note', text)
+  }
   const abilitySelect = (
     id: string,
     label: string,
@@ -265,19 +288,45 @@ export function OverlayPanel({ state, onChange, name, abilities, level, classes,
         )}
         {res && (
           <Field label={`${res.name}${res.cap !== null ? ` (max ${res.cap})` : ''}`} htmlFor="overlay-points">
-            <Input
-              id="overlay-points"
-              type="number"
-              min={0}
-              max={res.cap ?? undefined}
-              className="h-8"
-              value={state.currentResourcePoints}
-              title={res.decayRule}
-              onChange={(e) => {
-                const v = Math.max(0, Math.round(num(e.target.value)))
-                patch({ currentResourcePoints: res.cap === null ? v : Math.min(res.cap, v) })
-              }}
-            />
+            <div className="flex gap-1">
+              <Button size="icon-sm" variant="outline" className="h-8" aria-label={`${res.name} −1`} disabled={state.currentResourcePoints <= 0} onClick={() => addPoints(-1)}>
+                <Minus />
+              </Button>
+              <Input
+                id="overlay-points"
+                type="number"
+                min={0}
+                max={res.cap ?? undefined}
+                className="h-8 min-w-0"
+                value={state.currentResourcePoints}
+                title={res.decayRule || undefined}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.round(num(e.target.value)))
+                  patch({ currentResourcePoints: res.cap === null ? v : Math.min(res.cap, v) })
+                }}
+              />
+              <Button
+                size="icon-sm"
+                variant="outline"
+                className="h-8"
+                aria-label={`${res.name} +1`}
+                title={res.overflow && res.cap !== null && state.currentResourcePoints >= res.cap ? `Past ${res.cap}: ${res.overflow.name}` : undefined}
+                onClick={() => addPoints(1)}
+              >
+                <Plus />
+              </Button>
+            </div>
+          </Field>
+        )}
+        {res && res.abilityOptions.length > 1 && (
+          <Field label={`${res.name} cap uses`} htmlFor="overlay-pool-ability">
+            <NativeSelect id="overlay-pool-ability" className="h-8 text-xs" value={res.ability ?? ''} onChange={(e) => patch({ resourceAbility: (e.target.value || null) as OverlayAbility | null })}>
+              {res.abilityOptions.map((a) => (
+                <option key={a} value={a}>
+                  {abilityName(a)}
+                </option>
+              ))}
+            </NativeSelect>
           </Field>
         )}
         {clock && (
@@ -323,6 +372,40 @@ export function OverlayPanel({ state, onChange, name, abilities, level, classes,
         )}
       </div>
 
+      {res && (res.tier || res.gain || res.overflow) && (
+        <div className="flex flex-col gap-1 rounded-md bg-background/40 p-2 text-xs" data-testid="overlay-pool">
+          {res.tier && (
+            <p>
+              <Chip tone={res.tierSuppressed ? 'danger' : 'warn'}>{res.tier.name}</Chip> {res.tierSuppressed ? <span className="text-muted-foreground">(off) </span> : null}
+              {res.tier.description}
+            </p>
+          )}
+          {res.gain && (
+            <p className="text-muted-foreground">
+              {res.gain.description ||
+                [res.gain.perTurn ? `+${res.gain.perTurn} at the start of each of its turns` : null, res.gain.everyHours ? `+${res.gain.amount ?? 1} every ${hoursText(res.gain.everyHours)}` : null].filter(Boolean).join(' · ')}
+              {res.gain.everyHours ? ` (next in ${hoursText(Math.max(0, res.gain.everyHours - (state.resourceHours ?? 0)))})` : ''}
+            </p>
+          )}
+          {res.overflow && (
+            <p className="text-muted-foreground" title={res.overflow.description}>
+              <span className="text-red-300">{`Past ${res.cap ?? '?'}: ${res.overflow.name}`}</span> — {res.overflow.description}
+            </p>
+          )}
+        </div>
+      )}
+
+      {view.dice.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">Dice</span>
+          {view.dice.map((d) => (
+            <Button key={d.id} size="sm" variant="outline" onClick={() => rollDie(d)} title={`Roll ${d.name}`}>
+              <Dice5 /> {d.name} {d.formula}
+            </Button>
+          ))}
+        </div>
+      )}
+
       {choice && (
         <div className="flex flex-col gap-1.5" data-testid="overlay-ability-choice">
           <div className={cn('grid gap-3', compact ? 'grid-cols-2' : 'grid-cols-4')}>
@@ -334,26 +417,26 @@ export function OverlayPanel({ state, onChange, name, abilities, level, classes,
                 title={choice.rule.description}
                 onChange={(e) => setChoice({ mode: e.target.value as AbilityChoiceMode })}
               >
-                <option value="single">{`+${choice.rule.single} to one ability`}</option>
-                <option value="split">{`+${choice.rule.split[0]} / +${choice.rule.split[1]} to two`}</option>
+                <option value="single">{`+${totals?.single ?? choice.rule.single} to one ability`}</option>
+                <option value="split">{`+${totals?.split[0] ?? choice.rule.split[0]} / +${totals?.split[1] ?? choice.rule.split[1]} to two`}</option>
               </NativeSelect>
             </Field>
-            <Field label={(picked?.mode ?? draftMode) === 'split' ? `+${choice.rule.split[0]} to` : `+${choice.rule.single} to`} htmlFor="overlay-choice-primary">
+            <Field label={(picked?.mode ?? draftMode) === 'split' ? `+${totals?.split[0] ?? choice.rule.split[0]} to` : `+${totals?.single ?? choice.rule.single} to`} htmlFor="overlay-choice-primary">
               {abilitySelect('overlay-choice-primary', `${choice.rule.name}: first ability`, picked?.primaryAbility, (a) => (a ? setChoice({ primaryAbility: a }) : patch({ abilityChoice: undefined })), { missing: choice.missing.includes('ability') })}
             </Field>
             {picked?.mode === 'split' && (
-              <Field label={`+${choice.rule.split[1]} to`} htmlFor="overlay-choice-secondary">
+              <Field label={`+${totals?.split[1] ?? choice.rule.split[1]} to`} htmlFor="overlay-choice-secondary">
                 {abilitySelect('overlay-choice-secondary', `${choice.rule.name}: second ability`, picked.secondaryAbility, (a) => setChoice(a ? { secondaryAbility: a } : { secondaryAbility: undefined }), {
                   missing: choice.missing.includes('second'),
                   exclude: picked.primaryAbility
                 })}
               </Field>
             )}
-            {choice.rule.levelBonus && (
-              <Field label={`+${choice.rule.levelBonus.value} at level ${choice.rule.levelBonus.level}`} htmlFor="overlay-choice-level">
+            {picks.length > 0 && (
+              <Field label={picks.map((p) => `+${p.value} at level ${p.level}`).join(', ')} htmlFor="overlay-choice-level">
                 {abilitySelect(
                   'overlay-choice-level',
-                  `${choice.rule.name}: level ${choice.rule.levelBonus.level} ability`,
+                  `${choice.rule.name}: level ${picks[0]!.level} ability`,
                   picked?.levelBonusAbility,
                   (a) => setChoice(a ? { levelBonusAbility: a } : { levelBonusAbility: undefined }),
                   { missing: choice.missing.includes('levelBonus') && !!picked, disabled: !picked }

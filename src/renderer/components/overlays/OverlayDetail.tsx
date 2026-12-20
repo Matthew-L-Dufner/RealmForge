@@ -1,7 +1,7 @@
 import { Braces, Download, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { newOverlayState, type SpeciesOverlayRecord } from '@shared/speciesOverlay'
-import { CATEGORY_LABELS, DURATION_LABELS, abilityName, overlayView, tagLabel } from '../../lib/speciesOverlays'
+import { hoursText, isChoiceRef, newOverlayState, type OverlayResourcePool, type ScalingDie, type SpeciesOverlayRecord } from '@shared/speciesOverlay'
+import { CATEGORY_LABELS, DURATION_LABELS, abilityName, abilityRefLabel, choiceTotals, overlayView, tagLabel } from '../../lib/speciesOverlays'
 import { errorMessage } from '../../lib/utils'
 import { useCreatures, useParty } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
@@ -51,6 +51,7 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
 
   const clock = def.exhaustionClock
   const outcome = clock?.maxLevelOutcome
+  const totals = choiceTotals(def)
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6" data-testid="overlay-detail">
       <div className="flex items-start gap-3">
@@ -59,6 +60,7 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
             <Chip>{CATEGORY_LABELS[def.category]}</Chip>
             <Chip>id: {def.id}</Chip>
+            {def.version !== undefined && <Chip>{`version ${def.version}`}</Chip>}
             <Chip>Fork at level {def.forkLevel}</Chip>
             {def.languagesAdded?.map((l) => <Chip key={l}>{`+ ${l}`}</Chip>)}
           </div>
@@ -93,7 +95,8 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
         <Section title="Save DC">
           <p className="text-sm">
             {def.saveDcFormula.base} + {def.saveDcFormula.levelScaling === 'total_level' ? 'total level' : def.saveDcFormula.levelScaling === 'half_level' ? 'half the total level' : 'proficiency bonus'} +{' '}
-            {abilityName(def.saveDcFormula.ability)} modifier
+            {isChoiceRef(def.saveDcFormula.ability) ? abilityRefLabel(def.saveDcFormula.ability, def.abilityChoice?.name) : abilityName(def.saveDcFormula.ability)} modifier
+            {def.saveDcFormula.fallbackAbility && <span className="text-muted-foreground">{` (${abilityName(def.saveDcFormula.fallbackAbility)} until chosen)`}</span>}
           </p>
         </Section>
         {def.abilityRules && (
@@ -118,9 +121,11 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
           <Section title={def.abilityChoice.name}>
             {def.abilityChoice.description && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{def.abilityChoice.description}</p>}
             <div className="flex flex-wrap gap-1" data-testid="overlay-ability-choice">
-              <Chip tone="primary">{`+${def.abilityChoice.single} to one ability`}</Chip>
-              <Chip tone="primary">{`or +${def.abilityChoice.split[0]} / +${def.abilityChoice.split[1]} to two`}</Chip>
-              {def.abilityChoice.levelBonus && <Chip tone="primary">{`+${def.abilityChoice.levelBonus.value} to an ability at level ${def.abilityChoice.levelBonus.level}`}</Chip>}
+              <Chip tone="primary">{`+${totals?.single ?? def.abilityChoice.single} to one ability`}</Chip>
+              <Chip tone="primary">{`or +${totals?.split[0] ?? def.abilityChoice.split[0]} / +${totals?.split[1] ?? def.abilityChoice.split[1]} to two`}</Chip>
+              {(totals?.levelPicks ?? []).map((p) => (
+                <Chip key={p.level} tone="primary">{`+${p.value} to an ability at level ${p.level}`}</Chip>
+              ))}
             </div>
           </Section>
         )}
@@ -139,26 +144,17 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
         )}
       </div>
 
-      {def.resourcePool && (
-        <Section title={`Resource pool: ${def.resourcePool.name}`}>
-          <p className="text-xs text-muted-foreground">{def.resourcePool.decayRule}</p>
-          <div className="flex flex-wrap gap-1 text-xs">
-            {Object.entries(def.resourcePool.baseCapsByLevel).map(([lv, cap]) => (
-              <Chip key={lv}>{`Level ${lv}: ${cap}`}</Chip>
-            ))}
-          </div>
-          <div className="grid gap-2 md:grid-cols-2">
-            {def.resourcePool.tiers.map((t) => (
-              <div key={t.id} className="rounded-md border border-border bg-background/40 p-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-medium">{t.name}</span>
-                  <Chip>{`${t.minPoints}${t.maxPoints !== undefined ? `–${t.maxPoints}` : '+'} points`}</Chip>
-                  <Chip>{`from level ${t.unlockAtLevel}`}</Chip>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">{t.description}</p>
-                <div className="mt-1.5">
-                  <ModifierList modifiers={t.modifiers} />
-                </div>
+      {def.resourcePool && <PoolSection pool={def.resourcePool} choiceName={def.abilityChoice?.name} dice={def.scalingDice} />}
+
+      {def.scalingDice && def.scalingDice.length > 0 && (
+        <Section title="Scaling dice">
+          <div className="flex flex-col gap-1 text-xs" data-testid="overlay-dice">
+            {def.scalingDice.map((d) => (
+              <div key={d.id} className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium">{d.name}</span>
+                {Object.entries(d.byLevel).map(([lv, f]) => (
+                  <Chip key={lv}>{`Level ${lv}: ${f}`}</Chip>
+                ))}
               </div>
             ))}
           </div>
@@ -236,7 +232,7 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
       )}
 
       <Section title="Progression">
-        <StepList steps={def.baseProgression} poolName={def.resourcePool?.name} archetypes={def.archetypes} />
+        <StepList steps={def.baseProgression} poolName={def.resourcePool?.name} archetypes={def.archetypes} choiceName={def.abilityChoice?.name} />
       </Section>
 
       {def.breeds && def.breeds.length > 0 && (
@@ -249,7 +245,7 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
                   <Chip>id: {b.id}</Chip>
                 </div>
                 {b.description && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{b.description}</p>}
-                <StepList steps={b.progression} poolName={def.resourcePool?.name} archetypes={def.archetypes} />
+                <StepList steps={b.progression} poolName={def.resourcePool?.name} archetypes={def.archetypes} choiceName={def.abilityChoice?.name} />
               </div>
             ))}
           </div>
@@ -350,5 +346,88 @@ export function OverlayDetail({ overlay }: { overlay: SpeciesOverlayRecord }) {
 
       {editing && <OverlayJsonDialog overlay={overlay} onClose={() => setEditing(false)} />}
     </div>
+  )
+}
+
+function fractionText(f: number): string {
+  if (f >= 1) return 'full'
+  if (f === 0.5) return 'half full'
+  if (f === 0.25) return 'a quarter full'
+  if (f === 0.75) return 'three quarters full'
+  return `${Math.round(f * 100)}% full`
+}
+
+/** The resource pool: how big it gets, how it fills, what happens past the top and its stages. */
+function PoolSection({ pool, choiceName, dice }: { pool: OverlayResourcePool; choiceName?: string; dice?: ScalingDie[] }) {
+  const cap = pool.capacity
+  const capText = cap
+    ? [
+        cap.base ? String(cap.base) : null,
+        cap.abilities?.length
+          ? `${cap.pick === 'chosen' ? 'a chosen' : 'the best'} modifier of ${cap.abilities.map((a) => abilityRefLabel(a, choiceName)).join(', ')}`
+          : null,
+        cap.proficiency ? 'proficiency bonus' : null,
+        cap.perLevel ? `${cap.perLevel} per level` : null
+      ]
+        .filter(Boolean)
+        .join(' + ') + [cap.min !== undefined ? ` (at least ${cap.min})` : '', cap.max !== undefined ? ` (at most ${cap.max})` : ''].join('')
+    : null
+  const gain = pool.gain
+  const over = pool.overflow
+  return (
+    <Section title={`Resource pool: ${pool.name}`}>
+      {pool.decayRule && <p className="text-xs text-muted-foreground">{pool.decayRule}</p>}
+      {capText && <p className="text-sm" data-testid="overlay-pool-capacity">{`Maximum: ${capText}`}</p>}
+      {pool.baseCapsByLevel && (
+        <div className="flex flex-wrap gap-1 text-xs">
+          {Object.entries(pool.baseCapsByLevel).map(([lv, c]) => (
+            <Chip key={lv}>{`Level ${lv}: ${c}`}</Chip>
+          ))}
+        </div>
+      )}
+      {gain && (
+        <p className="text-xs">
+          <span className="font-medium">Fills: </span>
+          {[gain.perTurn ? `${gain.perTurn} at the start of each of its turns` : null, gain.everyHours ? `${gain.amount ?? 1} every ${hoursText(gain.everyHours)}` : null].filter(Boolean).join(' · ')}
+          {gain.description && <span className="text-muted-foreground"> — {gain.description}</span>}
+        </p>
+      )}
+      {over && (
+        <div className="rounded-md border border-red-500/30 bg-red-500/5 p-2.5 text-xs" data-testid="overlay-overflow">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-medium">{`Past the top: ${over.name}`}</span>
+            {over.diePerPoint && <Chip>{`a ${dice?.find((d) => d.id === over.diePerPoint)?.name ?? over.diePerPoint} per point released`}</Chip>}
+            {over.damageType && <Chip>{over.damageType}</Chip>}
+            {over.selfDamage && over.selfDamage !== 'none' && <Chip tone="warn">{`${over.selfDamage} damage to itself`}</Chip>}
+            {over.selfSave && <Chip tone="warn">{`${over.selfSave.ability} save DC ${over.selfSave.base} + ${over.selfSave.perPoint} per point`}</Chip>}
+            <Chip>{`back to ${over.resetTo ?? 0}`}</Chip>
+          </div>
+          <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{over.description}</p>
+        </div>
+      )}
+      {pool.tiers && pool.tiers.length > 0 && (
+        <div className="grid gap-2 md:grid-cols-2">
+          {pool.tiers.map((t) => (
+            <div key={t.id} className="rounded-md border border-border bg-background/40 p-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-medium">{t.name}</span>
+                {t.minFraction !== undefined ? (
+                  <Chip>{`from ${fractionText(t.minFraction)}`}</Chip>
+                ) : (
+                  <Chip>{`${t.minPoints ?? 0}${t.maxPoints !== undefined ? `–${t.maxPoints}` : '+'} points`}</Chip>
+                )}
+                {t.unlockAtLevel > 1 && <Chip>{`from level ${t.unlockAtLevel}`}</Chip>}
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{t.description}</p>
+              {t.modifiers.length > 0 && (
+                <div className="mt-1.5">
+                  <ModifierList modifiers={t.modifiers} />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
   )
 }

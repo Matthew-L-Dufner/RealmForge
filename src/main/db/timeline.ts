@@ -15,6 +15,7 @@ import { emptyCoins } from '../../shared/domain'
 import { dueSteps, stepTracker } from '../../shared/tracker'
 import { normalizeSheet, sheetWithoutMissingFactions } from '../../shared/pcSheet'
 import { normalizeOverlayState, stepOverlayClock, validateOverlay } from '../../shared/speciesOverlay'
+import { poolTimeStep } from '../../renderer/lib/speciesOverlays'
 import type { WorldDb } from './client'
 import { getCampaign } from './repo'
 import {
@@ -255,18 +256,22 @@ function simulate(db: WorldDb, snap: CampaignSnapshot, from: number, to: number)
       steps: op.steps.map((s) => (ids.has(s.id) ? { ...s, firedAt: s.dueAt } : s))
     }
   })
-  // Species adjustment clocks run on the game clock too (snapshots from before Phase 17 have none).
-  const clocks = new Map(
+  // Species adjustment clocks and pool gains run on the game clock too (snapshots from before
+  // Phase 17 have none). Ability maximums are left out here: the past view only shows the state.
+  const defs = new Map(
     db
       .select()
       .from(speciesOverlays)
       .all()
-      .map((o) => [o.key, validateOverlay(o.definition).overlay?.exhaustionClock])
+      .map((o) => [o.key, validateOverlay(o.definition).overlay])
   )
   const characters = snap.characters.map((c) => {
     const state = normalizeOverlayState((c as { overlay?: unknown }).overlay)
-    const clock = state && clocks.get(state.overlayId)
-    return state && clock ? { ...c, overlay: stepOverlayClock(clock, state, to - from).state } : c
+    const def = state ? defs.get(state.overlayId) : undefined
+    if (!state || !def) return c
+    let next = def.exhaustionClock ? stepOverlayClock(def.exhaustionClock, state, to - from).state : state
+    if (def.resourcePool?.gain?.everyHours) next = poolTimeStep(def, next, to - from, { abilities: c.abilities, level: c.level }).state
+    return next === state ? c : { ...c, overlay: next }
   })
   return { ...snap, characters, trackers: movedTrackers, operations: ops }
 }

@@ -28,8 +28,8 @@ export const WEAKNESS_DURATIONS = ['while_exposed', 'until_next_turn', 'instant'
 export type WeaknessDuration = (typeof WEAKNESS_DURATIONS)[number]
 export const HEALING_TAGS = ['fast_healing', 'regeneration'] as const
 export type HealingTag = (typeof HEALING_TAGS)[number]
-export const MILESTONE_LEVELS = [9, 12, 15, 18, 20] as const
-export type MilestoneLevel = (typeof MILESTONE_LEVELS)[number]
+/** A variant milestone may sit at any total level (1–20). */
+export type MilestoneLevel = number
 /** What happens when the exhaustion clock reaches its last level. */
 export const MAX_LEVEL_OUTCOMES = ['torpor', 'soul_consumption'] as const
 export type MaxLevelOutcomeType = (typeof MAX_LEVEL_OUTCOMES)[number]
@@ -45,6 +45,22 @@ export type SpeedMode = (typeof SPEED_MODES)[number]
 /** An ability choice: the whole bonus on one ability, or split over two. */
 export const ABILITY_CHOICE_MODES = ['single', 'split'] as const
 export type AbilityChoiceMode = (typeof ABILITY_CHOICE_MODES)[number]
+/**
+ * Abilities a pack names through the character's ability choice: the first ability, the second
+ * of a split (the first again with a single choice) and the ability picked for the level bonus.
+ */
+export const CHOICE_REFS = ['CHOICE_PRIMARY', 'CHOICE_SECONDARY', 'CHOICE_LEVEL_BONUS'] as const
+export type ChoiceRef = (typeof CHOICE_REFS)[number]
+/** An ability, or one the character's ability choice decides. */
+export type AbilityRef = OverlayAbility | ChoiceRef
+export const ABILITY_REFS: readonly AbilityRef[] = [...OVERLAY_ABILITIES, ...CHOICE_REFS]
+export const isChoiceRef = (v: unknown): v is ChoiceRef => (CHOICE_REFS as readonly unknown[]).includes(v)
+/** How a pool's capacity picks among its abilities: the best modifier, or the one the character chose. */
+export const CAPACITY_PICKS = ['best', 'chosen'] as const
+export type CapacityPick = (typeof CAPACITY_PICKS)[number]
+/** How much of an overflow's damage the bearer takes. */
+export const SELF_DAMAGE = ['none', 'half', 'full'] as const
+export type SelfDamage = (typeof SELF_DAMAGE)[number]
 
 /** Tags the app gives built-in parts of an overlay, so thresholds and weaknesses can switch them off. */
 export const BUILT_IN_TAGS = {
@@ -128,14 +144,80 @@ export interface OverlayFeature {
  */
 export type ByArchetype = Record<string, { description?: string; modifiers?: OverlayModifier[] }>
 
+/**
+ * A stage of the resource pool. It starts at `minPoints`, or at a share of the pool's cap
+ * (`minFraction`: 0.5 = half full, rounded up; 1 = full); the highest stage reached counts.
+ */
 export interface OverlayTier {
   id: string
   name: string
-  minPoints: number
+  minPoints?: number
+  minFraction?: number
   maxPoints?: number
+  /** Level it unlocks at (1 when left out). */
   unlockAtLevel: number
   modifiers: OverlayModifier[]
   description: string
+}
+
+/**
+ * A pool cap worked out from the character: `base` + the ability modifier (the best of
+ * `abilities`, or the one the character chose) + the proficiency bonus with `proficiency`
+ * + `perLevel` × total level (rounded down), kept between `min` and `max`.
+ */
+export interface PoolCapacity {
+  base?: number
+  abilities?: AbilityRef[]
+  pick?: CapacityPick
+  proficiency?: boolean
+  perLevel?: number
+  min?: number
+  max?: number
+}
+
+/** Points the pool gains by itself: at the start of each of the bearer's turns in combat, and every so many hours. */
+export interface PoolGain {
+  perTurn?: number
+  everyHours?: number
+  /** Points per `everyHours` (1 when left out). */
+  amount?: number
+  description?: string
+}
+
+/**
+ * What happens when the pool goes past its cap: the points are released (the app says so and
+ * rolls `diePerPoint` once per point, the id of one of the pack's scaling dice), then the pool
+ * drops to `resetTo`. `selfDamage` is the bearer's share of that damage; `selfSave` a save the
+ * bearer makes (DC `base` + `perPoint` × points).
+ */
+export interface PoolOverflow {
+  name: string
+  description: string
+  resetTo?: number
+  diePerPoint?: string
+  damageType?: string
+  selfDamage?: SelfDamage
+  selfSave?: { ability: OverlayAbility; base: number; perPoint: number }
+}
+
+export interface OverlayResourcePool {
+  id: string
+  name: string
+  decayRule?: string
+  /** Caps by level (keys "1"–"20"; the highest key at or below the level counts). */
+  baseCapsByLevel?: Record<number, number>
+  /** A cap worked out from the character (used instead of `baseCapsByLevel`). */
+  capacity?: PoolCapacity
+  gain?: PoolGain
+  overflow?: PoolOverflow
+  tiers?: OverlayTier[]
+}
+
+/** A die that grows with total level, e.g. 1d4 at 1st, 1d6 at 5th (keys "1"–"20"). */
+export interface ScalingDie {
+  id: string
+  name: string
+  byLevel: Record<number, string>
 }
 
 export interface OverlayThresholdEffect {
@@ -188,7 +270,8 @@ export interface ProgressionStep {
   level: number
   spikeType: SpikeType
   title?: string
-  abilityBonuses?: Partial<Record<OverlayAbility, number>>
+  /** Bonuses to abilities, or to the abilities the character's ability choice names (`CHOICE_*`). */
+  abilityBonuses?: Partial<Record<AbilityRef, number>>
   /** Natural armor: base + the full DEX modifier (no cap). */
   naturalArmorBase?: number
   dr?: { value: number; bypass: string; apexBonus?: number }
@@ -247,6 +330,8 @@ export interface OverlayLabels {
 export interface SpeciesOverlayDefinition {
   schema: typeof OVERLAY_SCHEMA
   id: string
+  /** The pack's own version number (shown; the app doesn't compare it). */
+  version?: number
   name: string
   category: OverlayCategory
   loreSummary: string
@@ -255,7 +340,9 @@ export interface SpeciesOverlayDefinition {
   abilityChoice?: AbilityChoiceRule
   breeds?: OverlayBreed[]
   archetypes?: OverlayArchetype[]
-  saveDcFormula: { base: number; levelScaling: LevelScaling; ability: OverlayAbility }
+  scalingDice?: ScalingDie[]
+  /** `ability` may be one the ability choice names; `fallbackAbility` counts until it is chosen (NPCs too). */
+  saveDcFormula: { base: number; levelScaling: LevelScaling; ability: AbilityRef; fallbackAbility?: OverlayAbility }
   abilityRules?: {
     locks?: Partial<Record<OverlayAbility, number>>
     substitutions?: {
@@ -266,14 +353,7 @@ export interface SpeciesOverlayDefinition {
       removesConScore?: boolean
     }
   }
-  resourcePool?: {
-    id: string
-    name: string
-    decayRule: string
-    /** Caps by level (keys "1"–"20"; the highest key at or below the level counts). */
-    baseCapsByLevel: Record<number, number>
-    tiers: OverlayTier[]
-  }
+  resourcePool?: OverlayResourcePool
   exhaustionClock?: ExhaustionClock
   weaknesses: OverlayWeakness[]
   baseProgression: ProgressionStep[]
@@ -301,6 +381,10 @@ export interface CharacterOverlayState {
   /** One of the definition's archetype ids. */
   classArchetype?: string | null
   currentResourcePoints: number
+  /** Hours counted towards the pool's next timed gain. */
+  resourceHours?: number
+  /** The ability the pool's capacity uses, when the pack lets the character choose. */
+  resourceAbility?: OverlayAbility | null
   hoursSinceLastFed: number
   overlayExhaustionLevel: number
   activeEnvironmentalTags: string[]
@@ -442,21 +526,55 @@ class Checker {
     return [...new Set(out)]
   }
   abilityMap(o: Json, key: string, path: string, min: number, max: number): Partial<Record<OverlayAbility, number>> | undefined {
+    return this.refMap(o, key, path, min, max, false) as Partial<Record<OverlayAbility, number>> | undefined
+  }
+  /** An ability map whose keys may also be the ability choice's references (`CHOICE_*`). */
+  refMap(o: Json, key: string, path: string, min: number, max: number, refs = true): Partial<Record<AbilityRef, number>> | undefined {
     const v = o[key]
     if (v === undefined) return undefined
     const m = this.obj(v, join(path, key))
     if (!m) return undefined
-    const out: Partial<Record<OverlayAbility, number>> = {}
+    const allowed: readonly string[] = refs ? ABILITY_REFS : OVERLAY_ABILITIES
+    const out: Partial<Record<AbilityRef, number>> = {}
     for (const k of Object.keys(m)) {
-      if (!(OVERLAY_ABILITIES as readonly string[]).includes(k)) {
-        this.err(join(join(path, key), k), `is not an ability (${OVERLAY_ABILITIES.join(', ')})`)
+      if (!allowed.includes(k)) {
+        this.err(join(join(path, key), k), `is not an ability (${allowed.join(', ')})`)
         continue
       }
       const n = this.num(m, k, join(path, key), { int: true, min, max })
-      if (n !== undefined) out[k as OverlayAbility] = n
+      if (n !== undefined) out[k as AbilityRef] = n
     }
     return out
   }
+  /** An ability, or a reference to the ability choice. */
+  abilityRef(o: Json, key: string, path: string, required = true): AbilityRef | undefined {
+    return this.oneOf(o, key, path, ABILITY_REFS, required)
+  }
+  /** An object keyed by levels "1"–"20" (the highest key at or below a level counts). */
+  levelMap<T>(o: Json, key: string, path: string, read: (m: Json, k: string, p: string) => T | undefined): Record<number, T> | undefined {
+    if (o[key] === undefined) return undefined
+    const p = join(path, key)
+    const m = this.obj(o[key], p)
+    if (!m) return undefined
+    const out: Record<number, T> = {}
+    for (const k of Object.keys(m)) {
+      if (!LEVEL_KEY.test(k)) {
+        this.err(join(p, k), 'keys must be levels 1–20')
+        continue
+      }
+      const v = read(m, k, p)
+      if (v !== undefined) out[Number(k)] = v
+    }
+    return out
+  }
+}
+
+const LEVEL_KEY = /^(?:[1-9]|1[0-9]|20)$/
+
+/** "warm_hands_2" → "Warm hands 2": the name of a feature given by its id alone. */
+export function humanizeId(id: string): string {
+  const t = id.replace(/[_-]+/g, ' ').trim()
+  return t ? t[0]!.toUpperCase() + t.slice(1) : id
 }
 
 const join = (path: string, key: string) => (path ? `${path}.${key}` : key)
@@ -464,6 +582,7 @@ const join = (path: string, key: string) => (path ? `${path}.${key}` : key)
 const DEF_KEYS = [
   'schema',
   'id',
+  'version',
   'name',
   'category',
   'loreSummary',
@@ -472,6 +591,7 @@ const DEF_KEYS = [
   'abilityChoice',
   'breeds',
   'archetypes',
+  'scalingDice',
   'saveDcFormula',
   'abilityRules',
   'resourcePool',
@@ -666,7 +786,20 @@ function checkFeature(c: Checker, raw: unknown, path: string): OverlayFeature | 
 
 function checkFeatures(c: Checker, o: Json, path: string): OverlayFeature[] {
   const list = c.arr(o, 'features', path, { required: true, max: 40 }) ?? []
-  return list.map((f, i) => checkFeature(c, f, `${join(path, 'features')}[${i}]`)).filter((f): f is OverlayFeature => !!f)
+  return list
+    .map((f, i) => {
+      const p = `${join(path, 'features')}[${i}]`
+      // Shorthand: a feature id alone (named after it, no description).
+      if (typeof f === 'string') {
+        if (!ID_PATTERN.test(f)) {
+          c.err(p, `“${f.slice(0, 40)}” is not a feature id (lower case letters, digits, _ and -) or a feature object`)
+          return null
+        }
+        return { id: f, name: humanizeId(f), description: '' }
+      }
+      return checkFeature(c, f, p)
+    })
+    .filter((f): f is OverlayFeature => !!f)
 }
 
 /** A progression step; a breed's steps may leave out the spike type. */
@@ -681,7 +814,7 @@ function checkStep(c: Checker, raw: unknown, path: string, breed = false): Breed
   const step: BreedStep = spikeType ? { level, spikeType, features } : { level, features }
   const title = c.str(o, 'title', path, { max: MAX.short })
   if (title) step.title = title
-  const bonuses = c.abilityMap(o, 'abilityBonuses', path, -10, 10)
+  const bonuses = c.refMap(o, 'abilityBonuses', path, -10, 10)
   if (bonuses && Object.keys(bonuses).length) step.abilityBonuses = bonuses
   const na = c.num(o, 'naturalArmorBase', path, { int: true, min: 0, max: 30 })
   if (na !== undefined) step.naturalArmorBase = na
@@ -793,13 +926,12 @@ function checkVariant(c: Checker, raw: unknown, path: string, forkLevel: number 
     const mo = c.obj(m, p)
     if (!mo) return
     c.known(mo, p, ['level', 'title', 'features'])
-    const level = mo.level
-    if (!(MILESTONE_LEVELS as readonly unknown[]).includes(level)) c.err(join(p, 'level'), `must be one of ${MILESTONE_LEVELS.join(', ')}`)
+    const level = c.num(mo, 'level', p, { required: true, int: true, min: 1, max: 20 })
     const title = c.str(mo, 'title', p, { required: true, min: 1, max: MAX.short })
     const features = checkFeatures(c, mo, p)
-    if ((MILESTONE_LEVELS as readonly unknown[]).includes(level) && title !== undefined) {
-      if (forkLevel !== undefined && (level as number) < forkLevel) c.warn(join(p, 'level'), `comes before the fork at level ${forkLevel}; it applies once the variant is chosen`)
-      milestones.push({ level: level as MilestoneLevel, title, features })
+    if (level !== undefined && title !== undefined) {
+      if (forkLevel !== undefined && level < forkLevel) c.warn(join(p, 'level'), `comes before the fork at level ${forkLevel}; it applies once the variant is chosen`)
+      milestones.push({ level, title, features })
     }
   })
   if (id === undefined || name === undefined || role === undefined) return null
@@ -953,6 +1085,158 @@ function checkWeakness(c: Checker, raw: unknown, path: string): OverlayWeakness 
   return out
 }
 
+const KEY_ERR = 'an id (lower case letters, digits, _ and -)'
+
+function checkTier(c: Checker, raw: unknown, tp: string): OverlayTier | null {
+  const to = c.obj(raw, tp)
+  if (!to) return null
+  c.known(to, tp, ['id', 'name', 'minPoints', 'minFraction', 'maxPoints', 'unlockAtLevel', 'modifiers', 'description'])
+  const tid = c.str(to, 'id', tp, { required: true, pattern: ID_PATTERN, what: KEY_ERR })
+  const tname = c.str(to, 'name', tp, { required: true, min: 1, max: MAX.short })
+  const minPoints = c.num(to, 'minPoints', tp, { int: true, min: 0, max: 10000 })
+  const minFraction = c.num(to, 'minFraction', tp, { min: 0, max: 1 })
+  if (to.minPoints === undefined && to.minFraction === undefined) c.err(join(tp, 'minPoints'), 'is required (or minFraction, a share of the cap)')
+  if (minPoints !== undefined && minFraction !== undefined) c.warn(tp, 'has minPoints and minFraction: minPoints counts')
+  const maxPoints = c.num(to, 'maxPoints', tp, { int: true, min: 0, max: 10000 })
+  const unlockAtLevel = c.num(to, 'unlockAtLevel', tp, { int: true, min: 1, max: 20 })
+  const modifiers = checkModifiers(c, to, 'modifiers', tp, false) ?? []
+  const description = c.str(to, 'description', tp, { required: true, max: MAX.long })
+  if (minPoints !== undefined && maxPoints !== undefined && maxPoints < minPoints) c.warn(tp, 'maxPoints is below minPoints')
+  if (tid === undefined || tname === undefined || (minPoints === undefined && minFraction === undefined) || description === undefined) return null
+  const tier: OverlayTier = { id: tid, name: tname, unlockAtLevel: unlockAtLevel ?? 1, modifiers, description }
+  if (minPoints !== undefined) tier.minPoints = minPoints
+  else if (minFraction !== undefined) tier.minFraction = minFraction
+  if (maxPoints !== undefined) tier.maxPoints = maxPoints
+  return tier
+}
+
+function checkPool(c: Checker, raw: unknown, p: string): OverlayResourcePool | null {
+  const r = c.obj(raw, p)
+  if (!r) return null
+  c.known(r, p, ['id', 'name', 'decayRule', 'baseCapsByLevel', 'capacity', 'gain', 'overflow', 'tiers'])
+  const rid = c.str(r, 'id', p, { required: true, pattern: ID_PATTERN, what: KEY_ERR })
+  const rname = c.str(r, 'name', p, { required: true, min: 1, max: MAX.short })
+  const decayRule = c.str(r, 'decayRule', p, { max: MAX.long })
+  const caps = c.levelMap(r, 'baseCapsByLevel', p, (m, k, mp) => c.num(m, k, mp, { int: true, min: 0, max: 10000 }))
+
+  let capacity: PoolCapacity | undefined
+  if (r.capacity !== undefined) {
+    const cp = join(p, 'capacity')
+    const x = c.obj(r.capacity, cp)
+    if (x) {
+      c.known(x, cp, ['base', 'abilities', 'pick', 'proficiency', 'perLevel', 'min', 'max'])
+      capacity = {}
+      const base = c.num(x, 'base', cp, { int: true, min: -100, max: 10000 })
+      if (base !== undefined) capacity.base = base
+      const list = c.arr(x, 'abilities', cp, { max: 6 })
+      if (list) {
+        const abilities: AbilityRef[] = []
+        list.forEach((a, i) => {
+          if (!(ABILITY_REFS as readonly unknown[]).includes(a)) c.err(`${join(cp, 'abilities')}[${i}]`, `must be one of ${ABILITY_REFS.join(', ')}`)
+          else if (!abilities.includes(a as AbilityRef)) abilities.push(a as AbilityRef)
+        })
+        if (abilities.length) capacity.abilities = abilities
+      }
+      const pick = c.oneOf(x, 'pick', cp, CAPACITY_PICKS, false)
+      if (pick) capacity.pick = pick
+      const prof = c.bool(x, 'proficiency', cp)
+      if (prof !== undefined) capacity.proficiency = prof
+      const perLevel = c.num(x, 'perLevel', cp, { min: 0, max: 100 })
+      if (perLevel !== undefined) capacity.perLevel = perLevel
+      const min = c.num(x, 'min', cp, { int: true, min: 0, max: 10000 })
+      if (min !== undefined) capacity.min = min
+      const max = c.num(x, 'max', cp, { int: true, min: 0, max: 10000 })
+      if (max !== undefined) capacity.max = max
+      if (min !== undefined && max !== undefined && max < min) c.warn(cp, 'max is below min')
+      if (pick === 'chosen' && (capacity.abilities?.length ?? 0) < 2) c.warn(cp, 'pick "chosen" needs two or more abilities to choose from')
+    }
+  }
+
+  let gain: PoolGain | undefined
+  if (r.gain !== undefined) {
+    const gp = join(p, 'gain')
+    const g = c.obj(r.gain, gp)
+    if (g) {
+      c.known(g, gp, ['perTurn', 'everyHours', 'amount', 'description'])
+      gain = {}
+      const perTurn = c.num(g, 'perTurn', gp, { int: true, min: 0, max: 100 })
+      if (perTurn !== undefined) gain.perTurn = perTurn
+      const everyHours = c.num(g, 'everyHours', gp, { min: 0.1, max: 100000 })
+      if (everyHours !== undefined) gain.everyHours = everyHours
+      const amount = c.num(g, 'amount', gp, { int: true, min: 1, max: 100 })
+      if (amount !== undefined) gain.amount = amount
+      const description = c.str(g, 'description', gp, { max: MAX.long })
+      if (description) gain.description = description
+      if (amount !== undefined && everyHours === undefined) c.warn(gp, 'amount needs everyHours')
+    }
+  }
+
+  let overflow: PoolOverflow | undefined
+  if (r.overflow !== undefined) {
+    const op = join(p, 'overflow')
+    const x = c.obj(r.overflow, op)
+    if (x) {
+      c.known(x, op, ['name', 'description', 'resetTo', 'diePerPoint', 'damageType', 'selfDamage', 'selfSave'])
+      const oname = c.str(x, 'name', op, { required: true, min: 1, max: MAX.short })
+      const description = c.str(x, 'description', op, { required: true, max: MAX.long })
+      const resetTo = c.num(x, 'resetTo', op, { int: true, min: 0, max: 10000 })
+      const die = c.str(x, 'diePerPoint', op, { pattern: ID_PATTERN, what: 'the id of one of the scaling dice' })
+      const damageType = c.str(x, 'damageType', op, { min: 1, max: 40 })
+      const selfDamage = c.oneOf(x, 'selfDamage', op, SELF_DAMAGE, false)
+      let selfSave: PoolOverflow['selfSave']
+      if (x.selfSave !== undefined) {
+        const sp = join(op, 'selfSave')
+        const sv = c.obj(x.selfSave, sp)
+        if (sv) {
+          c.known(sv, sp, ['ability', 'base', 'perPoint'])
+          const ability = c.oneOf(sv, 'ability', sp, OVERLAY_ABILITIES)
+          const base = c.num(sv, 'base', sp, { required: true, int: true, min: 0, max: 40 })
+          const perPoint = c.num(sv, 'perPoint', sp, { int: true, min: 0, max: 10 })
+          if (ability && base !== undefined) selfSave = { ability, base, perPoint: perPoint ?? 0 }
+        }
+      }
+      if (oname !== undefined && description !== undefined) {
+        overflow = { name: oname, description }
+        if (resetTo !== undefined) overflow.resetTo = resetTo
+        if (die) overflow.diePerPoint = die
+        if (damageType) overflow.damageType = damageType
+        if (selfDamage) overflow.selfDamage = selfDamage
+        if (selfSave) overflow.selfSave = selfSave
+      }
+    }
+  }
+
+  const tList = c.arr(r, 'tiers', p, { max: 20 })
+  const tiers = (tList ?? []).map((t, i) => checkTier(c, t, `${join(p, 'tiers')}[${i}]`)).filter((t): t is OverlayTier => !!t)
+  if (rid === undefined || rname === undefined) return null
+  const pool: OverlayResourcePool = { id: rid, name: rname }
+  if (decayRule !== undefined) pool.decayRule = decayRule
+  if (caps) pool.baseCapsByLevel = caps
+  if (capacity) pool.capacity = capacity
+  if (gain && Object.keys(gain).length) pool.gain = gain
+  if (overflow) pool.overflow = overflow
+  if (tList) pool.tiers = tiers.sort((a, b) => (a.minPoints ?? (a.minFraction ?? 0) * 1e6) - (b.minPoints ?? (b.minFraction ?? 0) * 1e6))
+  if (capacity && caps && Object.keys(caps).length) c.warn(p, 'has capacity and baseCapsByLevel: capacity counts')
+  if (!capacity && caps && !Object.keys(caps).length) c.warn(join(p, 'baseCapsByLevel'), 'has no levels: the pool has no cap')
+  const hasCap = !!capacity || Object.keys(caps ?? {}).length > 0
+  if (!hasCap && tiers.some((t) => t.minFraction !== undefined)) c.warn(join(p, 'tiers'), 'minFraction needs a cap (capacity or baseCapsByLevel)')
+  if (!hasCap && overflow) c.warn(join(p, 'overflow'), 'needs a cap (capacity or baseCapsByLevel)')
+  return pool
+}
+
+function checkScalingDie(c: Checker, raw: unknown, path: string): ScalingDie | null {
+  const o = c.obj(raw, path)
+  if (!o) return null
+  c.known(o, path, ['id', 'name', 'byLevel'])
+  const id = c.str(o, 'id', path, { required: true, pattern: ID_PATTERN, what: KEY_ERR })
+  const name = c.str(o, 'name', path, { required: true, min: 1, max: MAX.short })
+  if (o.byLevel === undefined) c.err(join(path, 'byLevel'), 'is required')
+  const byLevel = c.levelMap(o, 'byLevel', path, (m, k, mp) => c.str(m, k, mp, { min: 1, max: 40, pattern: DICE_FORMULA, what: 'dice such as 1d6 or a number' }))
+  if (id === undefined || name === undefined || !byLevel) return null
+  if (!Object.keys(byLevel).length) c.warn(join(path, 'byLevel'), 'has no levels')
+  return { id, name, byLevel }
+}
+
 /**
  * Checks an overlay definition against `realmforge.species_overlay/1`. Anything the JSON Schema
  * rejects is an error (and `overlay` is null); fields the format doesn't have, duplicate ids and
@@ -965,6 +1249,7 @@ export function validateOverlay(raw: unknown): OverlayValidation {
   c.known(o, '', DEF_KEYS)
   if (o.schema !== OVERLAY_SCHEMA) c.err('schema', `must be "${OVERLAY_SCHEMA}"`)
   const id = c.str(o, 'id', '', { required: true, pattern: ID_PATTERN, what: 'an id (lower case letters, digits, _ and -)' })
+  const version = c.num(o, 'version', '', { int: true, min: 1, max: 1000000 })
   const name = c.str(o, 'name', '', { required: true, min: 1, max: MAX.short })
   const category = c.oneOf(o, 'category', '', OVERLAY_CATEGORIES)
   const loreSummary = c.str(o, 'loreSummary', '', { required: true, max: MAX.long })
@@ -990,6 +1275,10 @@ export function validateOverlay(raw: unknown): OverlayValidation {
     o.archetypes === undefined
       ? undefined
       : (c.arr(o, 'archetypes', '', { max: 20 }) ?? []).map((a, i) => checkArchetype(c, a, `archetypes[${i}]`)).filter((a): a is OverlayArchetype => !!a)
+  const scalingDice =
+    o.scalingDice === undefined
+      ? undefined
+      : (c.arr(o, 'scalingDice', '', { max: 10 }) ?? []).map((d, i) => checkScalingDie(c, d, `scalingDice[${i}]`)).filter((d): d is ScalingDie => !!d)
 
   let languagesAdded: string[] | undefined
   const langs = c.arr(o, 'languagesAdded', '', { max: 20 })
@@ -1006,11 +1295,12 @@ export function validateOverlay(raw: unknown): OverlayValidation {
   else {
     const s = c.obj(o.saveDcFormula, 'saveDcFormula')
     if (s) {
-      c.known(s, 'saveDcFormula', ['base', 'levelScaling', 'ability'])
+      c.known(s, 'saveDcFormula', ['base', 'levelScaling', 'ability', 'fallbackAbility'])
       const base = c.num(s, 'base', 'saveDcFormula', { required: true, int: true, min: 0, max: 40 })
       const levelScaling = c.oneOf(s, 'levelScaling', 'saveDcFormula', LEVEL_SCALINGS)
-      const ability = c.oneOf(s, 'ability', 'saveDcFormula', OVERLAY_ABILITIES)
-      if (base !== undefined && levelScaling && ability) saveDcFormula = { base, levelScaling, ability }
+      const ability = c.abilityRef(s, 'ability', 'saveDcFormula')
+      const fallback = c.oneOf(s, 'fallbackAbility', 'saveDcFormula', OVERLAY_ABILITIES, false)
+      if (base !== undefined && levelScaling && ability) saveDcFormula = fallback ? { base, levelScaling, ability, fallbackAbility: fallback } : { base, levelScaling, ability }
     }
   }
 
@@ -1045,58 +1335,7 @@ export function validateOverlay(raw: unknown): OverlayValidation {
     }
   }
 
-  let resourcePool: SpeciesOverlayDefinition['resourcePool']
-  if (o.resourcePool !== undefined) {
-    const p = 'resourcePool'
-    const r = c.obj(o.resourcePool, p)
-    if (r) {
-      c.known(r, p, ['id', 'name', 'decayRule', 'baseCapsByLevel', 'tiers'])
-      const rid = c.str(r, 'id', p, { required: true, pattern: ID_PATTERN, what: 'an id (lower case letters, digits, _ and -)' })
-      const rname = c.str(r, 'name', p, { required: true, min: 1, max: MAX.short })
-      const decayRule = c.str(r, 'decayRule', p, { required: true, max: MAX.long })
-      const caps: Record<number, number> = {}
-      if (r.baseCapsByLevel === undefined) c.err(join(p, 'baseCapsByLevel'), 'is required')
-      else {
-        const m = c.obj(r.baseCapsByLevel, join(p, 'baseCapsByLevel'))
-        if (m) {
-          for (const k of Object.keys(m)) {
-            const kp = join(join(p, 'baseCapsByLevel'), k)
-            if (!/^(?:[1-9]|1[0-9]|20)$/.test(k)) {
-              c.err(kp, 'keys must be levels 1–20')
-              continue
-            }
-            const v = c.num(m, k, join(p, 'baseCapsByLevel'), { int: true, min: 0, max: 10000 })
-            if (v !== undefined) caps[Number(k)] = v
-          }
-        }
-      }
-      const tList = c.arr(r, 'tiers', p, { required: true, max: 20 }) ?? []
-      const tiers: OverlayTier[] = []
-      tList.forEach((t, i) => {
-        const tp = `${join(p, 'tiers')}[${i}]`
-        const to = c.obj(t, tp)
-        if (!to) return
-        c.known(to, tp, ['id', 'name', 'minPoints', 'maxPoints', 'unlockAtLevel', 'modifiers', 'description'])
-        const tid = c.str(to, 'id', tp, { required: true, pattern: ID_PATTERN, what: 'an id (lower case letters, digits, _ and -)' })
-        const tname = c.str(to, 'name', tp, { required: true, min: 1, max: MAX.short })
-        const minPoints = c.num(to, 'minPoints', tp, { required: true, int: true, min: 0, max: 10000 })
-        const maxPoints = c.num(to, 'maxPoints', tp, { int: true, min: 0, max: 10000 })
-        const unlockAtLevel = c.num(to, 'unlockAtLevel', tp, { required: true, int: true, min: 1, max: 20 })
-        const modifiers = checkModifiers(c, to, 'modifiers', tp, true) ?? []
-        const description = c.str(to, 'description', tp, { required: true, max: MAX.long })
-        if (minPoints !== undefined && maxPoints !== undefined && maxPoints < minPoints) c.warn(tp, 'maxPoints is below minPoints')
-        if (tid !== undefined && tname !== undefined && minPoints !== undefined && unlockAtLevel !== undefined && description !== undefined) {
-          const tier: OverlayTier = { id: tid, name: tname, minPoints, unlockAtLevel, modifiers, description }
-          if (maxPoints !== undefined) tier.maxPoints = maxPoints
-          tiers.push(tier)
-        }
-      })
-      if (rid !== undefined && rname !== undefined && decayRule !== undefined) {
-        resourcePool = { id: rid, name: rname, decayRule, baseCapsByLevel: caps, tiers: tiers.sort((a, b) => a.minPoints - b.minPoints) }
-        if (!Object.keys(caps).length) c.warn(join(p, 'baseCapsByLevel'), 'has no levels: the pool has no cap')
-      }
-    }
-  }
+  const resourcePool = o.resourcePool === undefined ? undefined : (checkPool(c, o.resourcePool, 'resourcePool') ?? undefined)
 
   const exhaustionClock = o.exhaustionClock === undefined ? undefined : checkClock(c, o.exhaustionClock, 'exhaustionClock')
 
@@ -1148,7 +1387,17 @@ export function validateOverlay(raw: unknown): OverlayValidation {
     ].flatMap((x) => Object.keys(x.byArchetype ?? {}))
   )
   for (const k of usedArchetypes) if (!archetypeIds.has(k)) c.warn('archetypes', `byArchetype uses “${k}”, which isn’t one of the overlay’s archetypes`)
-  if (resourcePool) dupes(resourcePool.tiers.map((t) => t.id), 'tier id')
+  if (resourcePool) dupes((resourcePool.tiers ?? []).map((t) => t.id), 'tier id')
+  dupes((scalingDice ?? []).map((d) => d.id), 'scaling die id')
+  const die = resourcePool?.overflow?.diePerPoint
+  if (die && !(scalingDice ?? []).some((d) => d.id === die)) c.warn('resourcePool.overflow.diePerPoint', `“${die}” isn’t one of the overlay’s scaling dice`)
+  // References to the ability choice need one.
+  const refs = [
+    ...[...baseProgression, ...(breeds ?? []).flatMap((b) => b.progression)].flatMap((st) => Object.keys(st.abilityBonuses ?? {})),
+    ...(saveDcFormula ? [saveDcFormula.ability] : []),
+    ...(resourcePool?.capacity?.abilities ?? [])
+  ].filter(isChoiceRef)
+  if (refs.length && !abilityChoice) c.warn('abilityChoice', `${[...new Set(refs)].join(', ')} need an abilityChoice so characters can choose`)
   if (forkLevel !== undefined && variants.length === 0) c.warn('variants', 'no variants: nothing is chosen at the fork')
 
   if (c.errors.length || id === undefined || name === undefined || !category || loreSummary === undefined || !saveDcFormula || forkLevel === undefined) {
@@ -1168,8 +1417,10 @@ export function validateOverlay(raw: unknown): OverlayValidation {
   }
   if (labels && Object.keys(labels).length) overlay.labels = labels
   if (languagesAdded?.length) overlay.languagesAdded = languagesAdded
+  if (version !== undefined) overlay.version = version
   if (abilityChoice) overlay.abilityChoice = abilityChoice
   if (breeds?.length) overlay.breeds = breeds
+  if (scalingDice?.length) overlay.scalingDice = scalingDice
   if (archetypes?.length) overlay.archetypes = archetypes
   if (abilityRules && (abilityRules.locks || abilityRules.substitutions)) overlay.abilityRules = abilityRules
   if (resourcePool) overlay.resourcePool = resourcePool
@@ -1317,7 +1568,65 @@ export function normalizeOverlayState(raw: unknown): CharacterOverlayState | nul
   const id = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 64) : null)
   if (raw.selectedBreedId !== undefined) s.selectedBreedId = id(raw.selectedBreedId)
   if (raw.classArchetype !== undefined) s.classArchetype = id(raw.classArchetype)
+  const poolHours = clampNum(raw.resourceHours, 0, 0, 1000000)
+  if (poolHours > 0) s.resourceHours = roundHours(poolHours)
+  const poolAbility = overlayAbility(raw.resourceAbility)
+  if (poolAbility) s.resourceAbility = poolAbility
   return s
+}
+
+/* ------------------------------ the resource pool ------------------------------ */
+
+/**
+ * Adds (or takes away) pool points. Without a cap the pool just grows; with a cap and no
+ * overflow rule it stops at the cap; with an overflow rule every point past the cap releases
+ * the pool (`overflows` lists how many points each release held) and it drops to `resetTo`.
+ */
+export function addPoolPoints(points: number, amount: number, cap: number | null, overflow?: Pick<PoolOverflow, 'resetTo'>): { points: number; overflows: number[] } {
+  const start = Math.max(0, Math.round(points))
+  const add = Math.round(amount)
+  if (add <= 0) return { points: Math.max(0, start + add), overflows: [] }
+  if (cap === null) return { points: start + add, overflows: [] }
+  if (!overflow) return { points: Math.max(start, Math.min(cap, start + add)), overflows: [] }
+  const reset = Math.max(0, Math.min(cap, overflow.resetTo ?? 0))
+  const overflows: number[] = []
+  let p = start
+  // Already past the cap (set by hand, an older cap): that is a release too.
+  if (p > cap) {
+    overflows.push(p)
+    p = reset
+  }
+  for (let i = 0; i < Math.min(add, 1_000_000); i++) {
+    p += 1
+    if (p > cap) {
+      overflows.push(p)
+      p = reset
+    }
+  }
+  return { points: p, overflows }
+}
+
+/**
+ * Runs the pool's timed gain for `minutes` of game time: every `everyHours` hours it gains
+ * `amount` points (hours in between carry over in `resourceHours`).
+ */
+export function stepPoolTime(
+  pool: OverlayResourcePool | undefined,
+  state: CharacterOverlayState,
+  minutes: number,
+  cap: number | null
+): { state: CharacterOverlayState; gained: number; overflows: number[] } {
+  const every = pool?.gain?.everyHours
+  if (!pool || !every || !(minutes > 0)) return { state, gained: 0, overflows: [] }
+  const hours = (state.resourceHours ?? 0) + minutes / 60
+  const times = Math.floor(hours / every + 1e-9)
+  const rest = roundHours(Math.max(0, hours - times * every))
+  const gained = times * (pool.gain?.amount ?? 1)
+  const r = addPoolPoints(state.currentResourcePoints, gained, cap, pool.overflow)
+  const next: CharacterOverlayState = { ...state, currentResourcePoints: r.points }
+  if (rest > 0) next.resourceHours = rest
+  else delete next.resourceHours
+  return { state: next, gained, overflows: r.overflows }
 }
 
 /* ---------------------------- the exhaustion clock ---------------------------- */
