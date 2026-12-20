@@ -6,6 +6,8 @@
 import { emptyRoleplay, type WikiType } from '@shared/domain'
 import { CASTER_LABELS, homebrewSpell, isOn, parseCasterProgression } from '@shared/homebrew'
 import { describeParams, HOUSE_RULE_META, isAutomated, type HouseRuleKind } from '@shared/houseRules'
+import { calendarSummary, type BundleCalendar } from '@shared/calendarImport'
+import { formatYear } from '@shared/calendar'
 import {
   emptyBundle,
   type BundleCharacter,
@@ -47,7 +49,8 @@ export const REVIEW_KINDS = [
   'handout',
   'reaction',
   'houseRule',
-  'overlay'
+  'overlay',
+  'calendar'
 ] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
@@ -73,11 +76,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   handout: 'Handout',
   reaction: 'Lore reaction',
   houseRule: 'House rule',
-  overlay: 'Species adjustment'
+  overlay: 'Species adjustment',
+  calendar: 'Calendar'
 }
 
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
-const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay']
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay', 'calendar']
 
 const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 
@@ -133,6 +137,8 @@ export interface ReviewItem {
     houseRule?: BundleHouseRule
     /** A species adjustment overlay: the row's name is its name, its text the lore summary. */
     overlay?: SpeciesOverlayDefinition
+    /** The campaign's new calendar: the row's name is the calendar's name. */
+    calendar?: BundleCalendar
   }
 }
 
@@ -149,6 +155,8 @@ export interface ExistingNames {
   houseRule?: { kind: HouseRuleKind; title: string }[]
   /** The world's overlays by id (→ name), so an import can say which one it replaces. */
   overlay?: Map<string, string>
+  /** The open campaign's calendar name, which an imported calendar replaces. */
+  calendar?: string
 }
 
 /** Kinds whose rules are combined in play: an imported one is added unless a rule has the same title. */
@@ -188,7 +196,8 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...(bundle.overlays ?? []).map((o) => {
       const updates = existing.overlay?.get(o.id)
       return { ...row('overlay', o.name, o.loreSummary, false, { overlay: o }), ...(updates ? { updates } : {}) }
-    })
+    }),
+    ...(bundle.calendar ? [{ ...row('calendar', bundle.calendar.calendar.name, '', false, { calendar: bundle.calendar }), ...(existing.calendar ? { updates: existing.calendar } : {}) }] : [])
   ]
 }
 
@@ -210,7 +219,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay, calendar } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
@@ -288,6 +297,9 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'overlay':
         if (overlay) out.overlays.push({ ...overlay, name: title, loreSummary: it.text.trim() || overlay.loreSummary })
         break
+      case 'calendar':
+        if (calendar) out.calendar = { ...calendar, calendar: { ...calendar.calendar, name: title } }
+        break
     }
   }
   return out
@@ -325,6 +337,11 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'overlay' && it.source.overlay) {
     const o = it.source.overlay
     return [o.category, `fork at level ${o.forkLevel}`, o.variants.length && `${o.variants.length} variant${o.variants.length === 1 ? '' : 's'}`, o.exhaustionClock && o.exhaustionClock.name, `id ${o.id}`].filter(Boolean).join(' · ')
+  }
+  if (it.kind === 'calendar' && it.source.calendar) {
+    const { calendar: cal, today } = it.source.calendar
+    const month = today ? cal.months[today.monthIndex] : undefined
+    return [calendarSummary(cal), today && month && `today: ${today.day} ${month.name} ${formatYear(cal, today.year)}`].filter(Boolean).join(' · ')
   }
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`

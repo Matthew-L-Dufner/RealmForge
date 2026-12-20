@@ -65,7 +65,8 @@ realmforge/
 │   │   ├── spellcasting.ts      # character Spellcasting: slots from classes (2014/2024, multiclass, pact; none in 3.5e), castSpell, rests, normalize
 │   │   ├── tracker.ts           # NPC/monster tracker simulation: stepTracker (patrol/schedule/guard/wander/follow/flee), dueSteps
 │   │   ├── economy.ts           # coins ↔ copper, price parsing, paying with change, shop pricing/haggle/stock/restock
-│   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates, formatting
+│   │   ├── calendar.ts          # in-game calendars (Harptos/Gregorian/custom), minutes ↔ dates (dayOffset), formatting, redateCalendar, withWeekdayAt
+│   │   ├── calendarImport.ts    # calendar files: RealmForge calendar JSON, Fantasy-Calendar and Simple Calendar exports → CalendarConfig + today + events (readCalendar, isCalendarFile, normalizeBundleCalendar)
 │   │   ├── playerView.ts        # PlayerFrame: the player-safe data the Player View window renders
 │   │   ├── houseRules.ts        # house rule catalogue: kinds, params + defaults, HOUSE_RULE_META, describeParams, normalizeParams, activeRules
 │   │   ├── pcSheet.ts           # character sheet JSON (PcSheet): languages, saves, armor, attacks, scaling features, renown, death saves; normalizeSheet
@@ -134,7 +135,8 @@ realmforge/
 │   │   │                        #   import: pdfLayout (pdf.js items → blocks), statblockText, docAnalyzer (+ encounters in text), importReview,
 │   │   │                        #   notesImport (notes folder / Obsidian → bundle), kindWords (folder/heading words → kinds), characterSheet (PDF form fields → PC),
 │   │   │                        #   folderImport (folder review: image map/handout guess, embedded images, duplicates, skipped notes),
-│   │   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, rulesReference35 (3.5e skills + rules, OGC), shopCounter,
+│   │   │                        #   calendarText (calendars in documents: months, week, leap days, today, holidays; splitCalendarSections),
+│   │                        #   fog, playerFrame (buildPlayerFrame), gameTime, sessions, rulesReference, rulesReference35 (3.5e skills + rules, OGC), shopCounter,
 │   │   │                        #   rules35 (3.5e CR, XP award table + shares, EL, party level, treasure per EL, attack lines),
 │   │   │                        #   compendium (SRD text blocks, dice, filters, item → wiki markdown, bundle spell matching),
 │   │   │                        #   panelPos (floating panel clamp + saved position), backups (interval labels, sizes, relative times),
@@ -147,7 +149,7 @@ realmforge/
 │   │   │                        #   gathering (where the party is: cellKey, resourcesAt, priorFinds, searchDc; rolls: searchOutcome, gatherOutcome; gathererBonus, canJoin, mentorXpFor, searchesPerDay)
 │   │   ├── data/                # srd-5.1.json, srd-5.2.json, compendium-5.1.json, compendium-5.2.json (generated, CC-BY-4.0),
 │   │   │                        #   srd-3.5.json, compendium-3.5.json (generated, OGL 1.0a Open Game Content) + SRD-NOTICE.md, OGL-1.0a.txt
-│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference,compendium,backups,lore,rules,overlays,homebrew}/
+│   │   ├── components/{ui,layout,map,dice,editor,codex,wiki,creatures,quests,party,combat,tables,loot,shops,tracker,timeline,saves,import,playerView,reference,compendium,backups,lore,rules,overlays,homebrew,calendar}/
 │   │   └── pages/               # WelcomePage, WorldHubPage, MapsPage, WikiPage, QuestsPage, NpcsPage, PartyPage,
 │   │                            #   CombatPage, TablesPage, LootPage, CompendiumPage, HomebrewPage, CalendarPage, SessionsPage, TrackerPage, GatheringPage, SavesPage, HouseRulesPage, SpeciesPage, SettingsPage
 │   └── player-view/             # Second window: renders PlayerFrames (map + opaque fog, handout, blank, initiative, clock)
@@ -217,6 +219,8 @@ realmforge/
 
 ### Calendar & sessions
 * In-game time is whole minutes since year 0 in `campaigns.game_time`; the calendar config is JSON in `campaigns.calendar` (null = Harptos). Change time with `advanceTime()` / `setGameTime()` (`stores/gameClock.ts`), never by patching the campaign directly, so the live session log stays complete.
+* **Re-dating without moving time:** `CalendarConfig.dayOffset` (whole days added before a day number is read as a date) lets *today* get another date while `game_time` stays put: `redateCalendar(cal, minutes, y, m, d)` (Calendar page *Set date… › Rename today*, calendar imports) and `withWeekdayAt` (*Today is a …*). Never re-date by `setGameTime`, which would open the past view or move trackers. Events (absolute days) keep their distance from today.
+* **Calendar import** (`ImportBundle.calendar`: `{ calendar, today }`, read by `normalizeBundleCalendar`, which also takes Fantasy-Calendar / Simple Calendar exports and a bare RealmForge calendar; a later calendar wins in `mergeBundles`): `applyBundle` writes it before the bundle's events (`importedCalendar(imported, gameTime)`: a running clock is renamed to `today`, a fresh campaign starts at it), so the events are dated in the new calendar; it needs an open campaign. Files: `readImportFile` reads calendar JSON (after overlays, before monster formats) as a bundle with a calendar. Documents: `analyzeDocument` reads a calendar document (`isCalendarDocument`) as the calendar plus a lore page, and splits *Calendar* sections out of other documents (`splitCalendarSections`); notes named or filed as calendars do the same (`notesImport`). Review rows have kind `calendar` (`updates` = the current calendar's name, preview `components/calendar/CalendarPreview`); *Analyze with Claude* keeps the offline calendar row (its schema has no calendar). The Calendar page's *Import calendar…* (`import:openCalendar` → `useCalendarImport`, `CalendarImportDialog`: name, preview, today picker, events switch) sends a one-calendar bundle through `import:apply`; the renderer then applies the returned calendar (`applyImportedCalendar`). Synthetic calendars only in tests (`tests/calendarImport.test.ts`).
 * Only one session per campaign is `live` (`updateSession` ends the others). Use `logToLiveSession(kind, text)` for automatic log entries (combat start/end, XP, quest status, time); it is a no-op when no session is live.
 
 ### Shops & economy

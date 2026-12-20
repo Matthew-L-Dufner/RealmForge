@@ -6,7 +6,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FolderFile, FolderFileType, FolderSkip, ImportFile } from '../../preload/types'
-import { BUNDLE_EXTENSION, MAX_BUNDLE_IMAGE_BYTES, normalizeBundle, type DocBlock } from '../../shared/importBundle'
+import { BUNDLE_EXTENSION, MAX_BUNDLE_IMAGE_BYTES, emptyBundle, normalizeBundle, type DocBlock } from '../../shared/importBundle'
+import { CALENDAR_SOURCE_LABEL, isCalendarFile, isFantasyCalendar, isSimpleCalendar, readCalendar } from '../../shared/calendarImport'
 import { markdownToDocBlocks } from '../../shared/docText'
 import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
 import { OVERLAY_SCHEMA, isOverlayPack } from '../../shared/speciesOverlay'
@@ -62,6 +63,15 @@ export function readImportFile(file: string): ImportFile {
       const { bundle, warnings } = normalizeBundle(raw)
       if (!bundle.name) bundle.name = name
       return { kind: 'bundle', fileName, bundle, warnings: [`Read as species adjustment overlays (${OVERLAY_SCHEMA}).`, ...warnings] }
+    }
+    // Calendars (Fantasy-Calendar, Simple Calendar, a RealmForge calendar on its own) become a bundle with a calendar.
+    if (isFantasyCalendar(raw) || isSimpleCalendar(raw) || (typeof raw === 'object' && raw !== null && Array.isArray((raw as { months?: unknown }).months) && isCalendarFile(raw))) {
+      const read = readCalendar(raw)
+      if (!read || !read.calendar.months.length) throw new Error(`${fileName} looks like a calendar, but no months could be read from it.`)
+      const bundle = emptyBundle(name)
+      bundle.calendar = { calendar: read.calendar, today: read.today }
+      bundle.events = read.events
+      return { kind: 'bundle', fileName, bundle, warnings: [`Read as a ${CALENDAR_SOURCE_LABEL[read.source]}.`, ...read.warnings] }
     }
     // Monster files from other tools first; anything else is read as a RealmForge bundle.
     const foreign = convertMonsterFile(raw, name)

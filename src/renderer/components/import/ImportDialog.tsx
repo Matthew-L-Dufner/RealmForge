@@ -1,6 +1,7 @@
 import {
   BookMarked,
   CalendarDays,
+  CalendarRange,
   FileImage,
   Shield,
   Swords,
@@ -40,6 +41,7 @@ import { openEntity, useEntityTitle } from '../../stores/entityIndex'
 import { CLAUDE_PART_CHARS, useImport } from '../../stores/importStore'
 import { useUi } from '../../stores/uiStore'
 import { StatBlockView } from '../creatures/StatBlockView'
+import { CalendarPreview } from '../calendar/CalendarPreview'
 import { Button } from '../ui/button'
 import { WIKI_META } from '../../lib/wiki'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog'
@@ -67,7 +69,8 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   handout: FileImage,
   reaction: Sparkles,
   houseRule: Gavel,
-  overlay: Dna
+  overlay: Dna,
+  calendar: CalendarRange
 }
 
 /** Import from PDF/Word documents and RealmForge bundles, with a review step before anything is saved. */
@@ -468,7 +471,10 @@ function Detail({ it }: { it: ReviewItem }) {
           {it.updates && it.kind === 'overlay' && (
             <span className="ml-1 text-amber-300">Importing replaces the world's overlay “{it.updates}” (same id); characters using it keep their state.</span>
           )}
-          {it.updates && it.kind !== 'overlay' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
+          {it.updates && it.kind === 'calendar' && (
+            <span className="ml-1 text-amber-300">Importing replaces this campaign's calendar “{it.updates}”. Today gets the file's date; no time passes.</span>
+          )}
+          {it.updates && it.kind !== 'overlay' && it.kind !== 'calendar' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
         </p>
       )}
 
@@ -524,8 +530,9 @@ function Detail({ it }: { it: ReviewItem }) {
       )}
 
       {it.kind === 'overlay' && it.source.overlay && <OverlayImportPreview overlay={it.source.overlay} />}
+      {it.kind === 'calendar' && it.source.calendar && <CalendarPreview calendar={it.source.calendar.calendar} today={it.source.calendar.today} />}
 
-      {it.kind !== 'map' && (
+      {it.kind !== 'map' && it.kind !== 'calendar' && (
         <label className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">{it.kind === 'table' ? 'Description' : it.kind === 'houseRule' ? 'Rule text' : it.kind === 'overlay' ? 'Lore summary' : it.kind === 'handout' && imageOnly ? 'Caption (shown to the players)' : 'Notes'}</span>
           <Textarea
@@ -609,7 +616,8 @@ function DoneStage() {
     [c.handouts, 'handout'],
     [c.reactions, 'lore reaction'],
     [c.houseRules, 'house rule'],
-    [c.overlays ?? 0, 'species adjustment']
+    [c.overlays ?? 0, 'species adjustment'],
+    [c.calendar ?? 0, 'calendar']
   ] as const
   return (
     <>

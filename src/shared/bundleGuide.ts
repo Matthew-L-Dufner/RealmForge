@@ -107,6 +107,11 @@ const ENTRY_SHAPES = `{
     "creatures": [ { "name": "Goblin", "count": 4 }, { "name": "Bugbear", "count": 1 } ]   // names of creatures in this bundle, the world or the SRD
   } ],
   "events": [ { "title": "Greengrass festival", "year": 1492 or null, "month": "Greengrass" or 3, "day": 1, "yearly": true, "notes": "" } ],   // campaign calendar
+  "calendar": {                                     // optional: the setting's own calendar (replaces the campaign's; no time passes)
+    "calendar": { "name": "...", "months": [ { "name": "...", "days": 30, "leapDays": 0, "intercalary": false } ],
+                  "weekdays": ["..."], "weekMode": "continuous" | "perMonth", "leapRule": "none" | "every4" | "gregorian", "yearSuffix": "..." },
+    "today": { "year": 1024, "monthIndex": 0, "day": 1, "minuteOfDay": 480 } or null   // monthIndex counts from 0
+  },
   "handouts": [ { "title": "Letter from Sildar", "text": "<what the players read>", "notes": "<DM-only>", "campaignOnly": false } ],
   "characters": [ {                                 // player characters for the open campaign
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,

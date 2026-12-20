@@ -32,6 +32,12 @@ export interface CalendarConfig {
   yearSuffix: string
   /** Time the campaign starts at, in minutes (used when a campaign has no time yet). */
   start: number
+  /**
+   * Days added to the clock's day count before it is read as a date (and taken off when a date
+   * becomes a day count). Renaming today's date (`redateCalendar`, a calendar import) sets it, so
+   * the date changes without time passing; 0 or missing = none.
+   */
+  dayOffset?: number
 }
 
 export const MINUTES_PER_DAY = 1440
@@ -79,7 +85,7 @@ export function daysBeforeYear(cal: CalendarConfig, year: number): number {
 }
 
 export function dayToDate(cal: CalendarConfig, absDay: number, minuteOfDay = 0): CalendarDate {
-  const d = Math.max(0, Math.floor(absDay))
+  const d = Math.max(0, Math.floor(absDay) + (cal.dayOffset ?? 0))
   // Estimate the year, then correct.
   const avg = yearLength({ ...cal, leapRule: 'none' }, 0) + (cal.leapRule === 'none' ? 0 : cal.months.reduce((s, m) => s + (m.leapDays ?? 0), 0) / 4)
   let year = Math.max(0, Math.floor(d / avg))
@@ -107,7 +113,30 @@ export function dayToDate(cal: CalendarConfig, absDay: number, minuteOfDay = 0):
 export function dateToDay(cal: CalendarConfig, year: number, monthIndex: number, day: number): number {
   let n = daysBeforeYear(cal, Math.max(0, year))
   for (let i = 0; i < monthIndex && i < cal.months.length; i++) n += monthLength(cal, i, year)
-  return n + Math.max(0, day - 1)
+  return n + Math.max(0, day - 1) - (cal.dayOffset ?? 0)
+}
+
+/**
+ * The calendar with today (the clock at `minutes`) renamed to the given date: the clock and every
+ * stored time stay as they are, only the dates they read as move (events keep their distance from today).
+ */
+export function redateCalendar(cal: CalendarConfig, minutes: number, year: number, monthIndex: number, day: number): CalendarConfig {
+  const plain = { ...cal, dayOffset: 0 }
+  const target = dateToDay(plain, Math.max(0, year), Math.max(0, Math.min(cal.months.length - 1, monthIndex)), Math.max(1, day))
+  const offset = target - Math.floor(Math.max(0, minutes) / MINUTES_PER_DAY)
+  const next = { ...cal }
+  if (offset) next.dayOffset = offset
+  else delete next.dayOffset
+  return next
+}
+
+/** The calendar with its weeks shifted so the day at `minutes` falls on `weekday` (continuous weeks). */
+export function withWeekdayAt(cal: CalendarConfig, minutes: number, weekday: number): CalendarConfig {
+  const wl = cal.weekdays.length
+  if (!wl) return cal
+  const now = minutesToDate(cal, minutes)
+  const calendarDay = dateToDay({ ...cal, dayOffset: 0 }, now.year, now.monthIndex, now.day)
+  return { ...cal, weekdayOffset: (((weekday - calendarDay) % wl) + wl) % wl }
 }
 
 export function minutesToDate(cal: CalendarConfig, minutes: number): CalendarDate {
@@ -284,8 +313,14 @@ export function normalizeCalendar(raw: CalendarConfig | null | undefined): Calen
     weekdayOffset: Math.max(0, Math.floor(Number(raw.weekdayOffset) || 0)),
     leapRule: (LEAP_RULES as readonly string[]).includes(raw.leapRule) ? raw.leapRule : 'none',
     yearSuffix: String(raw.yearSuffix ?? '').slice(0, 20),
-    start: Math.max(0, Math.floor(Number(raw.start) || 0))
+    start: Math.max(0, Math.floor(Number(raw.start) || 0)),
+    ...dayOffsetOf(raw.dayOffset)
   }
+}
+
+function dayOffsetOf(v: unknown): { dayOffset?: number } {
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) && n !== 0 && Math.abs(n) <= 100_000_000 ? { dayOffset: n } : {}
 }
 
 /** Does a yearly event on (monthIndex, day) fall on this date? */

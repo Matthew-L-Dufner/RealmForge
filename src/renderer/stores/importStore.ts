@@ -16,6 +16,7 @@ import { useCompendium } from './compendiumStore'
 import { campaignEdition } from './entityIndex'
 import { useWorld } from './worldStore'
 import { useUi } from './uiStore'
+import { harptos, normalizeCalendar } from '@shared/calendar'
 
 type Stage = 'pick' | 'reading' | 'review' | 'applying' | 'done'
 export type ReviewSource = 'bundle' | 'offline' | 'claude' | 'folder'
@@ -81,8 +82,22 @@ function existingNames(): ExistingNames {
     character: set(useParty.getState().items.map((c) => c.name)),
     encounter: set(useEncounters.getState().items.map((e) => e.name)),
     houseRule: useHouseRules.getState().items.map((r) => ({ kind: r.kind, title: r.title })),
-    overlay: new Map(useOverlays.getState().items.map((o) => [o.key, o.name]))
+    overlay: new Map(useOverlays.getState().items.map((o) => [o.key, o.name])),
+    calendar: currentCalendarName()
   }
+}
+
+/** Shows the campaign's new calendar after an import that replaced it (Main already saved it). */
+export function applyImportedCalendar(result: BundleApplyResult): void {
+  const session = useWorld.getState().session
+  if (result.calendar && session?.activeCampaignId) useWorld.getState().applyCampaign(session.activeCampaignId, { calendar: result.calendar })
+}
+
+/** The open campaign's calendar name (an imported calendar replaces it). */
+function currentCalendarName(): string | undefined {
+  const session = useWorld.getState().session
+  const campaign = session?.campaigns.find((c) => c.id === session.activeCampaignId)
+  return campaign ? normalizeCalendar(campaign.calendar ?? harptos()).name : undefined
 }
 
 /** World creatures and SRD monsters (the campaign's edition) the analyzer can find in encounter text. */
@@ -353,6 +368,13 @@ export const useImport = create<ImportState>((set, get) => {
         }
         let merged = mergeBundles(baseName(fileName), bundles)
         if (merged.encounters.length) merged = fillEncounterStats(merged, await knownCreatures())
+        // The calendar is read offline (Claude isn't asked for one): keep its rows, and the holidays read with it.
+        const offlineRows = get().offline?.items ?? items
+        if (!merged.calendar) {
+          const cal = offlineRows.find((it) => it.kind === 'calendar' && it.source.calendar)
+          if (cal) merged.calendar = cal.source.calendar
+          if (cal && !merged.events.length) merged.events = offlineRows.filter((it) => it.kind === 'event' && it.source.event).map((it) => it.source.event!)
+        }
         let next: ReviewItem[] = toReview(merged, [], existingNames()).map((it) => ({ ...it, confidence: null, reason: 'Claude' }))
         let kept: string[] = []
         if (folderDocs) {
@@ -401,8 +423,9 @@ export const useImport = create<ImportState>((set, get) => {
       try {
         const result = await window.api.importer.apply(bundle)
         await Promise.all([loadCodex(), useMaps.getState().load()])
+        applyImportedCalendar(result)
         set({ stage: 'done', result })
-        const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0)
+        const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0) + (result.counts.calendar ?? 0)
         useUi.getState().toast(`Imported ${total} entr${total === 1 ? 'y' : 'ies'}`, 'success')
       } catch (err) {
         set({ stage: 'review', error: errorText(err) })

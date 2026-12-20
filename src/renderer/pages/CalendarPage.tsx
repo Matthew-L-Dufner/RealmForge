@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, Moon, Plus, Repeat, Settings2, Sun, Sunrise, Trash2 } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, FileUp, Moon, Plus, Repeat, Settings2, Sun, Sunrise, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   CALENDAR_PRESETS,
@@ -11,8 +11,12 @@ import {
   MINUTES_PER_DAY,
   monthLength,
   partOfDay,
+  redateCalendar,
+  withWeekdayAt,
   type CalendarConfig
 } from '@shared/calendar'
+import { useCalendarImport } from '../components/calendar/CalendarImportDialog'
+import { blockedInPast, usePastLock } from '../stores/pastLock'
 import { TimelinePanel } from '../components/timeline/TimelinePanel'
 import { Button } from '../components/ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
@@ -47,6 +51,8 @@ export function CalendarPage() {
   const [selected, setSelected] = useState<number | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const toast = useUi((s) => s.toast)
+  const calendarImport = useCalendarImport(clock?.minutes ?? 0)
+  const inPast = usePastLock((s) => !!s.view)
 
   if (!clock) return null
   const { calendar: cal, date, minutes } = clock
@@ -74,10 +80,14 @@ export function CalendarPage() {
           <span className="text-xs text-muted-foreground">{cal.name}</span>
         </div>
         <span className="flex-1" />
+        <Button size="sm" variant="ghost" disabled={inPast} title="A Fantasy-Calendar or Simple Calendar export, a RealmForge calendar, or a document that lists the months" onClick={() => void calendarImport.pick()}>
+          <FileUp /> Import calendar…
+        </Button>
         <Button size="sm" variant={settingsOpen ? 'secondary' : 'ghost'} onClick={() => setSettingsOpen((v) => !v)}>
           <Settings2 /> Calendar settings
         </Button>
       </div>
+      {calendarImport.dialog}
 
       <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
         {/* Clock */}
@@ -123,7 +133,7 @@ export function CalendarPage() {
           <SetDateForm cal={cal} minutes={minutes} />
         </section>
 
-        {settingsOpen && <CalendarSettings cal={cal} />}
+        {settingsOpen && <CalendarSettings cal={cal} minutes={minutes} />}
 
         <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
           {/* Month */}
@@ -153,13 +163,13 @@ export function CalendarPage() {
 
 function SetDateForm({ cal, minutes }: { cal: CalendarConfig; minutes: number }) {
   const d = dayToDate(cal, Math.floor(minutes / MINUTES_PER_DAY), minutes % MINUTES_PER_DAY)
-  const [draft, setDraft] = useState<{ year: string; month: number; day: string; time: string } | null>(null)
+  const [draft, setDraft] = useState<{ year: string; month: number; day: string; time: string; rename: boolean } | null>(null)
   if (!draft) {
     return (
       <Button
         size="sm"
         variant="ghost"
-        onClick={() => setDraft({ year: String(d.year), month: d.monthIndex, day: String(d.day), time: formatTime(d.minuteOfDay) })}
+        onClick={() => setDraft({ year: String(d.year), month: d.monthIndex, day: String(d.day), time: formatTime(d.minuteOfDay), rename: false })}
       >
         Set date…
       </Button>
@@ -170,7 +180,11 @@ function SetDateForm({ cal, minutes }: { cal: CalendarConfig; minutes: number })
   const apply = () => {
     const [h = 0, m = 0] = draft.time.split(':').map((x) => Number(x) || 0)
     const day = Math.min(Math.max(1, Math.floor(Number(draft.day) || 1)), Math.max(1, len))
-    setGameTime(dateToMinutes(cal, year, draft.month, day, Math.min(1439, Math.max(0, h * 60 + m))))
+    if (draft.rename) {
+      // Today gets another date: nothing moves, so the past view and the trackers aren't involved.
+      if (blockedInPast()) return
+      setCalendar(redateCalendar(cal, minutes, year, draft.month, day))
+    } else setGameTime(dateToMinutes(cal, year, draft.month, day, Math.min(1439, Math.max(0, h * 60 + m))))
     setDraft(null)
   }
   return (
@@ -199,10 +213,16 @@ function SetDateForm({ cal, minutes }: { cal: CalendarConfig; minutes: number })
         <Label htmlFor="set-year">Year</Label>
         <Input id="set-year" type="number" min={0} className="h-8 w-24" value={draft.year} onChange={(e) => setDraft({ ...draft, year: e.target.value })} />
       </div>
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="set-time">Time</Label>
-        <Input id="set-time" type="time" className="h-8 w-28" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
-      </div>
+      {!draft.rename && (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="set-time">Time</Label>
+          <Input id="set-time" type="time" className="h-8 w-28" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} />
+        </div>
+      )}
+      <label className="flex items-center gap-2 pb-1.5 text-xs" title="For a calendar you just set up or imported: today keeps its place, it only gets another date. Events keep their distance from today.">
+        <Switch checked={draft.rename} onCheckedChange={(rename) => setDraft({ ...draft, rename })} aria-label="Rename today (no time passes)" />
+        Rename today (no time passes)
+      </label>
       <Button size="sm" type="submit">
         Set
       </Button>
@@ -391,7 +411,8 @@ function DayPanel({ cal, day, today, minuteOfDay }: { cal: CalendarConfig; day: 
   )
 }
 
-function CalendarSettings({ cal }: { cal: CalendarConfig }) {
+function CalendarSettings({ cal, minutes }: { cal: CalendarConfig; minutes: number }) {
+  const todayWeekday = dayToDate(cal, Math.floor(minutes / MINUTES_PER_DAY)).weekday
   const patch = (p: Partial<CalendarConfig>) => setCalendar({ ...cal, ...p, preset: p.preset ?? 'custom' })
   const [weekdays, setWeekdays] = useState(cal.weekdays.join(', '))
 
@@ -448,6 +469,26 @@ function CalendarSettings({ cal }: { cal: CalendarConfig }) {
           <Label htmlFor="cal-week">Each month starts a new week</Label>
         </div>
       </div>
+      {cal.weekMode === 'continuous' && cal.weekdays.length > 0 && todayWeekday !== null && (
+        <div className="flex items-end gap-2">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="cal-today-weekday">Today is a</Label>
+            <NativeSelect
+              id="cal-today-weekday"
+              className="h-8 w-44"
+              value={todayWeekday}
+              onChange={(e) => setCalendar(withWeekdayAt(cal, minutes, Number(e.target.value)))}
+            >
+              {cal.weekdays.map((w, i) => (
+                <option key={i} value={i}>
+                  {w}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+          <span className="pb-2 text-xs text-muted-foreground">Shifts the weeks so today falls on that day.</span>
+        </div>
+      )}
       <div className="flex flex-col gap-1">
         <Label htmlFor="cal-weekdays">Weekdays (comma-separated)</Label>
         <Input

@@ -24,6 +24,8 @@ import {
   emptyStatBlock35Lines
 } from './statblock'
 import { homebrewFieldsFrom } from './homebrew'
+import type { CalendarConfig } from './calendar'
+import { normalizeBundleCalendar, type BundleCalendar } from './calendarImport'
 import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
 import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
@@ -262,6 +264,8 @@ export interface ImportBundle {
   houseRules: BundleHouseRule[]
   /** Species adjustment overlays (`realmforge.species_overlay/1` definitions, checked). */
   overlays: SpeciesOverlayDefinition[]
+  /** A calendar for the open campaign (replaces its calendar; campaign content). */
+  calendar?: BundleCalendar | null
 }
 
 export function emptyBundle(name = ''): ImportBundle {
@@ -280,7 +284,8 @@ export function emptyBundle(name = ''): ImportBundle {
     handouts: [],
     reactions: [],
     houseRules: [],
-    overlays: []
+    overlays: [],
+    calendar: null
   }
 }
 
@@ -301,7 +306,11 @@ export interface BundleApplyResult {
     reactions: number
     houseRules: number
     overlays: number
+    /** 1 when the campaign's calendar was replaced. */
+    calendar: number
   }
+  /** The campaign's calendar after the import, when the bundle had one. */
+  calendar?: CalendarConfig
   /** Linkable entries created, in bundle order (wiki, creatures, quests, tables, maps, characters, encounters). */
   created: { kind: 'wiki' | 'creature' | 'quest' | 'table' | 'map' | 'character' | 'encounter'; id: string }[]
   warnings: string[]
@@ -710,6 +719,13 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       continue
     }
     bundle.encounters.push({ name, creatures, notes: longText(e.notes ?? e.description) })
+  }
+
+  if (raw.calendar !== undefined && raw.calendar !== null) {
+    const cal = normalizeBundleCalendar(raw.calendar)
+    bundle.calendar = cal.calendar
+    bundle.events.push(...cal.events)
+    warnings.push(...cal.warnings.map((w) => `Calendar: ${w}`))
   }
 
   for (const ev of arr(raw.events ?? raw.calendarEvents)) {
@@ -1131,6 +1147,7 @@ export function mergeBundles(name: string, parts: ImportBundle[]): ImportBundle 
       else out.houseRules.push(r)
     }
     for (const o of p.overlays ?? []) if (!out.overlays.some((x) => x.id === o.id)) out.overlays.push(o)
+    if (p.calendar) out.calendar = p.calendar
   }
   return out
 }
@@ -1148,6 +1165,7 @@ export function bundleItemCount(b: ImportBundle): number {
     b.handouts.length +
     b.reactions.length +
     (b.houseRules?.length ?? 0) +
-    (b.overlays?.length ?? 0)
+    (b.overlays?.length ?? 0) +
+    (b.calendar ? 1 : 0)
   )
 }

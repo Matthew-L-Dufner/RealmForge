@@ -132,6 +132,8 @@ export interface IpcContract {
   'import:readPath': (path: string) => ImportFile
   /** Picks a folder to import (notes, documents, bundles, images): returns its listing (`kind: 'folder'`). */
   'import:openFolder': () => ImportFile | null
+  /** Picks a calendar to import (Fantasy-Calendar / Simple Calendar / RealmForge JSON, or a document that describes one). */
+  'import:openCalendar': () => ImportFile | null
   /** Reads one file of the folder listing `id` (only files that listing named). */
   'import:folderFile': (id: string, path: string) => ImportFile
   /** Writes a reviewed bundle into the open world (and the active campaign for quests). */
@@ -452,6 +454,7 @@ export interface RealmForgeApi {
     openFile(): Promise<ImportFile | null>
     readPath(path: string): Promise<ImportFile>
     openFolder(): Promise<ImportFile | null>
+    openCalendar(): Promise<ImportFile | null>
     folderFile(id: string, path: string): Promise<ImportFile>
     apply(bundle: ImportBundle): Promise<BundleApplyResult>
     saveBundle(bundle: ImportBundle): Promise<boolean>

@@ -52,6 +52,23 @@ export function registerImportIpc(ctx: MainContext): void {
     return readImportFile(file)
   })
 
+  handle('import:openCalendar', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Import a calendar',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Calendars and documents', extensions: ['json', 'docx', 'txt', 'md', 'markdown', 'pdf'] },
+        { name: 'Calendar exports (JSON)', extensions: ['json'] },
+        { name: 'Documents', extensions: ['docx', 'txt', 'md', 'markdown', 'pdf'] }
+      ]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    const file = res.filePaths[0]
+    if (res.canceled || !file) return null
+    return readImportFile(file)
+  })
+
   handle('import:openFolder', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const opts: Electron.OpenDialogOptions = { title: 'Import a folder', buttonLabel: 'Import folder', properties: ['openDirectory'] }

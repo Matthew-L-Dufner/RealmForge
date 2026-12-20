@@ -24,6 +24,8 @@ import { recognizeHomebrew, type HomebrewGuess } from './homebrewImport'
 import { kindOfWord, type NoteKind } from './kindWords'
 import { cleanStatText, entryStart, findStatBlockStarts, parseStatBlock, SCORE_ROW_RE, type TextLine } from './statblockText'
 import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
+import { calendarFromBlocks, calendarPageText, isCalendarDocument, splitCalendarSections } from './calendarText'
+import type { CalendarRead } from '@shared/calendarImport'
 import { parseTableText } from './tables'
 
 interface Line extends TextLine {
@@ -44,7 +46,7 @@ interface Section {
   container?: boolean
 }
 
-export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule'
+export type GuessKind = 'location' | 'faction' | 'lore' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule' | 'calendar'
 
 export interface AnalysisNote {
   /** Bundle entry name this note is about. */
@@ -737,10 +739,22 @@ export function fillEncounterStats(bundle: ImportBundle, creatures: KnownCreatur
   }
 }
 
+/** Adds a calendar read from a document: the calendar, its holidays and a lore page with its text. */
+function addCalendar(result: AnalysisResult, cal: CalendarRead, blocks: DocBlock[]) {
+  result.bundle.calendar = { calendar: cal.calendar, today: cal.today }
+  result.bundle.events.push(...cal.events)
+  const reason = ['Months and days read from the text', cal.today && 'with today’s date', cal.events.length && `${cal.events.length} holiday${cal.events.length === 1 ? '' : 's'}`].filter(Boolean).join(', ')
+  result.notes.push({ name: cal.calendar.name, kind: 'calendar', confidence: cal.warnings.length ? 'medium' : 'high', reason: [reason, ...cal.warnings].join('. ') })
+  const text = calendarPageText(blocks)
+  if (text && !result.bundle.wiki.some((w) => w.title.toLowerCase() === cal.calendar.name.toLowerCase()))
+    result.bundle.wiki.push({ title: cal.calendar.name, type: 'lore', parent: null, fields: { category: 'Culture' }, tags: ['calendar'], content: text, inventory: [] })
+}
+
 /**
  * Turns document blocks into a bundle. A rules document (see `houseRulesFromBlocks`) becomes house
  * rules only, with their settings read from the text; a "House Rules" section inside another
- * document is read the same way and left out of the pages.
+ * document is read the same way and left out of the pages. A calendar document becomes the
+ * campaign's calendar (plus a page with its text); a calendar section inside another document too.
  */
 export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOptions = {}): AnalysisResult {
   const asRules = houseRulesFromBlocks(blocks, { fileName: name })
@@ -749,8 +763,19 @@ export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOpti
     bundle.houseRules = asRules.rules
     return { bundle, notes: asRules.notes.map((n) => ({ ...n, kind: 'houseRule' as const })) }
   }
-  const { sections, rest } = splitHouseRuleSections(blocks)
-  const result = analyzeContent(sections.length ? rest : blocks, name, opts)
+  if (isCalendarDocument(blocks, name)) {
+    const cal = calendarFromBlocks(blocks, { name: name.replace(/\.[a-z0-9]+$/i, '') })
+    if (cal) {
+      const result: AnalysisResult = { bundle: emptyBundle(name), notes: [] }
+      addCalendar(result, cal, blocks)
+      return result
+    }
+  }
+  const { sections, rest: withoutRules } = splitHouseRuleSections(blocks)
+  const calendarPart = splitCalendarSections(sections.length ? withoutRules : blocks)
+  const rest = calendarPart.calendar ? calendarPart.rest : withoutRules
+  const result = analyzeContent(sections.length || calendarPart.calendar ? rest : blocks, name, opts)
+  if (calendarPart.calendar) addCalendar(result, calendarPart.calendar, calendarPart.sections)
   for (const section of sections) {
     const found = houseRulesFromBlocks(section)
     result.bundle.houseRules.push(...found.rules)

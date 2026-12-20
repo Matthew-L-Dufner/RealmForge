@@ -25,6 +25,7 @@ const api: RealmForgeApi = {
     openFile: () => invoke('import:openFile'),
     readPath: (path) => invoke('import:readPath', path),
     openFolder: () => invoke('import:openFolder'),
+    openCalendar: () => invoke('import:openCalendar'),
     folderFile: (id, path) => invoke('import:folderFile', id, path),
     apply: (bundle) => invoke('import:apply', bundle),
     saveBundle: (bundle) => invoke('import:saveBundle', bundle)

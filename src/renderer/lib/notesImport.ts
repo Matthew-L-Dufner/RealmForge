@@ -17,6 +17,8 @@ import { analyzeDocument } from './docAnalyzer'
 import { recognizeHomebrew } from './homebrewImport'
 import { kindOfWord, type NoteKind } from './kindWords'
 import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
+import { calendarFromBlocks } from './calendarText'
+import type { BundleCalendar } from '@shared/calendarImport'
 import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 
 export interface NoteFile {
@@ -134,7 +136,8 @@ export interface NotesResult {
 
 export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
   const warnings: string[] = []
-  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [], houseRules: [] }
+  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [], houseRules: [], events: [] }
+  let calendar: BundleCalendar | null = null
   const titles = new Map<string, string>()
   for (const n of notes) {
     const t = title(n.path)
@@ -162,10 +165,25 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
       null
     // A leading "# Title" repeats the note's name.
     const content = obsidianToMarkdown(body).replace(new RegExp(`^#\\s+${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\n|$)`, 'i'), '').trim()
+    // A calendar note (by its name, folder or `type: calendar`): the campaign's calendar and its holidays;
+    // the note stays a page too.
+    const calendarish = /\b(?:calendars?|reckonings?)\b/i
+    let isCalendar = false
+    if (calendarish.test(t) || dirs.some((d) => calendarish.test(d)) || /^calendar$/i.test(String(data.type ?? data.kind ?? ''))) {
+      const cal = calendarFromBlocks(markdownToBlocks(`# ${t}\n\n${content}`), { name: t })
+      if (cal) {
+        if (calendar) warnings.push(`Two notes hold a calendar: the one in “${t}” is used.`)
+        calendar = { calendar: cal.calendar, today: cal.today }
+        isCalendar = true
+        raw.events!.push(...cal.events)
+        warnings.push(...cal.warnings.map((w) => `Calendar (${t}): ${w}`))
+      }
+    }
     // Untyped notes are read for what they describe instead of all becoming lore.
-    const read = typed ? null : readUntypedNote(t, content)
+    const read = typed || isCalendar ? null : readUntypedNote(t, content)
     if (read && 'document' in read) {
-      for (const key of ['wiki', 'creatures', 'quests', 'tables', 'reactions', 'houseRules'] as const) (raw[key] ??= []).push(...(read.document[key] as unknown[]))
+      for (const key of ['wiki', 'creatures', 'quests', 'tables', 'reactions', 'houseRules', 'events'] as const) (raw[key] ??= []).push(...(read.document[key] as unknown[]))
+      if (read.document.calendar && !calendar) calendar = read.document.calendar
       continue
     }
     const kind: NoteKind = typed ?? read?.kind ?? 'lore'
@@ -239,6 +257,7 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
   }
 
   const { bundle, warnings: more } = normalizeBundle({ ...emptyBundle(name), ...raw })
+  if (calendar) bundle.calendar = calendar
   if (notes.length === 0) warnings.push('The folder has no markdown notes.')
   return { bundle, warnings: [...warnings, ...more] }
 }
