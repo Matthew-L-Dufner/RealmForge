@@ -290,13 +290,20 @@ The import dialog also reads these and turns them into a bundle for review:
   text file (`#` headings, emphasis and `|` tables are cleaned, `src/shared/docText.ts`). Group
   headings (*Locations*, *Magic Items*, *Bestiary*, *People*, *Quests*, *Factions*…) tell what the
   entries under them are, and the document's own title is not an entry. Detail headings (*History*,
-  *Population*, *Notable places*…) stay inside their entry. Magic items are found by their type and
-  rarity line (`Wondrous item, rare (requires attunement)`, `Rare wondrous item`, `Ring, uncommon`,
-  `Type: … | Rarity: …`), a rarity in the title (`Name (Rare)`, `Name — Ring, rare`) or a
+  *Population*, *Notable places*…) stay inside their entry, and so do an entry's parts (*Actions*,
+  *Reactions*, *Attunement*, *Additional Details*…) even at the entry's own heading level. Magic items
+  are found by their type and rarity line (`Wondrous item, rare (requires attunement)`,
+  `Rare wondrous item`, `Ring, uncommon`, `Consumable Common`, `Weapon (sickle) Uncommon`; other
+  categories such as *Consumable*, *Adventuring gear* or *Tool* are kept as the item type), labelled
+  lines (`Type: … | Rarity: …`), a rarity in the title (`Name (Rare)`, `Name — Ring, rare`) or a
   `Name. Wondrous item, rare. Text…` paragraph. Stat blocks may use `Armor Class: 15`, `AC 15`,
-  `Armour Class`, bold labels and a table of ability scores. `Label: value` lines fill a page's
-  fields: locations' kind, population, region and ruler; factions' leader, headquarters, alignment
-  and goals; lore's category and era; items' value; shops' owner and location.
+  `Armour Class`, bold labels, a table of ability scores, a score row set as a heading or wrapped
+  onto a second line, labels and values on separate lines (PDF columns) and trait names set as
+  headings. Places are also known by their names (*Watch Post*, *Redoubt*, *Waystation*,
+  *Encampment*, *Gap*, names ending in *-ford*, *-gate*, *-haven*…). Titles written in capitals
+  are set in title case. `Label: value` lines fill a page's fields: locations' kind, population,
+  region and ruler; factions' leader, headquarters, alignment and goals; lore's category and era;
+  items' value and attunement; shops' owner and location.
 - **Monster files:** 5etools JSON (`{ "monster": [...] }`, including homebrew), Foundry VTT dnd5e
   actor exports (one actor or a list) and Improved Initiative exports or stat block lists
   (`src/shared/monsterFormats.ts`).
