@@ -549,7 +549,7 @@ function OverlayImportPreview({ overlay: o }: { overlay: SpeciesOverlayDefinitio
     <div className="flex flex-col gap-1 rounded-lg border border-border p-2 text-xs" data-testid="import-overlay-preview">
       <p>
         <span className="text-muted-foreground">{CATEGORY_LABELS[o.category]}</span> · save DC {o.saveDcFormula.base} + {o.saveDcFormula.levelScaling.replace('_', ' ')} + {o.saveDcFormula.ability}
-        {o.resourcePool && ` · ${o.resourcePool.name} (${o.resourcePool.tiers.length} tier${o.resourcePool.tiers.length === 1 ? '' : 's'})`}
+        {o.resourcePool && ` · ${o.resourcePool.name}${o.resourcePool.tiers?.length ? ` (${o.resourcePool.tiers.length} tier${o.resourcePool.tiers.length === 1 ? '' : 's'})` : ''}`}
         {o.exhaustionClock && ` · ${o.exhaustionClock.name} (${o.exhaustionClock.maxLevelOutcome?.type === 'soul_consumption' ? 'fatal at the last level' : 'stasis at the last level'})`}
       </p>
       <ol className="flex flex-col gap-0.5">

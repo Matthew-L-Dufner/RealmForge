@@ -23,6 +23,12 @@
     "id": {
       "$ref": "#/$defs/id"
     },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000,
+      "description": "The pack's own version number (shown; not compared)."
+    },
     "name": {
       "type": "string",
       "minLength": 1,
@@ -190,6 +196,42 @@
         }
       }
     },
+    "scalingDice": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Dice that grow with total level, e.g. a die that is 1d4 at 1st level and 1d6 at 5th.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "byLevel"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "byLevel": {
+            "type": "object",
+            "description": "Dice by total level; the highest level at or below the character's counts.",
+            "propertyNames": {
+              "pattern": "^(?:[1-9]|1[0-9]|20)$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^\\s*\\d{0,3}[dD]\\d{1,4}(\\s*[+-]\\s*\\d{1,4})?\\s*$|^\\s*\\d{1,4}\\s*$"
+            }
+          }
+        }
+      }
+    },
     "saveDcFormula": {
       "type": "object",
       "required": [
@@ -211,7 +253,11 @@
           ]
         },
         "ability": {
-          "$ref": "#/$defs/ability"
+          "$ref": "#/$defs/abilityRef"
+        },
+        "fallbackAbility": {
+          "$ref": "#/$defs/ability",
+          "description": "Used while the ability choice that `ability` names is not made (NPCs too)."
         }
       }
     },
@@ -251,10 +297,7 @@
       "type": "object",
       "required": [
         "id",
-        "name",
-        "decayRule",
-        "baseCapsByLevel",
-        "tiers"
+        "name"
       ],
       "properties": {
         "id": {
@@ -281,6 +324,140 @@
             "maximum": 10000
           }
         },
+        "capacity": {
+          "type": "object",
+          "required": [],
+          "description": "A cap worked out from the character (used instead of baseCapsByLevel): base + the ability modifier + the proficiency bonus (with proficiency) + perLevel × total level, kept between min and max.",
+          "properties": {
+            "base": {
+              "type": "integer",
+              "minimum": -100,
+              "maximum": 10000
+            },
+            "abilities": {
+              "type": "array",
+              "maxItems": 6,
+              "items": {
+                "$ref": "#/$defs/abilityRef"
+              },
+              "description": "The best modifier of these counts (pick \"best\"), or the one the character chooses (pick \"chosen\")."
+            },
+            "pick": {
+              "enum": [
+                "best",
+                "chosen"
+              ]
+            },
+            "proficiency": {
+              "type": "boolean"
+            },
+            "perLevel": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "min": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
+        },
+        "gain": {
+          "type": "object",
+          "required": [],
+          "description": "Points the pool gains by itself: perTurn at the start of each of the bearer's turns in combat, amount (1 by default) every everyHours hours of game time.",
+          "properties": {
+            "perTurn": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "everyHours": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 100000
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          }
+        },
+        "overflow": {
+          "type": "object",
+          "required": [
+            "name",
+            "description"
+          ],
+          "description": "What happens past the cap: the points are released (diePerPoint is rolled once per point), then the pool drops to resetTo (0 by default).",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 8000
+            },
+            "resetTo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "diePerPoint": {
+              "$ref": "#/$defs/id",
+              "description": "The id of one of the scaling dice."
+            },
+            "damageType": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "selfDamage": {
+              "enum": [
+                "none",
+                "half",
+                "full"
+              ],
+              "description": "The bearer's share of the rolled damage."
+            },
+            "selfSave": {
+              "type": "object",
+              "required": [
+                "ability",
+                "base"
+              ],
+              "description": "A save the bearer makes: DC base + perPoint × points released.",
+              "properties": {
+                "ability": {
+                  "$ref": "#/$defs/ability"
+                },
+                "base": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40
+                },
+                "perPoint": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                }
+              }
+            }
+          }
+        },
         "tiers": {
           "type": "array",
           "items": {
@@ -288,9 +465,6 @@
             "required": [
               "id",
               "name",
-              "minPoints",
-              "unlockAtLevel",
-              "modifiers",
               "description"
             ],
             "properties": {
@@ -307,6 +481,12 @@
                 "minimum": 0,
                 "maximum": 10000
               },
+              "minFraction": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Share of the cap the stage starts at: 0.5 = half full (rounded up), 1 = full."
+              },
               "maxPoints": {
                 "type": "integer",
                 "minimum": 0,
@@ -322,7 +502,26 @@
                 "type": "string",
                 "maxLength": 8000
               }
-            }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "minPoints"
+                ],
+                "properties": {
+                  "minPoints": true
+                }
+              },
+              {
+                "required": [
+                  "minFraction"
+                ],
+                "properties": {
+                  "minFraction": true
+                }
+              }
+            ],
+            "description": "A stage of the pool: from minPoints, or from a share of the cap (minFraction, rounded up). The highest stage reached counts."
           },
           "maxItems": 20
         }
@@ -694,13 +893,7 @@
               ],
               "properties": {
                 "level": {
-                  "enum": [
-                    9,
-                    12,
-                    15,
-                    18,
-                    20
-                  ]
+                  "$ref": "#/$defs/level"
                 },
                 "title": {
                   "type": "string",
@@ -752,6 +945,20 @@
         "CHA"
       ]
     },
+    "abilityRef": {
+      "enum": [
+        "STR",
+        "DEX",
+        "CON",
+        "INT",
+        "WIS",
+        "CHA",
+        "CHOICE_PRIMARY",
+        "CHOICE_SECONDARY",
+        "CHOICE_LEVEL_BONUS"
+      ],
+      "description": "An ability, or one the character's ability choice names: CHOICE_PRIMARY (the first ability), CHOICE_SECONDARY (the second of a split; the first again with a single choice), CHOICE_LEVEL_BONUS (the ability picked for the level bonus)."
+    },
     "substituteAbility": {
       "enum": [
         "CHA",
@@ -768,7 +975,10 @@
           "CON",
           "INT",
           "WIS",
-          "CHA"
+          "CHA",
+          "CHOICE_PRIMARY",
+          "CHOICE_SECONDARY",
+          "CHOICE_LEVEL_BONUS"
         ]
       },
       "additionalProperties": {
@@ -798,7 +1008,15 @@
     "features": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/feature"
+        "oneOf": [
+          {
+            "$ref": "#/$defs/id",
+            "description": "Shorthand: a feature id alone (named after it, no description)."
+          },
+          {
+            "$ref": "#/$defs/feature"
+          }
+        ]
       },
       "maxItems": 40
     },

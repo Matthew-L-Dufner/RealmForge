@@ -100,8 +100,11 @@ import {
   type SpeciesOverlayDefinition,
   type SpeciesOverlayRecord
 } from '../../shared/speciesOverlay'
+import { overflowResult, poolTimeStep } from '../../renderer/lib/speciesOverlays'
 import {
+  abilityScoreMax,
   activeRules,
+  noRules,
   HOUSE_RULE_META,
   isHouseRuleKind,
   normalizeEditions,
@@ -2268,22 +2271,39 @@ export function tickOverlayClocks(db: WorldDb, campaignId: string, from: number,
   const bearers = listCharacters(db, campaignId).filter((c) => c.overlay)
   if (!bearers.length) return out
   const defs = new Map(listSpeciesOverlays(db).map((o) => [o.key, o.definition]))
+  const campaign = getCampaign(db, campaignId)
+  const maxScore = abilityScoreMax(campaign ? activeRules(listHouseRules(db), campaign.rules, campaign.houseRulesOff) : noRules(), 'pc')
   return db.transaction((tx) => {
     const now = Date.now()
     for (const c of bearers) {
       const def = defs.get(c.overlay!.overlayId)
-      if (!def?.exhaustionClock) continue
-      const { state, events } = stepOverlayClock(def.exhaustionClock, c.overlay!, to - from)
+      const clock = def?.exhaustionClock
+      const timedGain = !!def?.resourcePool?.gain?.everyHours
+      if (!def || (!clock && !timedGain)) continue
+      let state = c.overlay!
+      if (clock) {
+        const r = stepOverlayClock(clock, state, to - from)
+        state = r.state
+        for (const e of r.events) {
+          out.overlayEvents.push({
+            characterId: c.id,
+            name: c.name,
+            text: `${c.name}: ${clockEventText(clock.name, e, clock)}`,
+            serious: e.kind === 'fatal' || e.kind === 'stasis' || e.kind === 'dying'
+          })
+        }
+      }
+      // The resource pool's timed gain; a release past the cap is said (and rolled) like in combat.
+      if (timedGain) {
+        const r = poolTimeStep(def, state, to - from, { abilities: c.abilities, level: c.level, maxScore })
+        state = r.state
+        for (const points of r.overflows) {
+          const o = overflowResult(r.view, c.name, points)
+          if (o) out.overlayEvents.push({ characterId: c.id, name: c.name, text: o.text, serious: true })
+        }
+      }
       tx.update(characters).set({ overlay: state, updatedAt: now }).where(eq(characters.id, c.id)).run()
       out.characters.push({ ...c, overlay: state, updatedAt: now })
-      for (const e of events) {
-        out.overlayEvents.push({
-          characterId: c.id,
-          name: c.name,
-          text: `${c.name}: ${clockEventText(def.exhaustionClock.name, e, def.exhaustionClock)}`,
-          serious: e.kind === 'fatal' || e.kind === 'stasis' || e.kind === 'dying'
-        })
-      }
     }
     return out
   })

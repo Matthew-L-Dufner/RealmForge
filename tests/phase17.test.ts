@@ -83,7 +83,7 @@ describe('overlay format', () => {
       ['long rest clears', (o) => (o.exhaustionClock.clearedByLongRest = true)],
       ['bad outcome', (o) => (o.exhaustionClock.maxLevelOutcome = { type: 'explodes' })],
       ['negative grace', (o) => (o.exhaustionClock.maxLevelOutcome = { type: 'soul_consumption', graceHoursBeforeFatal: -1 })],
-      ['milestone level', (o) => (o.variants[0].milestones[0].level = 10)],
+      ['milestone level', (o) => (o.variants[0].milestones[0].level = 21)],
       ['unknown modifier', (o) => (o.resourcePool.tiers[0].modifiers = [{ type: 'flight' }])],
       ['modifier without value', (o) => (o.resourcePool.tiers[0].modifiers = [{ type: 'ac' }])],
       ['bad dice', (o) => (o.weaknesses[0].damageByLevel[0].formula = 'lots')],

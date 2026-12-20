@@ -1,7 +1,7 @@
 import { Ban, Hourglass, Moon, Skull } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { hoursText, type BreedStep, type ByArchetype, type ClockStatus, type OverlayArchetype, type OverlayModifier } from '@shared/speciesOverlay'
-import { describeModifier, SPIKE_LABELS, tagLabel, type ArchetypePart, type OverlayFeatureView, type OverlayView } from '../../lib/speciesOverlays'
+import { abilityRefLabel, describeModifier, SPIKE_LABELS, tagLabel, type ArchetypePart, type OverlayFeatureView, type OverlayView } from '../../lib/speciesOverlays'
 import { cn } from '../../lib/utils'
 
 const ACTIVATION_LABELS: Record<string, string> = {
@@ -135,7 +135,7 @@ export function FeatureCard({
 }
 
 /** Progression steps level by level (the base progression or a breed's). */
-export function StepList({ steps, poolName, archetypes }: { steps: BreedStep[]; poolName?: string; archetypes?: OverlayArchetype[] }) {
+export function StepList({ steps, poolName, archetypes, choiceName }: { steps: BreedStep[]; poolName?: string; archetypes?: OverlayArchetype[]; choiceName?: string }) {
   return (
     <div className="flex flex-col gap-2">
       {steps.map((s, i) => (
@@ -148,7 +148,7 @@ export function StepList({ steps, poolName, archetypes }: { steps: BreedStep[]; 
             {s.title && <div className="text-sm font-medium">{s.title}</div>}
             <div className="flex flex-wrap gap-1">
               {Object.entries(s.abilityBonuses ?? {}).map(([a, v]) => (
-                <Chip key={a} tone="primary">{`${v! > 0 ? '+' : ''}${v} ${a}`}</Chip>
+                <Chip key={a} tone="primary">{`${v! > 0 ? '+' : ''}${v} ${abilityRefLabel(a, choiceName)}`}</Chip>
               ))}
               {s.naturalArmorBase !== undefined && <Chip>{`Natural armor ${s.naturalArmorBase} + DEX`}</Chip>}
               {s.dr && <Chip>{`DR ${s.dr.value}/${s.dr.bypass || '—'}${s.dr.apexBonus ? ` (apex +${s.dr.apexBonus})` : ''}`}</Chip>}
@@ -197,9 +197,15 @@ export function ClockChip({ clock, name }: { clock: ClockStatus; name: string })
 export function DefenceChips({ view }: { view: OverlayView }) {
   return (
     <div className="flex flex-wrap gap-1">
-      <Chip tone="primary" title={`${view.def.saveDcFormula.base} + ${view.def.saveDcFormula.levelScaling.replace('_', ' ')} + ${view.saveAbility}`}>
+      <Chip
+        tone={view.saveAbility ? 'primary' : 'warn'}
+        title={`${view.def.saveDcFormula.base} + ${view.def.saveDcFormula.levelScaling.replace('_', ' ')} + ${view.saveAbility ?? `${abilityRefLabel(view.def.saveDcFormula.ability, view.def.abilityChoice?.name)} (not chosen yet)`}`}
+      >
         Save DC {view.saveDc}
       </Chip>
+      {view.dice.map((d) => (
+        <Chip key={d.id} tone="primary">{`${d.name} ${d.formula}`}</Chip>
+      ))}
       {view.naturalArmor && <Chip tone={view.naturalArmor.suppressed ? 'danger' : 'muted'}>{`Natural armor ${view.naturalArmor.ac} (${view.naturalArmor.base} + DEX)`}</Chip>}
       {view.dr && <Chip tone={view.dr.suppressed ? 'danger' : 'muted'}>{`DR ${view.dr.value}/${view.dr.bypass || '—'}${view.dr.apexBonus ? ` (apex +${view.dr.apexBonus})` : ''}`}</Chip>}
       {view.healing && (

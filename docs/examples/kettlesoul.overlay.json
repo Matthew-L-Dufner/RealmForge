@@ -1,0 +1,107 @@
+{
+  "$schema": "https://realmforge.app/schemas/species_overlay/1",
+  "schema": "realmforge.species_overlay/1",
+  "id": "kettlesoul",
+  "version": 2,
+  "name": "Kettlesoul",
+  "category": "spiritual",
+  "loreSummary": "An example overlay: a spirit of the hearth that lives as heat under the skin. Steam builds up as it fights, and too much of it boils over.",
+  "labels": { "archetype": "Temper" },
+  "abilityChoice": {
+    "name": "Hearth bond",
+    "description": "Where the heat settles: in one ability or two. Level 6 adds 1 to the first and level 10 adds 1 to the second (the same one when only one is chosen).",
+    "single": 0,
+    "split": [0, 0]
+  },
+  "archetypes": [
+    { "id": "stoker", "name": "Stoker", "classes": ["Fighter", "Barbarian", "Paladin"] },
+    { "id": "simmerer", "name": "Simmerer", "classes": ["Wizard", "Druid", "Cleric"] }
+  ],
+  "saveDcFormula": { "base": 8, "levelScaling": "proficiency", "ability": "CHOICE_PRIMARY", "fallbackAbility": "CON" },
+  "scalingDice": [
+    { "id": "steam_die", "name": "Steam die", "byLevel": { "1": "1d4", "5": "1d6", "11": "1d8", "17": "1d10" } }
+  ],
+  "resourcePool": {
+    "id": "steam",
+    "name": "Steam",
+    "decayRule": "Venting for a minute lets out all of it.",
+    "capacity": { "abilities": ["CON", "WIS", "CHA"], "pick": "chosen", "proficiency": true, "min": 2 },
+    "gain": { "perTurn": 1, "everyHours": 4, "amount": 1, "description": "Builds 1 at the start of each of its turns in combat and 1 every 4 hours outside it." },
+    "tiers": [
+      {
+        "id": "simmering",
+        "name": "Simmering",
+        "minFraction": 0.5,
+        "modifiers": [{ "type": "damage", "formula": "1d4", "damageType": "fire" }],
+        "description": "Its blows scald."
+      },
+      {
+        "id": "whistling",
+        "name": "Whistling",
+        "minFraction": 1,
+        "modifiers": [{ "type": "disadvantage", "on": "Stealth checks" }],
+        "description": "A high whistle gives it away."
+      }
+    ],
+    "overflow": {
+      "name": "Boil over",
+      "description": "When Steam goes past the top, all of it bursts out: every creature within 10 feet takes a Steam die of fire damage per point released. The bearer takes half and makes a CON save or is scalded until the end of its next turn.",
+      "resetTo": 0,
+      "diePerPoint": "steam_die",
+      "damageType": "fire",
+      "selfDamage": "half",
+      "selfSave": { "ability": "CON", "base": 10, "perPoint": 1 }
+    }
+  },
+  "weaknesses": [
+    {
+      "id": "cold_water",
+      "name": "Cold water",
+      "triggerTag": "doused",
+      "suppressesTags": ["resource_tiers"],
+      "duration": "until_next_turn",
+      "description": "A bucket of cold water stops the steam working until its next turn."
+    }
+  ],
+  "baseProgression": [
+    {
+      "level": 1,
+      "spikeType": "major",
+      "title": "Kindled",
+      "features": [
+        "warm_hands",
+        { "id": "vent", "name": "Vent", "description": "Spend 1 Steam: a creature within 5 feet makes a CON save or is blinded until the end of its turn.", "activation": "bonus_action", "cost": 1, "save": { "ability": "CON", "onSuccess": "no effect" }, "tags": ["vent"] }
+      ]
+    },
+    { "level": 6, "spikeType": "minor", "abilityBonuses": { "CHOICE_PRIMARY": 1 }, "features": [] },
+    {
+      "level": 7,
+      "spikeType": "major",
+      "title": "Pressure",
+      "features": [
+        { "id": "vent_2", "name": "Vent (wide)", "description": "Vent reaches every creature within 10 feet.", "replaces": "vent", "cost": 1, "save": { "ability": "CON", "onSuccess": "no effect" }, "tags": ["vent"] }
+      ]
+    },
+    { "level": 10, "spikeType": "minor", "abilityBonuses": { "CHOICE_SECONDARY": 1 }, "features": [] }
+  ],
+  "forkLevel": 11,
+  "variants": [
+    {
+      "id": "boiler",
+      "name": "Boiler",
+      "role": "Striker",
+      "milestones": [
+        { "level": 11, "title": "Scald", "features": [{ "id": "scald", "name": "Scald", "description": "Once per turn, add a Steam die of fire damage to a hit.", "modifiers": [{ "type": "resistance", "damageType": "fire" }] }] },
+        { "level": 15, "title": "Iron belly", "features": ["iron_belly"] }
+      ]
+    },
+    {
+      "id": "still",
+      "name": "Still",
+      "role": "Support",
+      "milestones": [
+        { "level": 11, "title": "Warm mist", "features": [{ "id": "warm_mist", "name": "Warm mist", "description": "Spend 2 Steam: allies within 10 feet gain temporary hit points equal to a Steam die.", "activation": "action", "cost": 2 }] }
+      ]
+    }
+  ]
+}

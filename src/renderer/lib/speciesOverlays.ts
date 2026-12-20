@@ -10,9 +10,14 @@ import type { CharacterRecord, GameRules } from '@shared/domain'
 import { abilityScoreMax, type ActiveRules } from '@shared/houseRules'
 import type { AbilityKey } from '@shared/statblock'
 import {
+  addPoolPoints,
   BUILT_IN_TAGS,
   clockStatus,
+  isChoiceRef,
+  stepPoolTime,
   type AbilityChoiceRule,
+  type AbilityChoiceState,
+  type AbilityRef,
   type BreedStep,
   type ByArchetype,
   type CharacterOverlayState,
@@ -27,6 +32,8 @@ import {
   type OverlayTier,
   type OverlayVariant,
   type OverlayWeakness,
+  type PoolGain,
+  type PoolOverflow,
   type ProgressionStep,
   type SpeciesOverlayDefinition,
   type SpeedMode,
@@ -140,6 +147,8 @@ export interface OverlayView {
   next: { level: number; title: string } | null
   features: OverlayFeatureView[]
   suppressed: Suppression[]
+  /** The pack's scaling dice at this level. */
+  dice: { id: string; name: string; formula: string }[]
   /** Scores with the overlay's bonuses and locks. */
   abilities: Record<AbilityKey, number>
   /** Scores the overlay changed: before → after. */
@@ -149,7 +158,8 @@ export interface OverlayView {
   /** Unlocks at this level (shown before it does). */
   substitutionsAt: number | null
   saveDc: number
-  saveAbility: OverlayAbility
+  /** The ability the save DC uses; null while a choice it names isn't made (and there is no fallback). */
+  saveAbility: OverlayAbility | null
   naturalArmor: { base: number; ac: number; suppressed: boolean } | null
   dr: { value: number; bypass: string; apexBonus?: number; suppressed: boolean } | null
   healing: { value: string; tag: HealingTag; suppressed: boolean } | null
@@ -163,6 +173,11 @@ export interface OverlayView {
     tierSuppressed: boolean
     /** Tiers unlocked at this level, lowest first. */
     tiers: OverlayTier[]
+    /** The ability the cap uses (capacity), and the ones the character may choose from. */
+    ability: OverlayAbility | null
+    abilityOptions: OverlayAbility[]
+    gain: PoolGain | null
+    overflow: PoolOverflow | null
   } | null
   clock: ClockStatus | null
   weaknesses: { weakness: OverlayWeakness; exposed: boolean; damage: { formula: string; damageType: string } | null; planeNotes: string[] }[]
@@ -183,28 +198,100 @@ export function bearerLevel(state: Pick<CharacterOverlayState, 'level'>, charact
   return clampLevel(characterLevel ?? state.level ?? 1)
 }
 
-/** The resource cap at a level: the highest base cap at or below it, plus the variant's bonus above 8th. */
-export function resourceCap(def: SpeciesOverlayDefinition, level: number, variant: OverlayVariant | null): number | null {
+/**
+ * The ability a choice reference names (`CHOICE_PRIMARY`: the first ability; `CHOICE_SECONDARY`:
+ * the second of a split, the first again with a single choice; `CHOICE_LEVEL_BONUS`: the level
+ * bonus's ability). Plain abilities are themselves; null while the choice isn't made.
+ */
+export function resolveAbilityRef(ref: AbilityRef, choice: AbilityChoiceState | undefined): OverlayAbility | null {
+  if (!isChoiceRef(ref)) return ref
+  if (!choice) return null
+  if (ref === 'CHOICE_PRIMARY') return choice.primaryAbility
+  if (ref === 'CHOICE_SECONDARY') {
+    if (choice.mode !== 'split') return choice.primaryAbility
+    return choice.secondaryAbility && choice.secondaryAbility !== choice.primaryAbility ? choice.secondaryAbility : null
+  }
+  return choice.levelBonusAbility ?? null
+}
+
+const NEUTRAL_ABILITIES: Record<AbilityKey, number> = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }
+
+/** The abilities a pool's capacity can use for this character (choice references resolved). */
+export function capacityAbilities(def: SpeciesOverlayDefinition, state: Pick<CharacterOverlayState, 'abilityChoice'> | undefined): OverlayAbility[] {
+  const list = def.resourcePool?.capacity?.abilities ?? []
+  return [...new Set(list.map((r) => resolveAbilityRef(r, state?.abilityChoice)).filter((a): a is OverlayAbility => !!a))]
+}
+
+/** The ability a pool's capacity uses: the one chosen (pick "chosen", first by default) or the best modifier. */
+export function capacityAbility(
+  def: SpeciesOverlayDefinition,
+  state: Pick<CharacterOverlayState, 'abilityChoice' | 'resourceAbility'> | undefined,
+  abilities: Record<AbilityKey, number>
+): OverlayAbility | null {
+  const options = capacityAbilities(def, state)
+  if (!options.length) return null
+  if (def.resourcePool?.capacity?.pick === 'chosen') return options.find((a) => a === state?.resourceAbility) ?? options[0]!
+  return options.reduce((best, a) => (abilities[ABILITY_KEY[a]] > abilities[ABILITY_KEY[best]] ? a : best))
+}
+
+/**
+ * The resource cap at a level: worked out from the character (`capacity`), else the highest base
+ * cap at or below the level; plus the variant's bonus above 8th. `bearer` gives the scores the
+ * capacity reads (the overlay's own bonuses included) and the character's choices.
+ */
+export function resourceCap(
+  def: SpeciesOverlayDefinition,
+  level: number,
+  variant: OverlayVariant | null,
+  bearer?: { abilities: Record<AbilityKey, number>; state?: Pick<CharacterOverlayState, 'abilityChoice' | 'resourceAbility'> }
+): number | null {
   const pool = def.resourcePool
   if (!pool) return null
-  const keys = Object.keys(pool.baseCapsByLevel)
-    .map(Number)
-    .filter((k) => k <= level)
-    .sort((a, b) => b - a)
-  const base = keys.length ? (pool.baseCapsByLevel[keys[0]!] ?? 0) : 0
-  if (!keys.length && !Object.keys(pool.baseCapsByLevel).length) return null
-  let cap = base
+  let cap: number
+  if (pool.capacity) {
+    const c = pool.capacity
+    const abilities = bearer?.abilities ?? NEUTRAL_ABILITIES
+    const ability = capacityAbility(def, bearer?.state, abilities)
+    let n = (c.base ?? 0) + (ability ? abilityMod(abilities[ABILITY_KEY[ability]]) : 0) + (c.proficiency ? proficiencyBonus(level) : 0) + Math.floor((c.perLevel ?? 0) * level + 1e-9)
+    if (c.min !== undefined) n = Math.max(c.min, n)
+    if (c.max !== undefined) n = Math.min(c.max, n)
+    cap = Math.max(0, n)
+  } else {
+    const caps = pool.baseCapsByLevel ?? {}
+    if (!Object.keys(caps).length) return null
+    const keys = Object.keys(caps)
+      .map(Number)
+      .filter((k) => k <= level)
+      .sort((a, b) => b - a)
+    cap = keys.length ? (caps[keys[0]!] ?? 0) : 0
+  }
   if (variant && level > 8) cap += (variant.resourceCapBonusPerLevelAbove8 ?? 0) * (level - 8)
   if (variant?.resourceCapMax !== undefined) cap = Math.min(cap, variant.resourceCapMax)
   return cap
 }
 
+/** Where a tier starts: its `minPoints`, or its share of the cap rounded up (null without a cap). */
+export function tierStart(t: Pick<OverlayTier, 'minPoints' | 'minFraction'>, cap: number | null): number | null {
+  if (t.minPoints !== undefined) return t.minPoints
+  if (t.minFraction === undefined || cap === null) return null
+  return Math.ceil(cap * t.minFraction - 1e-9)
+}
+
 /** The tier a number of points reaches at a level (the highest unlocked one it fits). */
-export function activeTier(def: SpeciesOverlayDefinition, points: number, level: number): OverlayTier | null {
-  const tiers = (def.resourcePool?.tiers ?? []).filter(
-    (t) => t.unlockAtLevel <= level && points >= t.minPoints && (t.maxPoints === undefined || points <= t.maxPoints)
-  )
-  return tiers.sort((a, b) => b.minPoints - a.minPoints)[0] ?? null
+export function activeTier(def: SpeciesOverlayDefinition, points: number, level: number, cap: number | null = null): OverlayTier | null {
+  const tiers = (def.resourcePool?.tiers ?? [])
+    .map((t) => ({ t, start: tierStart(t, cap) }))
+    .filter((x): x is { t: OverlayTier; start: number } => x.start !== null && (x.t.unlockAtLevel ?? 1) <= level && points >= x.start && (x.t.maxPoints === undefined || points <= x.t.maxPoints))
+  return tiers.sort((a, b) => b.start - a.start || (b.t.minFraction ?? 0) - (a.t.minFraction ?? 0))[0]?.t ?? null
+}
+
+/** A scaling die at a level: the highest level key at or below it (null before the first). */
+export function scalingDieAt(byLevel: Record<number, string>, level: number): string | null {
+  const keys = Object.keys(byLevel)
+    .map(Number)
+    .filter((k) => k <= level)
+    .sort((a, b) => b - a)
+  return keys.length ? (byLevel[keys[0]!] ?? null) : null
 }
 
 /** The overlay's save DC formula's level part. */
@@ -277,24 +364,75 @@ export interface OverlayBearer {
   maxScore?: number | null
 }
 
-/** The ability choice's bonuses for a character at a level (the level bonus once it is reached). */
-export function abilityChoiceBonuses(rule: AbilityChoiceRule, state: CharacterOverlayState, level: number): { bonuses: ChoiceBonus[]; missing: ('ability' | 'second' | 'levelBonus')[] } {
+type ChoiceMissing = 'ability' | 'second' | 'levelBonus'
+
+/**
+ * The ability choice's bonuses for a character at a level: the rule's own (`single` / `split`,
+ * the level bonus once reached), then the steps' bonuses to `CHOICE_*` references up to the level.
+ */
+export function abilityChoiceBonuses(
+  rule: AbilityChoiceRule,
+  state: CharacterOverlayState,
+  level: number,
+  steps: Pick<BreedStep, 'level' | 'abilityBonuses'>[] = []
+): { bonuses: ChoiceBonus[]; missing: ChoiceMissing[] } {
   const bonuses: ChoiceBonus[] = []
-  const missing: ('ability' | 'second' | 'levelBonus')[] = []
+  const missing = new Set<ChoiceMissing>()
   const c = state.abilityChoice
-  if (!c) missing.push('ability')
-  else if (c.mode === 'single') bonuses.push({ ability: c.primaryAbility, value: rule.single, why: rule.name })
+  const add = (ability: OverlayAbility | null | undefined, value: number, why: string, need: ChoiceMissing) => {
+    if (!value) return
+    if (ability) bonuses.push({ ability, value, why })
+    else missing.add(need)
+  }
+  if (!c) missing.add('ability')
+  else if (c.mode === 'single') add(c.primaryAbility, rule.single, rule.name, 'ability')
   else {
-    bonuses.push({ ability: c.primaryAbility, value: rule.split[0], why: rule.name })
-    if (c.secondaryAbility && c.secondaryAbility !== c.primaryAbility) bonuses.push({ ability: c.secondaryAbility, value: rule.split[1], why: rule.name })
-    else missing.push('second')
+    add(c.primaryAbility, rule.split[0], rule.name, 'ability')
+    add(resolveAbilityRef('CHOICE_SECONDARY', c), rule.split[1], rule.name, 'second')
   }
   const lb = rule.levelBonus
-  if (lb && level >= lb.level) {
-    if (c?.levelBonusAbility) bonuses.push({ ability: c.levelBonusAbility, value: lb.value, why: `${rule.name} (level ${lb.level})` })
-    else missing.push('levelBonus')
+  if (lb && level >= lb.level) add(c?.levelBonusAbility, lb.value, `${rule.name} (level ${lb.level})`, 'levelBonus')
+  for (const s of steps) {
+    if (s.level > level) continue
+    for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) {
+      if (!isChoiceRef(k) || !v) continue
+      if (!c) {
+        missing.add(k === 'CHOICE_LEVEL_BONUS' ? 'levelBonus' : 'ability')
+        continue
+      }
+      add(resolveAbilityRef(k, c), v, `${rule.name} (level ${s.level})`, k === 'CHOICE_LEVEL_BONUS' ? 'levelBonus' : k === 'CHOICE_SECONDARY' ? 'second' : 'ability')
+    }
   }
-  return { bonuses: bonuses.filter((b) => b.value !== 0), missing }
+  return { bonuses, missing: [...missing] }
+}
+
+/**
+ * What the ability choice adds over levels 1–20, for labels: `single` on one ability, `split`
+ * over two, and the level picks (the rule's level bonus and steps naming `CHOICE_LEVEL_BONUS`).
+ */
+export function choiceTotals(
+  def: Pick<SpeciesOverlayDefinition, 'abilityChoice' | 'baseProgression'>,
+  breed: OverlayBreed | null = null
+): { single: number; split: [number, number]; levelPicks: { level: number; value: number }[] } | null {
+  const rule = def.abilityChoice
+  if (!rule) return null
+  let single = rule.single
+  let first = rule.split[0]
+  let second = rule.split[1]
+  const levelPicks = rule.levelBonus ? [{ ...rule.levelBonus }] : []
+  for (const s of [...def.baseProgression, ...(breed?.progression ?? [])]) {
+    for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) {
+      if (!v) continue
+      if (k === 'CHOICE_PRIMARY') {
+        single += v
+        first += v
+      } else if (k === 'CHOICE_SECONDARY') {
+        single += v
+        second += v
+      } else if (k === 'CHOICE_LEVEL_BONUS') levelPicks.push({ level: s.level, value: v })
+    }
+  }
+  return { single, split: [first, second], levelPicks: levelPicks.sort((a, b) => a.level - b.level) }
 }
 
 /**
@@ -366,62 +504,73 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
     .filter((f) => !replaced.has(f.feature.id))
     .map((f) => ({ ...f, suppressed: suppressedBy([f.feature.id, ...(f.feature.tags ?? [])], suppressedMap) }))
 
-  // Resource pool and tier.
-  let resource: OverlayView['resource'] = null
-  let tierMods: OverlayModifier[] = []
-  if (def.resourcePool) {
-    const cap = resourceCap(def, level, variant)
-    const points = state.currentResourcePoints
-    const tier = activeTier(def, points, level)
-    const tierSuppressed = !!tier && suppressedBy([BUILT_IN_TAGS.tiers, tier.id], suppressedMap)
-    if (tier && !tierSuppressed) tierMods = tier.modifiers
-    resource = {
-      id: def.resourcePool.id,
-      name: def.resourcePool.name,
-      decayRule: def.resourcePool.decayRule,
-      cap,
-      points,
-      tier,
-      tierSuppressed,
-      tiers: def.resourcePool.tiers.filter((t) => t.unlockAtLevel <= level)
-    }
-  }
-
   const clockParts = (clock?.effects ?? [])
     .map((effect) => ({ effect, part: archetypePart(effect.byArchetype, archetype) }))
     .filter((x): x is { effect: OverlayThresholdEffect; part: ArchetypePart } => !!x.part)
-  const modifiers = [
-    ...features.filter((f) => !f.suppressed).flatMap((f) => [...(f.feature.modifiers ?? []), ...(f.archetype?.modifiers ?? [])]),
-    ...tierMods,
-    ...clockParts.flatMap((x) => x.part.modifiers)
-  ]
+  const featureMods = features.filter((f) => !f.suppressed).flatMap((f) => [...(f.feature.modifiers ?? []), ...(f.archetype?.modifiers ?? [])])
+  const clockMods = clockParts.flatMap((x) => x.part.modifiers)
 
   // Abilities: base + step bonuses + the ability choice (up to the maximum), + modifiers (up to
   // their own max, else the maximum), then locks. A raise never lowers a score already above its limit.
   const maxScore = bearer.maxScore ?? null
-  const abilities = { ...bearer.abilities }
-  const capped = new Set<AbilityKey>()
-  const raise = (key: AbilityKey, by: number, limit: number | null) => {
-    const cur = abilities[key]
-    const next = cur + by
-    if (by > 0 && limit !== null && next > limit) {
-      abilities[key] = Math.max(cur, limit)
-      capped.add(key)
-    } else abilities[key] = next
-  }
   const stepBonus: Partial<Record<AbilityKey, number>> = {}
   for (const s of allSteps) {
-    for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) stepBonus[ABILITY_KEY[k as OverlayAbility]] = (stepBonus[ABILITY_KEY[k as OverlayAbility]] ?? 0) + v
+    for (const [k, v] of Object.entries(s.abilityBonuses ?? {})) {
+      if (isChoiceRef(k)) continue
+      const key = ABILITY_KEY[k as OverlayAbility]
+      stepBonus[key] = (stepBonus[key] ?? 0) + v
+    }
   }
-  const choice = def.abilityChoice ? { rule: def.abilityChoice, ...abilityChoiceBonuses(def.abilityChoice, state, level) } : null
+  const choice = def.abilityChoice ? { rule: def.abilityChoice, ...abilityChoiceBonuses(def.abilityChoice, state, level, allSteps) } : null
   for (const b of choice?.bonuses ?? []) stepBonus[ABILITY_KEY[b.ability]] = (stepBonus[ABILITY_KEY[b.ability]] ?? 0) + b.value
-  for (const [key, by] of Object.entries(stepBonus) as [AbilityKey, number][]) raise(key, by, maxScore)
-  for (const m of modifiers) {
-    if (m.type !== 'ability') continue
-    raise(ABILITY_KEY[m.ability], m.value, m.max !== undefined ? m.max : maxScore)
-  }
   const locks = def.abilityRules?.locks ?? {}
-  for (const [k, v] of Object.entries(locks)) abilities[ABILITY_KEY[k as OverlayAbility]] = v
+  const scoresWith = (mods: OverlayModifier[]) => {
+    const scores = { ...bearer.abilities }
+    const stopped = new Set<AbilityKey>()
+    const raise = (key: AbilityKey, by: number, limit: number | null) => {
+      const cur = scores[key]
+      const next = cur + by
+      if (by > 0 && limit !== null && next > limit) {
+        scores[key] = Math.max(cur, limit)
+        stopped.add(key)
+      } else scores[key] = next
+    }
+    for (const [key, by] of Object.entries(stepBonus) as [AbilityKey, number][]) raise(key, by, maxScore)
+    for (const m of mods) if (m.type === 'ability') raise(ABILITY_KEY[m.ability], m.value, m.max !== undefined ? m.max : maxScore)
+    for (const [k, v] of Object.entries(locks)) scores[ABILITY_KEY[k as OverlayAbility]] = v
+    return { scores, stopped }
+  }
+
+  // Resource pool and tier. A cap worked out from the character reads the scores without the
+  // tier's own modifiers (the tier depends on the cap).
+  let resource: OverlayView['resource'] = null
+  let tierMods: OverlayModifier[] = []
+  if (def.resourcePool) {
+    const pool = def.resourcePool
+    const scores = pool.capacity ? scoresWith([...featureMods, ...clockMods]).scores : bearer.abilities
+    const cap = resourceCap(def, level, variant, { abilities: scores, state })
+    const points = state.currentResourcePoints
+    const tier = activeTier(def, points, level, cap)
+    const tierSuppressed = !!tier && suppressedBy([BUILT_IN_TAGS.tiers, tier.id], suppressedMap)
+    if (tier && !tierSuppressed) tierMods = tier.modifiers ?? []
+    resource = {
+      id: pool.id,
+      name: pool.name,
+      decayRule: pool.decayRule ?? '',
+      cap,
+      points,
+      tier,
+      tierSuppressed,
+      tiers: (pool.tiers ?? []).filter((t) => (t.unlockAtLevel ?? 1) <= level),
+      ability: pool.capacity ? capacityAbility(def, state, scores) : null,
+      abilityOptions: pool.capacity?.pick === 'chosen' ? capacityAbilities(def, state) : [],
+      gain: pool.gain ?? null,
+      overflow: pool.overflow ?? null
+    }
+  }
+
+  const modifiers = [...featureMods, ...tierMods, ...clockMods]
+  const { scores: abilities, stopped: capped } = scoresWith(modifiers)
   const abilityChanges = (Object.keys(ABILITY_KEY) as OverlayAbility[])
     .map((a) => ({
       ability: a,
@@ -480,8 +629,11 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
     }
   }
 
-  const saveAbility = def.saveDcFormula.ability
-  const saveDc = def.saveDcFormula.base + levelScalingBonus(def.saveDcFormula.levelScaling, level) + abilityMod(abilities[ABILITY_KEY[saveAbility]]) + totals.saveDc
+  const saveAbility = resolveAbilityRef(def.saveDcFormula.ability, state.abilityChoice) ?? def.saveDcFormula.fallbackAbility ?? null
+  const saveDc = def.saveDcFormula.base + levelScalingBonus(def.saveDcFormula.levelScaling, level) + (saveAbility ? abilityMod(abilities[ABILITY_KEY[saveAbility]]) : 0) + totals.saveDc
+  const dice = (def.scalingDice ?? [])
+    .map((d) => ({ id: d.id, name: d.name, formula: scalingDieAt(d.byLevel, level) }))
+    .filter((d): d is { id: string; name: string; formula: string } => d.formula !== null)
 
   const levels = [
     ...def.baseProgression.map((s) => ({ level: s.level, title: s.title || `Level ${s.level}` })),
@@ -527,6 +679,7 @@ export function overlayView(def: SpeciesOverlayDefinition, state: CharacterOverl
     clock,
     weaknesses,
     modifiers,
+    dice,
     totals,
     traits,
     languages: def.languagesAdded ?? [],
@@ -543,6 +696,14 @@ function usesText(f: OverlayFeature, level: number, abilities: Record<AbilityKey
 
 /** "CHA" → "Charisma". */
 export const abilityName = (a: OverlayAbility) => ABILITY_NAMES[a]
+
+/** Words for an ability or a reference to the ability choice ("Gift: first ability"). */
+export function abilityRefLabel(ref: AbilityRef | string, choiceName = 'Ability choice'): string {
+  if (ref === 'CHOICE_PRIMARY') return `${choiceName}: first ability`
+  if (ref === 'CHOICE_SECONDARY') return `${choiceName}: second ability`
+  if (ref === 'CHOICE_LEVEL_BONUS') return `${choiceName}: picked ability`
+  return ref
+}
 
 /* ------------------------------ on the sheet ------------------------------ */
 
@@ -640,6 +801,8 @@ export function rollOverlayFormula(formula: string, rng?: Rng): number | null {
 }
 
 export interface TurnStartEffects {
+  /** Points the resource pool gains at the start of the turn (0 = none). */
+  gain: number
   /** Hit points regained (fast healing / regeneration); null when none applies. */
   heal: { amount: number; tag: HealingTag } | null
   /** Healing that is off this turn, and why. */
@@ -655,7 +818,7 @@ export interface TurnStartEffects {
  * 1 hit point and not switched off) and damage from weaknesses it is exposed to.
  */
 export function turnStartEffects(view: OverlayView, hp: { current: number; max: number }, rng?: Rng): TurnStartEffects {
-  const out: TurnStartEffects = { heal: null, healBlocked: null, damage: [], manual: [] }
+  const out: TurnStartEffects = { gain: view.resource?.gain?.perTurn ?? 0, heal: null, healBlocked: null, damage: [], manual: [] }
   const h = view.healing
   if (h) {
     const label = h.tag === 'regeneration' ? 'Regeneration' : 'Fast healing'
@@ -674,6 +837,75 @@ export function turnStartEffects(view: OverlayView, hp: { current: number; max: 
     else out.damage.push({ weakness: w.weakness.name, amount, damageType: w.damage.damageType })
   }
   return out
+}
+
+/** Adds (or takes away) points of the bearer's pool; `overflows` lists the releases past the cap. */
+export function gainResource(view: OverlayView, state: CharacterOverlayState, amount: number): { state: CharacterOverlayState; overflows: number[] } {
+  const res = view.resource
+  if (!res || !amount) return { state, overflows: [] }
+  const r = addPoolPoints(state.currentResourcePoints, amount, res.cap, res.overflow ?? undefined)
+  return { state: { ...state, currentResourcePoints: r.points }, overflows: r.overflows }
+}
+
+/** A die `times` over: "1d8" × 6 → "6d8", "1d6+1" × 3 → "3d6+3", "4" × 2 → "8" (null for words). */
+export function multiplyDice(formula: string, times: number): string | null {
+  const n = Math.max(1, Math.min(999, Math.round(times)))
+  const t = formula.replace(/\s+/g, '').toLowerCase()
+  const flat = /^(\d{1,4})$/.exec(t)
+  if (flat) return String(Number(flat[1]) * n)
+  const m = /^(\d{0,3})d(\d{1,4})([+-]\d{1,4})?$/.exec(t)
+  if (!m) return null
+  const count = Math.min(999, (m[1] ? Number(m[1]) : 1) * n)
+  const mod = m[3] ? Number(m[3]) * n : 0
+  const modText = mod ? `${mod > 0 ? '+' : '-'}${Math.min(9999, Math.abs(mod))}` : ''
+  return `${count}d${m[2]}${modText}`
+}
+
+export interface OverflowResult {
+  /** One line for the toast and the session log. */
+  text: string
+  damage: { amount: number; formula: string; damageType: string } | null
+  /** The bearer's share of the damage (0 = none). */
+  self: number
+  /** The bearer's save DC; null without one. */
+  dc: number | null
+  resetTo: number
+}
+
+/** What a release of `points` past the cap does: the damage rolled per point, the bearer's share and save. */
+export function overflowResult(view: OverlayView, bearerName: string, points: number, rng?: Rng): OverflowResult | null {
+  const res = view.resource
+  const o = res?.overflow
+  if (!res || !o) return null
+  const die = o.diePerPoint ? view.dice.find((d) => d.id === o.diePerPoint) : undefined
+  const formula = die ? multiplyDice(die.formula, points) : null
+  const amount = formula ? rollOverlayFormula(formula, rng) : null
+  const damage = formula && amount !== null ? { amount, formula, damageType: o.damageType ?? '' } : null
+  const self = damage ? (o.selfDamage === 'full' ? damage.amount : o.selfDamage === 'half' ? Math.floor(damage.amount / 2) : 0) : 0
+  const dc = o.selfSave ? o.selfSave.base + o.selfSave.perPoint * points : null
+  const resetTo = Math.max(0, Math.min(res.cap ?? Infinity, o.resetTo ?? 0))
+  const parts = [`${bearerName}: ${o.name} — ${points} ${res.name} released`]
+  if (damage) parts.push(`${damage.amount}${damage.damageType ? ` ${damage.damageType}` : ''} damage (${damage.formula})`)
+  else if (die) parts.push(`${points} × ${die.name}`)
+  if (self) parts.push(`${bearerName} takes ${self}`)
+  if (dc !== null && o.selfSave) parts.push(`DC ${dc} ${o.selfSave.ability} save`)
+  parts.push(`${res.name} back to ${resetTo}`)
+  return { text: parts.join(' · '), damage, self, dc, resetTo }
+}
+
+/**
+ * Game time passing for a bearer's pool: the timed gain (`gain.everyHours`) with the cap worked
+ * out for the character now. Releases past the cap are listed in `overflows`.
+ */
+export function poolTimeStep(
+  def: SpeciesOverlayDefinition,
+  state: CharacterOverlayState,
+  minutes: number,
+  bearer: OverlayBearer
+): { state: CharacterOverlayState; gained: number; overflows: number[]; view: OverlayView } {
+  const view = overlayView(def, state, bearer)
+  const r = stepPoolTime(def.resourcePool, state, minutes, view.resource?.cap ?? null)
+  return { ...r, view }
 }
 
 /** Suppressions that end when this combatant's turn starts are dropped. */
