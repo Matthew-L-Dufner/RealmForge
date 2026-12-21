@@ -16,6 +16,7 @@ import {
   nameVariants
 } from '../../shared/importBundle'
 import { markdownToDoc, type LinkResolver } from '../../shared/markdown'
+import { layerAfter } from '../../shared/mapLayers'
 import type { StatBlock } from '../../shared/statblock'
 import { abilityMod, levelFromClasses } from '../../renderer/lib/dnd'
 import { blankCombatant, combatantFromStats, copyNames } from '../../renderer/lib/encounter'
@@ -376,6 +377,8 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         const rec = repo.insertMap(db, {
           name: m.name,
           parentMapId: null,
+          layer: m.layer ?? null,
+          ...(m.layerZoom ? { layerZoom: m.layerZoom } : {}),
           kind: 'image',
           imagePath: img.path,
           width: img.width,
@@ -435,7 +438,21 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       })
       for (const { src, rec } of maps) {
         const parent = find(src.parent, 'map')
-        if (parent && parent.id !== rec.id) repo.updateMap(db, rec.id, { parentMapId: parent.id })
+        if (parent && parent.id !== rec.id) {
+          const parentRec = repo.getMap(db, parent.id)
+          try {
+            repo.updateMap(db, rec.id, {
+              parentMapId: parent.id,
+              // Where it sits on its parent; one layer closer in than the parent unless the bundle says.
+              ...(src.footprint ? { footprint: src.footprint } : {}),
+              ...(!src.layer && parentRec?.layer ? { layer: layerAfter(parentRec.layer) } : {})
+            })
+          } catch (err) {
+            result.warnings.push(`Map "${src.name}": ${err instanceof Error ? err.message : String(err)}; it stays a top-level map.`)
+          }
+        } else if (src.footprint) {
+          result.warnings.push(`Map "${src.name}": its footprint was skipped because it has no parent map.`)
+        }
         const clampX = (x: number) => Math.max(0, Math.min(rec.width, x))
         const clampY = (y: number) => Math.max(0, Math.min(rec.height, y))
         for (const p of src.pins) {
@@ -452,6 +469,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
             playerVisible: p.playerVisible,
             campaignId: campaignOnly ? campaignId : null,
             linkedMapId: target?.kind === 'map' && target.id !== rec.id ? target.id : null,
+            layer: p.layer ?? null,
             entityKind: target && target.kind !== 'map' ? target.kind : null,
             entityId: target && target.kind !== 'map' ? target.id : null
           })

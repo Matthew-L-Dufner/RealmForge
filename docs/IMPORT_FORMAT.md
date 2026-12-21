@@ -622,6 +622,35 @@ plain text.
   (`tier` is a tier id or name of the gathering rule; `respawnDays` overrides the rule's, `null` =
   the rule's). `gathering` is read as the same list.
 
+### Map layers
+
+A map can say which layer of the setting it shows, so that scrolling in on a world map shows each
+closer layer's markers in turn and carries on into the sub-maps placed on it.
+
+- `layer` (also `scale` or `level`): `world`, `region`, `local`, `place` or `site`, a number 0–4, or a
+  word such as `continent`, `kingdom`, `province`, `district`, `city`, `town`, `village`, `dungeon`,
+  `tavern`, `inn`, `building`, `room` or `battle map` (a trailing "scale", "layer", "level" or "map" is
+  ignored). No layer: the map's markers show at every zoom. A map with a `parent` and no layer of its
+  own takes the layer after its parent's.
+- `layerZoom` (also `zoomPerLayer`): how many times closer each layer is, 1.25–16 (default 2;
+  `"×4"` is read as 4).
+- `footprint` (also `placement` or `area`): where the map sits on its `parent`, in the parent's image
+  pixels: `{ "x", "y", "width", "height" }` (`w`/`h` accepted) or `[x, y, width, height]`. Scrolling in
+  on that box goes into the map; scrolling out of the map lands back on the box. A footprint without a
+  `parent` is skipped with a warning, and so is a `parent` that would put a map inside itself.
+- A pin's `layer` (same values) shows it only at that layer's zoom. Pins without one show at every
+  zoom. A pin with `link` to another map also lets the DM scroll into that map from the pin.
+
+```json
+"maps": [
+  { "name": "Valdorn", "image": { "svg": "…" }, "layer": "world",
+    "pins": [{ "title": "Capital", "x": 200, "y": 200, "layer": "world" },
+             { "title": "Old mill", "x": 260, "y": 240, "layer": "region" }] },
+  { "name": "Brindle Vale", "parent": "Valdorn", "image": { "svg": "…" },
+    "footprint": { "x": 525, "y": 360, "width": 350, "height": 280 } }
+]
+```
+
 ## Scope
 
 World content goes to the world: wiki pages, creatures, tables, maps, house rules, (unless

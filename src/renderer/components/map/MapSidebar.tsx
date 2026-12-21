@@ -1,7 +1,9 @@
-import { ChevronRight, ImagePlus, Layers, Pencil, Trash2 } from 'lucide-react'
+import { ChevronRight, FolderInput, ImagePlus, Layers, Pencil, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { MapRecord } from '@shared/domain'
+import { LAYER_LABEL } from '../../lib/mapLayers'
 import { cn } from '../../lib/utils'
+import { MoveMapDialog } from './MoveMapDialog'
 import { useMaps } from '../../stores/mapStore'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
@@ -29,6 +31,7 @@ export function MapSidebar() {
   const tree = useMemo(() => buildTree(maps), [maps])
   const [renaming, setRenaming] = useState<string | null>(null)
   const [toDelete, setToDelete] = useState<MapRecord | null>(null)
+  const [moving, setMoving] = useState<MapRecord | null>(null)
 
   const renderNode = (node: TreeNode, depth: number) => {
     const m = node.map
@@ -71,10 +74,22 @@ export function MapSidebar() {
               {m.name}
             </button>
           )}
+          {m.layer && renaming !== m.id && (
+            <span className="shrink-0 text-[10px] text-muted-foreground group-hover:hidden">{LAYER_LABEL[m.layer]}</span>
+          )}
           <div className="hidden items-center group-hover:flex">
             <Tooltip content="Import sub-map">
               <button className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground" onClick={() => void importDialog(m.id)}>
                 <Layers className="size-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Move under…">
+              <button
+                className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground"
+                aria-label={`Move ${m.name} under another map`}
+                onClick={() => setMoving(m)}
+              >
+                <FolderInput className="size-3.5" />
               </button>
             </Tooltip>
             <Tooltip content="Rename">
@@ -105,6 +120,8 @@ export function MapSidebar() {
         </Tooltip>
       </div>
       <ul className="flex-1 overflow-y-auto p-2">{tree.map((n) => renderNode(n, 0))}</ul>
+
+      <MoveMapDialog map={moving} onClose={() => setMoving(null)} />
 
       <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
         <DialogContent>

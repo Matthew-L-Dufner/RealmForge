@@ -35,7 +35,7 @@ describe('phase 3 migration', () => {
       INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Camp');
       INSERT INTO characters (id, campaign_id, name, abilities, conditions) VALUES ('pc', 'c', 'Lia', '{}', '[]');
     `)
-    expect(runMigrations(old, all)).toEqual(['0003_phase3_combat_loot', '0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker', '0007_timeline_saves', '0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting'])
+    expect(runMigrations(old, all)).toEqual(['0003_phase3_combat_loot', '0004_phase4_table', '0005_phase5_shops', '0006_phase6_tracker', '0007_timeline_saves', '0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers'])
     const odb = drizzle(old, { schema })
     expect(repo.getCampaign(odb, 'c')).toMatchObject({ xpMode: 'xp', stashCoins: emptyCoins() })
     expect(repo.getCharacter(odb, 'pc')).toMatchObject({ xp: 0, coins: emptyCoins() })

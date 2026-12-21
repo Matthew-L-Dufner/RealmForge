@@ -1,7 +1,9 @@
 import { ExternalLink, Eye, EyeOff, Globe2, Map as MapIcon, Store, Swords, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { PIN_CATEGORIES } from '@shared/domain'
-import type { PinCategory, WikiType } from '@shared/domain'
+import { MAP_LAYERS, PIN_CATEGORIES } from '@shared/domain'
+import type { MapLayer, PinCategory, WikiType } from '@shared/domain'
+import { layerIndex } from '@shared/mapLayers'
+import { LAYER_LABEL } from '../../lib/mapLayers'
 import type { EntityRef } from '@shared/richtext'
 import { PIN_META } from '../../lib/pins'
 import { useCreatures, useEncounters, useQuests, useWiki } from '../../stores/codexStores'
@@ -64,6 +66,8 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
   const meta = PIN_META[pin.category]
   const set = (patch: Parameters<typeof updatePin>[1]) => updatePin(pin.id, patch)
   const linkable = maps.filter((m) => m.id !== pin.mapId)
+  const pinMap = maps.find((m) => m.id === pin.mapId)
+  const layers = pinMap?.layer ? MAP_LAYERS.slice(layerIndex(pinMap.layer)) : []
 
   return (
     <SlideOverDrawer
@@ -240,8 +244,29 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
               Import new sub-map…
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground">Double-click a pin with a sub-map to drill into it.</p>
+          <p className="text-[11px] text-muted-foreground">Double-click a pin with a sub-map to drill into it, or scroll in on it.</p>
         </div>
+
+        {layers.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pin-layer">Shows at</Label>
+            <NativeSelect
+              id="pin-layer"
+              value={pin.layer && layers.includes(pin.layer) ? pin.layer : (pin.layer ? layers[0] : '')}
+              onChange={(e) => set({ layer: (e.target.value || null) as MapLayer | null })}
+            >
+              <option value="">Every zoom</option>
+              {layers.map((l) => (
+                <option key={l} value={l}>
+                  {LAYER_LABEL[l]} zoom only
+                </option>
+              ))}
+            </NativeSelect>
+            <p className="text-[11px] text-muted-foreground">
+              A marker on a layer shows only while the map is zoomed to that layer (Layers panel, L).
+            </p>
+          </div>
+        )}
 
         <p className="text-[11px] text-muted-foreground">
           Position {Math.round(pin.x)}, {Math.round(pin.y)} px

@@ -1,4 +1,4 @@
-import { CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, MapPinPlus, Maximize, Ruler, Scaling, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
+import { CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, Layers, MapPinPlus, Maximize, Ruler, Scaling, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
 import { PIN_CATEGORIES } from '@shared/domain'
 import { PIN_META } from '../../lib/pins'
 import { cn } from '../../lib/utils'
@@ -51,12 +51,16 @@ export function MapToolbar({
   hasVtt,
   gridOpen,
   onToggleGrid,
+  layersOpen,
+  onToggleLayers,
   onFit,
   onZoom
 }: {
   hasVtt: boolean
   gridOpen: boolean
   onToggleGrid(): void
+  layersOpen: boolean
+  onToggleLayers(): void
   onFit(): void
   onZoom(factor: number): void
 }) {
@@ -103,6 +107,7 @@ export function MapToolbar({
       )}
       <div className="my-0.5 border-t border-border" />
       <ToolButton icon={Grid3x3} label="Grid & Scale" shortcut="G" active={gridOpen} onClick={onToggleGrid} />
+      <ToolButton icon={Layers} label="Layers" shortcut="L" active={layersOpen} onClick={onToggleLayers} />
       {hasVtt && <ToolButton icon={Waypoints} label="Show VTT walls, doors & lights" shortcut="W" active={showWalls} onClick={toggleWalls} />}
       <div className="my-0.5 border-t border-border" />
       <ToolButton icon={ZoomIn} label="Zoom in" shortcut="+" onClick={() => onZoom(1.25)} />

@@ -37,6 +37,8 @@ import type {
   XpMode,
   XpShare,
   GridType,
+  MapFootprint,
+  MapLayer,
   PinCategory,
   QuestStage,
   QuestStatus,
@@ -107,6 +109,12 @@ export const maps = sqliteTable(
       .notNull()
       .references(() => worlds.id, { onDelete: 'cascade' }),
     parentMapId: text('parent_map_id'),
+    /** Map layer (world, region, local, place, site); null = not set. */
+    layer: text('layer').$type<MapLayer>(),
+    /** Where the map sits on its parent map, in the parent's pixels. */
+    footprint: text('footprint', { mode: 'json' }).$type<MapFootprint>(),
+    /** Zoom factor from one layer to the next. */
+    layerZoom: real('layer_zoom').notNull().default(2),
     name: text('name').notNull(),
     kind: text('kind', { enum: ['image', 'vtt'] }).notNull(),
     imagePath: text('image_path').notNull(),
@@ -142,6 +150,8 @@ export const mapPins = sqliteTable(
     description: text('description').notNull().default(''),
     playerVisible: integer('player_visible', { mode: 'boolean' }).notNull().default(false),
     linkedMapId: text('linked_map_id').references(() => maps.id, { onDelete: 'set null' }),
+    /** Layer the marker shows at (null = every zoom). */
+    layer: text('layer').$type<MapLayer>(),
     /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
     campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
     /** Polymorphic link to a wiki page / creature / quest (cleared when that entity is deleted). */

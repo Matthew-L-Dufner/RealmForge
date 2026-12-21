@@ -185,10 +185,28 @@ export interface VttData {
   lights: VttLight[]
 }
 
+/** Map layers, broadest first. A map's layer says how close in it is; a marker's layer says at which zoom it shows. */
+export const MAP_LAYERS = ['world', 'region', 'local', 'place', 'site'] as const
+export type MapLayer = (typeof MAP_LAYERS)[number]
+
+/** Where a sub-map sits on its parent map, as a box in the parent's image pixels. */
+export interface MapFootprint {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface MapRecord {
   id: string
   worldId: string
   parentMapId: string | null
+  /** Layer of this map (null = not set: markers show at every zoom). */
+  layer: MapLayer | null
+  /** Where this map sits on its parent map (null = not placed; only a linked pin leads in). */
+  footprint: MapFootprint | null
+  /** How much closer one layer is: zooming in this many times shows the next layer's markers. */
+  layerZoom: number
   name: string
   kind: 'image' | 'vtt'
   /** Path relative to the campaign folder, always using forward slashes (e.g. `maps/abc.png`). */
@@ -217,6 +235,9 @@ export type MapPatch = Partial<
     MapRecord,
     | 'name'
     | 'parentMapId'
+    | 'layer'
+    | 'footprint'
+    | 'layerZoom'
     | 'gridType'
     | 'gridVisible'
     | 'gridSize'
@@ -241,6 +262,8 @@ export interface PinRecord {
   playerVisible: boolean
   /** Child map opened when the pin is drilled into (hierarchical sub-maps). */
   linkedMapId: string | null
+  /** Layer the marker belongs to: it shows only while the map is zoomed to that layer (null = at every zoom). */
+  layer: MapLayer | null
   /** null = world pin shared by every campaign; otherwise only shown in this campaign. */
   campaignId: string | null
   /** Wiki page / NPC / quest this pin marks (opens in the drawer). */
@@ -256,6 +279,7 @@ type PinEditable =
   | 'description'
   | 'playerVisible'
   | 'linkedMapId'
+  | 'layer'
   | 'campaignId'
   | 'entityKind'
   | 'entityId'

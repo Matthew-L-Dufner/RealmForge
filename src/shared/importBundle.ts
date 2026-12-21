@@ -28,12 +28,13 @@ import type { CalendarConfig } from './calendar'
 import { HISTORY_PRECISIONS, type HistoryKind, type HistoryPrecision } from './history'
 import { normalizeBundleCalendar, type BundleCalendar } from './calendarImport'
 import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
-import type { Attitude, Coins, GridType, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
+import type { Attitude, Coins, GridType, MapFootprint, MapLayer, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
 import { parseCompendiumId } from './compendium'
 import type { GameRules } from './domain'
 import { ABILITY_SCORE_LIMIT, HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
 import { normalizeCharacterProfessions, normalizeZoneResources, type CharacterProfession, type ZoneResource } from './professions'
 import { OVERLAY_SCHEMA, isOverlayPack, newOverlayState, normalizeOverlayState, readOverlayPack, type CharacterOverlayState, type SpeciesOverlayDefinition } from './speciesOverlay'
+import { normalizeFootprint, normalizeLayerZoom, readMapLayer } from './mapLayers'
 
 export const BUNDLE_FORMAT = 'realmforge'
 export const BUNDLE_VERSION = 1
@@ -102,6 +103,8 @@ export interface BundlePin {
   link: string | null
   /** null = default for the category (location/shop/npc shared by the world, others campaign-only). */
   campaignOnly: boolean | null
+  /** Layer the marker shows at (world, region, local, place, site); null = at every zoom. */
+  layer?: MapLayer | null
 }
 
 export interface BundleZone {
@@ -124,6 +127,12 @@ export interface BundleMap {
   image: { svg: string } | { dataUrl: string }
   /** Name of the parent map (for sub-maps). */
   parent: string | null
+  /** Layer of the map (world, region, local, place, site); null = one closer in than its parent, if that has one. */
+  layer?: MapLayer | null
+  /** Where the map sits on its parent, in the parent's image pixels. */
+  footprint?: MapFootprint | null
+  /** Zoom from one layer to the next (default 2). */
+  layerZoom?: number | null
   grid: { type: GridType; size: number; visible: boolean; distancePerCell: number; unit: string } | null
   pins: BundlePin[]
   zones: BundleZone[]
@@ -738,6 +747,9 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       name,
       image,
       parent: nameOrNull(m.parent),
+      layer: readMapLayer(m.layer ?? m.scale ?? m.level),
+      footprint: normalizeFootprint(m.footprint ?? m.placement ?? m.area),
+      layerZoom: m.layerZoom === undefined && m.zoomPerLayer === undefined ? null : normalizeLayerZoom(m.layerZoom ?? m.zoomPerLayer),
       grid: g
         ? {
             type: oneOf(g.type, ['square', 'hex', 'none'] as const, 'square'),
@@ -757,7 +769,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
           description: str(p.description, 4000),
           playerVisible: bool(p.playerVisible, false),
           link: nameOrNull(p.link),
-          campaignOnly: typeof p.campaignOnly === 'boolean' ? p.campaignOnly : null
+          campaignOnly: typeof p.campaignOnly === 'boolean' ? p.campaignOnly : null,
+          layer: readMapLayer(p.layer ?? p.scale ?? p.level)
         }))
         .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
         .slice(0, 2000),
