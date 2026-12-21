@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { CalendarConfig } from '../../shared/calendar'
+import type { HistoryKind, HistoryPrecision } from '../../shared/history'
 import type {
   Attitude,
   LoreContext,
@@ -19,6 +20,7 @@ import type {
   TradeKind,
   FogShape,
   HandoutKind,
+  HandoutSourceKind,
   KnowledgeKind,
   LogKind,
   SessionStatus,
@@ -56,6 +58,10 @@ export const worlds = sqliteTable('worlds', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
+  /** The world calendar every campaign follows unless it keeps its own; null = Calendar of Harptos. */
+  calendar: text('calendar', { mode: 'json' }).$type<CalendarConfig>(),
+  /** Game rules for new campaigns and for the World pages when no campaign is open. */
+  rules: text('rules').$type<GameRules>().notNull().default('5.5e'),
   ...timestamps
 })
 
@@ -74,7 +80,10 @@ export const campaigns = sqliteTable(
       .$type<Coins>()
       .notNull()
       .default(sql`'{"pp":0,"gp":0,"ep":0,"sp":0,"cp":0}'`),
+    /** The campaign's own calendar; null = it follows the world calendar. */
     calendar: text('calendar', { mode: 'json' }).$type<CalendarConfig>(),
+    /** Days added before the clock is read as a date: the campaign's own today (CalendarConfig.dayOffset). */
+    dayOffset: integer('day_offset').notNull().default(0),
     gameTime: integer('game_time'),
     /** Rules system the campaign is played with (Settings › Game rules). */
     rules: text('rules').$type<GameRules>().notNull().default('5.5e'),
@@ -420,8 +429,8 @@ export const handouts = sqliteTable(
     imagePath: text('image_path'),
     text: text('text').notNull().default(''),
     notes: text('notes').notNull().default(''),
-    /** Wiki page or NPC the handout was made from ("Show to players"); null otherwise. */
-    entityKind: text('entity_kind').$type<KnowledgeKind>(),
+    /** Wiki page, NPC or World History entry the handout was made from ("Show to players"); null otherwise. */
+    entityKind: text('entity_kind').$type<HandoutSourceKind>(),
     entityId: text('entity_id'),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
@@ -771,4 +780,28 @@ export const gatheringFinds = sqliteTable(
     ...timestamps
   },
   (t) => [index('gathering_finds_campaign_idx').on(t.campaignId, t.mapId)]
+)
+
+/** World content: World History, the dated events, eras and yearly holidays every campaign shares (Phase 19). */
+export const worldEvents = sqliteTable(
+  'world_events',
+  {
+    id: text('id').primaryKey(),
+    worldId: text('world_id')
+      .notNull()
+      .references(() => worlds.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<HistoryKind>().notNull().default('event'),
+    title: text('title').notNull(),
+    precision: text('precision').$type<HistoryPrecision>().notNull().default('year'),
+    year: integer('year'),
+    month: integer('month'),
+    day: integer('day'),
+    endYear: integer('end_year'),
+    /** The era an event is dated to when its year is unknown; no foreign key (cleared on delete). */
+    eraId: text('era_id'),
+    content: text('content', { mode: 'json' }).$type<RichDoc>(),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps
+  },
+  (t) => [index('world_events_world_idx').on(t.worldId, t.year)]
 )

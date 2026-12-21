@@ -21,6 +21,11 @@ export interface BundleCalendar {
   calendar: CalendarConfig
   /** Today's date in this calendar: importing renames the campaign's today to it (no time passes). */
   today: CalendarToday | null
+  /**
+   * `world` (default): the world calendar every campaign follows (the open campaign follows it too);
+   * `campaign`: only the open campaign's own calendar.
+   */
+  scope?: 'world' | 'campaign'
 }
 
 export type CalendarSource = 'realmforge' | 'fantasy-calendar' | 'simple-calendar' | 'document'
@@ -427,7 +432,8 @@ export function normalizeBundleCalendar(raw: unknown): { calendar: BundleCalenda
   const own = isObj(raw) && isObj(raw.calendar) && Array.isArray(raw.calendar.months) ? { ...raw.calendar, today: raw.today ?? raw.calendar.today } : raw
   const read = readCalendar(own)
   if (!read || !read.calendar.months.length) return { calendar: null, events: [], warnings: ['The calendar was left out: it has no months.'] }
-  return { calendar: { calendar: read.calendar, today: read.today }, events: read.events, warnings: read.warnings }
+  const scope = isObj(raw) && (raw.scope === 'campaign' || raw.for === 'campaign') ? 'campaign' : undefined
+  return { calendar: { calendar: read.calendar, today: read.today, ...(scope ? { scope } : {}) }, events: read.events, warnings: read.warnings }
 }
 
 /** One line about a calendar: "12 months · 7-day week · leap years every 4 years". */

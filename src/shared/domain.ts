@@ -31,9 +31,15 @@ export interface WorldInfo {
   description: string
   /** Absolute path of the world folder on disk. */
   dir: string
+  /** The world calendar (Calendar of Harptos until the DM picks or imports another). */
+  calendar: CalendarConfig
+  /** Game rules for new campaigns and for the World pages when no campaign is open. */
+  rules: GameRules
   createdAt: number
   updatedAt: number
 }
+
+export type WorldPatch = Partial<Pick<WorldInfo, 'name' | 'description' | 'calendar' | 'rules'>>
 
 /** A campaign is a single play-through set in a world. */
 export interface CampaignInfo {
@@ -45,8 +51,13 @@ export interface CampaignInfo {
   xpMode: XpMode
   /** Coins in the party's shared stash. */
   stashCoins: Coins
-  /** In-game calendar; null = Calendar of Harptos. */
-  calendar: CalendarConfig | null
+  /**
+   * The calendar the campaign reads its dates in: its own (`ownCalendar`) or the world's, with the
+   * campaign's own today (`dayOffset`). Editing it edits the world calendar unless the campaign keeps its own.
+   */
+  calendar: CalendarConfig
+  /** The campaign keeps a calendar of its own instead of following the world calendar. */
+  ownCalendar: boolean
   /** In-game time in minutes since the calendar's year 0; null = the calendar's start date. */
   gameTime: number | null
   /** Rules system the campaign is played with. */
@@ -58,7 +69,7 @@ export interface CampaignInfo {
   updatedAt: number
 }
 
-export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'gameTime' | 'rules' | 'houseRulesOff'>>
+export type CampaignPatch = Partial<Pick<CampaignInfo, 'name' | 'description' | 'xpMode' | 'stashCoins' | 'calendar' | 'ownCalendar' | 'gameTime' | 'rules' | 'houseRulesOff'>>
 
 /** Game rules a campaign can be set to. */
 export const GAME_RULES = ['3.5e', '5e', '5.5e'] as const
@@ -726,8 +737,8 @@ export interface HandoutRecord {
   text: string
   /** DM-only notes. */
   notes: string
-  /** Wiki page or NPC the handout was made from ("Show to players"); null otherwise. */
-  entityKind: KnowledgeKind | null
+  /** Wiki page, NPC or World History entry the handout was made from ("Show to players"); null otherwise. */
+  entityKind: HandoutSourceKind | null
   entityId: string | null
   sortOrder: number
   createdAt: number
@@ -822,6 +833,8 @@ export type LoreAlertCreate = Pick<LoreAlertRecord, 'reactionId' | 'characterId'
 /** World entries the party can know about: wiki pages (places, factions, lore…) and NPCs. */
 export const KNOWLEDGE_KINDS = ['wiki', 'creature'] as const
 export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number]
+/** What a handout can be made from: what the party can know, and World History entries. */
+export type HandoutSourceKind = KnowledgeKind | 'history'
 
 /** Campaign content: a world entry the party knows about, shown on the Player View quest board. */
 export interface KnowledgeRecord {

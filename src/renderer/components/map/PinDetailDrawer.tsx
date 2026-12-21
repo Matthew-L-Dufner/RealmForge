@@ -184,6 +184,8 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
           </div>
           <Switch
             checked={pin.campaignId === null}
+            disabled={!campaign}
+            title={campaign ? undefined : 'Open a campaign to keep a pin to it'}
             onCheckedChange={(shared) => set({ campaignId: shared ? null : (campaign?.id ?? null) })}
             aria-label="Shared with all campaigns"
           />

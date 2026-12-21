@@ -9,13 +9,13 @@ import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../li
 import { claudeHint, contentChoice, nextChoices, withChoices } from '../lib/contentChoice'
 import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
-import { loadCodex, useCreatures, useEncounters, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
+import { loadCodex, useCreatures, useEncounters, useHistory, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
 import { useOverlays } from './overlayStore'
 import { monsterSrdForRules, useSrd } from './srdStore'
 import { useCompendium } from './compendiumStore'
 import { campaignEdition } from './entityIndex'
-import { useWorld } from './worldStore'
+import { currentGameRules, useWorld } from './worldStore'
 import { useUi } from './uiStore'
 import { harptos, normalizeCalendar } from '@shared/calendar'
 
@@ -60,7 +60,7 @@ interface ImportState {
   /** Folder import: stop reading files and review what was read so far. */
   stopReading(): void
   askClaude(ask: boolean): void
-  update(uid: string, patch: Partial<Pick<ReviewItem, 'kind' | 'name' | 'include' | 'text'>>): void
+  update(uid: string, patch: Partial<Pick<ReviewItem, 'kind' | 'name' | 'include' | 'text' | 'source'>>): void
   setAll(include: boolean, filter?: (it: ReviewItem) => boolean): void
   /** "What's in here?": every entry in `scope` takes the choice (`""` = Mixed, the analysis decides). */
   chooseContent(scope: string, id: string): void
@@ -88,27 +88,29 @@ function existingNames(): ExistingNames {
     encounter: set(useEncounters.getState().items.map((e) => e.name)),
     houseRule: useHouseRules.getState().items.map((r) => ({ kind: r.kind, title: r.title })),
     overlay: new Map(useOverlays.getState().items.map((o) => [o.key, o.name])),
-    calendar: currentCalendarName()
+    calendar: currentCalendarName(),
+    history: new Set(useHistory.getState().items.map((h) => `${h.kind}|${h.title.trim().toLowerCase()}`))
   }
 }
 
-/** Shows the campaign's new calendar after an import that replaced it (Main already saved it). */
-export function applyImportedCalendar(result: BundleApplyResult): void {
-  const session = useWorld.getState().session
-  if (result.calendar && session?.activeCampaignId) useWorld.getState().applyCampaign(session.activeCampaignId, { calendar: result.calendar })
+/**
+ * Shows the new calendar after an import that replaced it (Main already saved it): the world's
+ * changes every campaign that follows it, so the session is read again.
+ */
+export async function applyImportedCalendar(result: BundleApplyResult): Promise<void> {
+  if (result.calendar || result.worldCalendar) await useWorld.getState().applySession()
 }
 
-/** The open campaign's calendar name (an imported calendar replaces it). */
+/** The calendar an imported one replaces: the open campaign's (its own or the world's), else the world's. */
 function currentCalendarName(): string | undefined {
   const session = useWorld.getState().session
   const campaign = session?.campaigns.find((c) => c.id === session.activeCampaignId)
-  return campaign ? normalizeCalendar(campaign.calendar ?? harptos()).name : undefined
+  return session ? normalizeCalendar(campaign?.calendar ?? session.world.calendar ?? harptos()).name : undefined
 }
 
 /** World creatures and SRD monsters (the campaign's edition) the analyzer can find in encounter text. */
 async function knownCreatures(): Promise<KnownCreature[]> {
-  const session = useWorld.getState().session
-  const rules = session?.campaigns.find((c) => c.id === session.activeCampaignId)?.rules
+  const rules = currentGameRules()
   let srd: KnownCreature[] = []
   try {
     srd = withShortNames((await useSrd.getState().load(monsterSrdForRules(rules))).map((m) => ({ name: m.name, stats: m.stats })))
@@ -387,6 +389,8 @@ export const useImport = create<ImportState>((set, get) => {
           if (cal) merged.calendar = cal.source.calendar
           if (cal && !merged.events.length) merged.events = offlineRows.filter((it) => it.kind === 'event' && it.source.event).map((it) => it.source.event!)
         }
+        // World History is read offline too (timeline sections, dated lines).
+        if (!merged.history.length) merged.history = offlineRows.filter((it) => it.kind === 'history' && it.source.history).map((it) => it.source.history!)
         let next: ReviewItem[] = toReview(merged, [], existingNames()).map((it) => ({ ...it, confidence: null, reason: 'Claude' }))
         let kept: string[] = []
         if (folderDocs) {
@@ -435,10 +439,10 @@ export const useImport = create<ImportState>((set, get) => {
       set({ stage: 'applying', error: null })
       try {
         const result = await window.api.importer.apply(bundle)
-        await Promise.all([loadCodex(), useMaps.getState().load()])
-        applyImportedCalendar(result)
+        await Promise.all([loadCodex(!!useWorld.getState().session?.activeCampaignId), useMaps.getState().load()])
+        await applyImportedCalendar(result)
         set({ stage: 'done', result })
-        const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0) + (result.counts.calendar ?? 0)
+        const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0) + (result.counts.calendar ?? 0) + (result.counts.history ?? 0)
         useUi.getState().toast(`Imported ${total} entr${total === 1 ? 'y' : 'ies'}`, 'success')
       } catch (err) {
         set({ stage: 'review', error: errorText(err) })

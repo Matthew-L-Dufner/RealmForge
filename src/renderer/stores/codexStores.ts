@@ -48,6 +48,7 @@ import type {
   WikiPageRecord
 } from '@shared/domain'
 import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '@shared/houseRules'
+import type { HistoryEventCreate, HistoryEventPatch, HistoryEventRecord } from '@shared/history'
 import { errorMessage } from '../lib/utils'
 import { createCollectionStore } from './collection'
 import { useMaps } from './mapStore'
@@ -240,6 +241,12 @@ export const useReactions = createCollectionStore<LoreReactionRecord, LoreReacti
   sort: bySortOrder
 })
 
+/** World History: dated events, eras and yearly holidays every campaign of the world shares. */
+export const useHistory = createCollectionStore<HistoryEventRecord, HistoryEventCreate, HistoryEventPatch>({
+  api: () => window.api.history,
+  sort: (a, b) => (a.year ?? 0) - (b.year ?? 0) || a.sortOrder - b.sortOrder || a.createdAt - b.createdAt
+})
+
 /** The world's house rules (world content: editable on the World Hub and in the past view). */
 export const useHouseRules = createCollectionStore<HouseRuleRecord, HouseRuleCreate, HouseRulePatch>({
   api: () => window.api.houseRules,
@@ -264,8 +271,18 @@ const ALL = [
   useReactions
 ] as const
 
-export async function loadCodex(): Promise<void> {
-  await Promise.all([...ALL.map((s) => s.getState().load()), useXpLog.getState().load(), useOverlays.getState().load(), useFinds.getState().load()])
+/** Stores that hold campaign content: Main refuses their lists while no campaign is open. */
+const CAMPAIGN_ONLY: readonly (typeof ALL)[number][] = [useQuests, useParty, useEncounters, useLoot, useCalendarEvents, useSessions, useTrackers, useOperations, useKnowledge]
+
+/** Loads the world's content, and the open campaign's too (`withCampaign`; false when working on the world alone). */
+export async function loadCodex(withCampaign = true): Promise<void> {
+  const stores = withCampaign ? ALL : ALL.filter((s) => !CAMPAIGN_ONLY.includes(s))
+  await Promise.all([
+    ...stores.map((s) => s.getState().load()),
+    useOverlays.getState().load(),
+    useHistory.getState().load(),
+    ...(withCampaign ? [useXpLog.getState().load(), useFinds.getState().load()] : [])
+  ])
 }
 
 export function resetCodex(): void {
@@ -273,8 +290,9 @@ export function resetCodex(): void {
   useXpLog.getState().reset()
   useOverlays.getState().reset()
   useFinds.getState().reset()
+  useHistory.getState().reset()
 }
 
 export async function flushCodex(): Promise<void> {
-  await Promise.all(ALL.map((s) => s.getState().flush()))
+  await Promise.all([...ALL.map((s) => s.getState().flush()), useHistory.getState().flush()])
 }

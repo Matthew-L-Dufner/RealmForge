@@ -1,4 +1,4 @@
-import type { HandoutRecord, KnowledgeKind, KnowledgeRecord } from '@shared/domain'
+import type { HandoutRecord, HandoutSourceKind, KnowledgeKind, KnowledgeRecord } from '@shared/domain'
 import { errorMessage } from '../lib/utils'
 import { useHandouts, useKnowledge } from './codexStores'
 import { blockedInPast } from './pastLock'
@@ -17,9 +17,15 @@ export interface KnowledgeTarget {
   id: string
 }
 
+/** Something a handout can be made from: a wiki page, an NPC or a World History entry. */
+export interface HandoutTarget {
+  kind: HandoutSourceKind
+  id: string
+}
+
 export const isKnowledgeKind = (kind: string): kind is KnowledgeKind => kind === 'wiki' || kind === 'creature'
 
-export function findKnowledge(items: KnowledgeRecord[], target: KnowledgeTarget): KnowledgeRecord | undefined {
+export function findKnowledge(items: KnowledgeRecord[], target: HandoutTarget): KnowledgeRecord | undefined {
   return items.find((k) => k.entityKind === target.kind && k.entityId === target.id)
 }
 
@@ -62,7 +68,7 @@ export interface HandoutDraft {
  * Makes a handout from a wiki page or NPC (linked back to it, so it is listed on the entry)
  * and shows it to the players. Returns the handout, or null when nothing was shown.
  */
-export async function showEntityToPlayers(target: KnowledgeTarget, draft: HandoutDraft): Promise<HandoutRecord | null> {
+export async function showEntityToPlayers(target: HandoutTarget, draft: HandoutDraft): Promise<HandoutRecord | null> {
   if (blockedInPast()) return null
   const handouts = useHandouts.getState()
   const text = draft.text.trim()

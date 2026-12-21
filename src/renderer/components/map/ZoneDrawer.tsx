@@ -154,6 +154,8 @@ export function ZoneDrawer({ zoneId }: { zoneId: string }) {
           </div>
           <Switch
             checked={zone.campaignId === null}
+            disabled={!campaign}
+            title={campaign ? undefined : 'Open a campaign to keep a zone to it'}
             onCheckedChange={(shared) => set({ campaignId: shared ? null : (campaign?.id ?? null) })}
             aria-label="Shared with all campaigns"
           />

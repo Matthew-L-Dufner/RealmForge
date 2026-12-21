@@ -9,7 +9,8 @@
  * becomes lore reactions of the note. Rules notes (`type: rules`, a `Rules/` folder, or a note the
  * rules recognizer reads as a rules document) become house rules that run in play. Homebrew spells, classes,
  * subclasses, species and feats (`Spells/`, `Classes/`… folders, `type: spell`, or spell / class lines in a lore or
- * rules note) become homebrew library pages, their fields from front matter and those lines.
+ * rules note) become homebrew library pages, their fields from front matter and those lines. History notes
+ * (`History/`, `Timeline/`, `type: era`…) become World History entries: one per dated note, or one per dated line.
  */
 import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
 import { markdownToDocBlocks } from '@shared/docText'
@@ -18,6 +19,7 @@ import { recognizeHomebrew } from './homebrewImport'
 import { fieldsOfWord, kindOfWord, type NoteKind } from './kindWords'
 import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
 import { calendarFromBlocks } from './calendarText'
+import { historyFromBlocks, historyNoteEntry } from './historyText'
 import type { BundleCalendar } from '@shared/calendarImport'
 import { findStatBlockStarts, parseStatBlock, type TextLine } from './statblockText'
 
@@ -136,7 +138,7 @@ export interface NotesResult {
 
 export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
   const warnings: string[] = []
-  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [], houseRules: [], events: [] }
+  const raw: Record<string, unknown[]> = { wiki: [], creatures: [], quests: [], reactions: [], houseRules: [], events: [], history: [] }
   let calendar: BundleCalendar | null = null
   const titles = new Map<string, string>()
   for (const n of notes) {
@@ -179,10 +181,27 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
         warnings.push(...cal.warnings.map((w) => `Calendar (${t}): ${w}`))
       }
     }
+    // History notes (`History/`, `Timeline/` folders, `type: history | timeline | era | event | holiday`):
+    // a note dated in its front matter or title ("year: 1024", "1024 DR - The Sundering") is one World History
+    // entry with the note as its text; a timeline note's dated lines are entries of their own.
+    const typeWord = String(data.type ?? data.kind ?? '')
+    if (!isCalendar && (/^(history|timeline|chronology|era|age|event|holiday|festival)$/i.test(typeWord) || dirs.some((d) => /^(history|world history|time ?lines?|chronology|eras?)$/i.test(d)))) {
+      const one = historyNoteEntry(t, data, content)
+      if (one) {
+        raw.history!.push(one)
+        continue
+      }
+      const read = historyFromBlocks(markdownToDocBlocks(content))
+      if (read.history.length >= 2) {
+        raw.history!.push(...read.history)
+        if (read.intro.trim().length >= 80) raw.wiki!.push({ title: t, type: 'lore', parent: folderNote(dirs.join('/')), tags, fields: { category: 'History' }, content: read.intro })
+        continue
+      }
+    }
     // Untyped notes are read for what they describe instead of all becoming lore.
     const read = typed || isCalendar ? null : readUntypedNote(t, content)
     if (read && 'document' in read) {
-      for (const key of ['wiki', 'creatures', 'quests', 'tables', 'reactions', 'houseRules', 'events'] as const) (raw[key] ??= []).push(...(read.document[key] as unknown[]))
+      for (const key of ['wiki', 'creatures', 'quests', 'tables', 'reactions', 'houseRules', 'events', 'history'] as const) (raw[key] ??= []).push(...(read.document[key] as unknown[]))
       if (read.document.calendar && !calendar) calendar = read.document.calendar
       continue
     }

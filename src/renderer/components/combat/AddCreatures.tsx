@@ -8,7 +8,7 @@ import { matchesQuery } from '../../lib/entities'
 import { cn } from '../../lib/utils'
 import { useCreatures } from '../../stores/codexStores'
 import { monsterSrdForRules, useSrd, type SrdEdition } from '../../stores/srdStore'
-import { useActiveCampaign } from '../../stores/worldStore'
+import { useGameRules } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Input, NativeSelect } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
@@ -36,7 +36,7 @@ export function AddCreatures({ existingNames, onAdd }: { existingNames: string[]
   const hpRule = useActiveRules().monsterHp
   const [hpMode, setHpMode] = useState<MonsterHpMode>(hpRule?.mode ?? 'average')
   const creatures = useCreatures((s) => s.items)
-  const srdDefault = monsterSrdForRules(useActiveCampaign()?.rules)
+  const srdDefault = monsterSrdForRules(useGameRules())
   const srd = useSrd((s) => (source === 'world' ? undefined : s.monsters[source]))
   const load = useSrd((s) => s.load)
 

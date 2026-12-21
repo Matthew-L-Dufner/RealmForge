@@ -1,21 +1,20 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, FileUp, Moon, Plus, Repeat, Settings2, Sun, Sunrise, Trash2 } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, FileUp, Globe2, Hourglass, Moon, Plus, Repeat, Settings2, Sun, Sunrise, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
-  CALENDAR_PRESETS,
   dateToMinutes,
   dayToDate,
   formatDate,
   formatTime,
   formatYear,
-  LEAP_RULES,
   MINUTES_PER_DAY,
   monthLength,
   partOfDay,
   redateCalendar,
-  withWeekdayAt,
   type CalendarConfig
 } from '@shared/calendar'
+import { formatHistoryDate, historyInMonth, historyOnDate, HISTORY_KIND_LABEL, type HistoryEventRecord } from '@shared/history'
 import { useCalendarImport } from '../components/calendar/CalendarImportDialog'
+import { CalendarSettings } from '../components/calendar/CalendarSettings'
 import { blockedInPast, usePastLock } from '../stores/pastLock'
 import { TimelinePanel } from '../components/timeline/TimelinePanel'
 import { Button } from '../components/ui/button'
@@ -23,9 +22,11 @@ import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
 import { Switch } from '../components/ui/switch'
 import { eventsOn, monthGrid, parseDuration, stepMonth, upcomingEvents } from '../lib/gameTime'
 import { cn } from '../lib/utils'
-import { useCalendarEvents } from '../stores/codexStores'
+import { useCalendarEvents, useHistory } from '../stores/codexStores'
 import { advanceTime, setCalendar, setGameTime, useGameClock } from '../stores/gameClock'
+import { openEntity } from '../stores/entityIndex'
 import { useUi } from '../stores/uiStore'
+import { useActiveCampaign, useWorld } from '../stores/worldStore'
 
 /** Going back opens the past view (read-only) instead of changing the campaign. */
 const BACK: { label: string; minutes: number }[] = [
@@ -53,6 +54,8 @@ export function CalendarPage() {
   const toast = useUi((s) => s.toast)
   const calendarImport = useCalendarImport(clock?.minutes ?? 0)
   const inPast = usePastLock((s) => !!s.view)
+  const campaign = useActiveCampaign()
+  const history = useHistory((s) => s.items)
 
   if (!clock) return null
   const { calendar: cal, date, minutes } = clock
@@ -78,6 +81,14 @@ export function CalendarPage() {
           <CalendarDays className="size-4 text-primary" />
           <h1 className="font-display text-base font-semibold">Calendar</h1>
           <span className="text-xs text-muted-foreground">{cal.name}</span>
+          <span
+            className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground"
+            data-testid="calendar-scope"
+            title={campaign?.ownCalendar ? 'This campaign keeps a calendar of its own.' : 'Every campaign on the world calendar reads its dates in it, each with its own today.'}
+          >
+            {campaign?.ownCalendar ? <CalendarDays className="size-3" /> : <Globe2 className="size-3" />}
+            {campaign?.ownCalendar ? 'Own calendar' : 'World calendar'}
+          </span>
         </div>
         <span className="flex-1" />
         <Button size="sm" variant="ghost" disabled={inPast} title="A Fantasy-Calendar or Simple Calendar export, a RealmForge calendar, or a document that lists the months" onClick={() => void calendarImport.pick()}>
@@ -133,7 +144,12 @@ export function CalendarPage() {
           <SetDateForm cal={cal} minutes={minutes} />
         </section>
 
-        {settingsOpen && <CalendarSettings cal={cal} minutes={minutes} />}
+        {settingsOpen && (
+          <div className="flex flex-col gap-2">
+            <CalendarScope />
+            <CalendarSettings cal={cal} minutes={minutes} onChange={setCalendar} />
+          </div>
+        )}
 
         <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
           {/* Month */}
@@ -144,6 +160,7 @@ export function CalendarPage() {
             today={today}
             selected={selectedDay}
             events={events}
+            history={history}
             onSelect={setSelected}
             onStep={(dir) => setCursor(stepMonth(cal, view.year, view.monthIndex, dir))}
             onToday={() => {
@@ -152,7 +169,7 @@ export function CalendarPage() {
             }}
           />
           {/* Day panel */}
-          <DayPanel cal={cal} day={selectedDay} today={today} minuteOfDay={date.minuteOfDay} />
+          <DayPanel cal={cal} day={selectedDay} today={today} minuteOfDay={date.minuteOfDay} history={history} />
         </div>
 
         <TimelinePanel cal={cal} minutes={minutes} />
@@ -240,11 +257,13 @@ function MonthView(props: {
   today: number
   selected: number
   events: ReturnType<typeof useCalendarEvents.getState>['items']
+  history: HistoryEventRecord[]
   onSelect(day: number): void
   onStep(dir: 1 | -1): void
   onToday(): void
 }) {
-  const { cal, year, monthIndex, today, selected, events } = props
+  const { cal, year, monthIndex, today, selected, events, history } = props
+  const monthHistory = history.filter((h) => historyInMonth(h, year, monthIndex))
   const grid = useMemo(() => monthGrid(cal, year, monthIndex), [cal, year, monthIndex])
   const month = cal.months[monthIndex]
   const continuousWeeks = cal.weekMode === 'continuous'
@@ -269,7 +288,7 @@ function MonthView(props: {
       {grid.intercalary ? (
         <div className="flex flex-wrap justify-center gap-2 py-6">
           {grid.cells.map((c) => (
-            <DayCell key={c.day} label={month?.name ?? String(c.date)} wide day={c.day} {...{ today, selected, events, cal }} onSelect={props.onSelect} />
+            <DayCell key={c.day} label={month?.name ?? String(c.date)} wide day={c.day} {...{ today, selected, events, history, cal }} onSelect={props.onSelect} />
           ))}
           <p className="w-full text-center text-xs text-muted-foreground">A festival day outside the {cal.weekMode === 'perMonth' ? 'tendays' : 'weeks'}.</p>
         </div>
@@ -284,7 +303,18 @@ function MonthView(props: {
             <div key={`lead-${i}`} />
           ))}
           {grid.cells.map((c) => (
-            <DayCell key={c.day} label={String(c.date)} day={c.day} {...{ today, selected, events, cal }} onSelect={props.onSelect} />
+            <DayCell key={c.day} label={String(c.date)} day={c.day} {...{ today, selected, events, history, cal }} onSelect={props.onSelect} />
+          ))}
+        </div>
+      )}
+      {monthHistory.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2 text-xs" data-testid="calendar-month-history">
+          <Hourglass className="size-3.5 text-muted-foreground" />
+          <span className="text-muted-foreground">This month in world history:</span>
+          {monthHistory.map((h) => (
+            <button key={h.id} className="cursor-pointer rounded bg-primary/10 px-1.5 py-0.5 hover:bg-primary/20" onClick={() => openEntity({ kind: 'history', id: h.id })}>
+              {h.title || 'Untitled event'}
+            </button>
           ))}
         </div>
       )}
@@ -298,6 +328,7 @@ function DayCell({
   today,
   selected,
   events,
+  history,
   cal,
   wide,
   onSelect
@@ -307,11 +338,15 @@ function DayCell({
   today: number
   selected: number
   events: ReturnType<typeof useCalendarEvents.getState>['items']
+  history: HistoryEventRecord[]
   cal: CalendarConfig
   wide?: boolean
   onSelect(day: number): void
 }) {
   const here = eventsOn(cal, events, day)
+  const date = dayToDate(cal, day)
+  const past = history.filter((h) => historyOnDate(h, date))
+  const hidden = here.length + past.length - Math.min(2, here.length) - Math.min(1, past.length)
   return (
     <button
       onClick={() => onSelect(day)}
@@ -326,17 +361,35 @@ function DayCell({
       )}
     >
       <span className={cn('font-medium', day === today && 'text-primary')}>{label}</span>
+      {past.slice(0, 1).map((h) => (
+        <span key={h.id} className="flex w-full items-center gap-0.5 truncate rounded bg-primary/10 px-1 text-[10px] text-primary" title={`World history: ${h.title}`}>
+          <Hourglass className="size-2.5 shrink-0" />
+          <span className="truncate">{h.title}</span>
+        </span>
+      ))}
       {here.slice(0, 2).map((e) => (
         <span key={e.id} className="w-full truncate rounded bg-secondary px-1 text-[10px]">
           {e.title}
         </span>
       ))}
-      {here.length > 2 && <span className="text-[10px] text-muted-foreground">+{here.length - 2} more</span>}
+      {hidden > 0 && <span className="text-[10px] text-muted-foreground">+{hidden} more</span>}
     </button>
   )
 }
 
-function DayPanel({ cal, day, today, minuteOfDay }: { cal: CalendarConfig; day: number; today: number; minuteOfDay: number }) {
+function DayPanel({
+  cal,
+  day,
+  today,
+  minuteOfDay,
+  history
+}: {
+  cal: CalendarConfig
+  day: number
+  today: number
+  minuteOfDay: number
+  history: HistoryEventRecord[]
+}) {
   const events = useCalendarEvents((s) => s.items)
   const { create, update, remove } = useCalendarEvents.getState()
   const [title, setTitle] = useState('')
@@ -344,6 +397,7 @@ function DayPanel({ cal, day, today, minuteOfDay }: { cal: CalendarConfig; day: 
   const upcoming = upcomingEvents(cal, events, today + 1, 30)
   const date = dayToDate(cal, day)
   const diff = day - today
+  const past = history.filter((h) => historyOnDate(h, date))
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border bg-card/60 p-4" data-testid="calendar-day">
@@ -357,6 +411,23 @@ function DayPanel({ cal, day, today, minuteOfDay }: { cal: CalendarConfig; day: 
         <Button size="sm" variant="secondary" onClick={() => setGameTime(day * MINUTES_PER_DAY + minuteOfDay)}>
           Jump to this day
         </Button>
+      )}
+      {past.length > 0 && (
+        <div className="flex flex-col gap-1" data-testid="calendar-day-history">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <Hourglass className="size-3.5" /> In world history
+          </h3>
+          {past.map((h) => (
+            <button
+              key={h.id}
+              onClick={() => openEntity({ kind: 'history', id: h.id })}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
+            >
+              <span className="min-w-0 flex-1 truncate">{h.title || 'Untitled event'}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{h.kind === 'holiday' ? HISTORY_KIND_LABEL.holiday : formatHistoryDate(h, cal, history)}</span>
+            </button>
+          ))}
+        </div>
       )}
       <div className="flex flex-col gap-2">
         {here.length === 0 && <p className="text-xs text-muted-foreground">Nothing noted on this day.</p>}
@@ -411,143 +482,28 @@ function DayPanel({ cal, day, today, minuteOfDay }: { cal: CalendarConfig; day: 
   )
 }
 
-function CalendarSettings({ cal, minutes }: { cal: CalendarConfig; minutes: number }) {
-  const todayWeekday = dayToDate(cal, Math.floor(minutes / MINUTES_PER_DAY)).weekday
-  const patch = (p: Partial<CalendarConfig>) => setCalendar({ ...cal, ...p, preset: p.preset ?? 'custom' })
-  const [weekdays, setWeekdays] = useState(cal.weekdays.join(', '))
-
+/** Whether the campaign follows the world calendar or keeps its own. */
+function CalendarScope() {
+  const campaign = useActiveCampaign()
+  const others = useWorld((s) => (s.session?.campaigns ?? []).filter((c) => c.id !== campaign?.id && !c.ownCalendar).length)
+  const updateCampaign = useWorld((s) => s.updateCampaign)
+  if (!campaign) return null
   return (
-    <section className="flex flex-col gap-4 rounded-xl border border-border bg-card/60 p-4" data-testid="calendar-settings">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="cal-preset">Preset</Label>
-          <NativeSelect
-            id="cal-preset"
-            className="h-8 w-56"
-            value={cal.preset}
-            onChange={(e) => {
-              const id = e.target.value as keyof typeof CALENDAR_PRESETS
-              if (id === 'custom') {
-                patch({ preset: 'custom' })
-                return
-              }
-              // The clock keeps its minute count, so the date reads differently afterwards: set it if needed.
-              const next = CALENDAR_PRESETS[id]()
-              setCalendar(next)
-              setWeekdays(next.weekdays.join(', '))
-            }}
-          >
-            <option value="harptos">Calendar of Harptos (Forgotten Realms)</option>
-            <option value="gregorian">Gregorian (real world)</option>
-            <option value="custom">Custom</option>
-          </NativeSelect>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="cal-name">Name</Label>
-          <Input id="cal-name" className="h-8 w-48" value={cal.name} onChange={(e) => patch({ name: e.target.value })} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="cal-suffix">Year suffix</Label>
-          <Input id="cal-suffix" className="h-8 w-20" value={cal.yearSuffix} onChange={(e) => patch({ yearSuffix: e.target.value })} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="cal-leap">Leap years</Label>
-          <NativeSelect id="cal-leap" className="h-8 w-40" value={cal.leapRule} onChange={(e) => patch({ leapRule: e.target.value as CalendarConfig['leapRule'] })}>
-            {LEAP_RULES.map((r) => (
-              <option key={r} value={r}>
-                {r === 'none' ? 'None' : r === 'every4' ? 'Every 4 years' : 'Gregorian rule'}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="flex items-center gap-2 pb-1.5">
-          <Switch
-            id="cal-week"
-            checked={cal.weekMode === 'perMonth'}
-            onCheckedChange={(v) => patch({ weekMode: v ? 'perMonth' : 'continuous' })}
-          />
-          <Label htmlFor="cal-week">Each month starts a new week</Label>
-        </div>
-      </div>
-      {cal.weekMode === 'continuous' && cal.weekdays.length > 0 && todayWeekday !== null && (
-        <div className="flex items-end gap-2">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="cal-today-weekday">Today is a</Label>
-            <NativeSelect
-              id="cal-today-weekday"
-              className="h-8 w-44"
-              value={todayWeekday}
-              onChange={(e) => setCalendar(withWeekdayAt(cal, minutes, Number(e.target.value)))}
-            >
-              {cal.weekdays.map((w, i) => (
-                <option key={i} value={i}>
-                  {w}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
-          <span className="pb-2 text-xs text-muted-foreground">Shifts the weeks so today falls on that day.</span>
-        </div>
-      )}
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="cal-weekdays">Weekdays (comma-separated)</Label>
-        <Input
-          id="cal-weekdays"
-          value={weekdays}
-          onChange={(e) => setWeekdays(e.target.value)}
-          onBlur={() => patch({ weekdays: weekdays.split(',').map((w) => w.trim()).filter(Boolean) })}
-        />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label>Months</Label>
-        <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-          {cal.months.map((m, i) => (
-            <div key={i} className="flex items-center gap-1">
-              <Input
-                aria-label={`Month ${i + 1} name`}
-                className="h-8 flex-1"
-                value={m.name}
-                onChange={(e) => patch({ months: cal.months.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
-              />
-              <Input
-                aria-label={`Month ${i + 1} days`}
-                type="number"
-                min={0}
-                max={400}
-                className="h-8 w-16"
-                value={m.days}
-                onChange={(e) =>
-                  patch({ months: cal.months.map((x, j) => (j === i ? { ...x, days: Math.max(0, Math.min(400, Math.floor(Number(e.target.value) || 0))) } : x)) })
-                }
-              />
-              <Button
-                size="icon-sm"
-                variant={m.intercalary ? 'secondary' : 'ghost'}
-                title="Festival day outside the weeks"
-                aria-label="Festival"
-                onClick={() => patch({ months: cal.months.map((x, j) => (j === i ? { ...x, intercalary: !x.intercalary } : x)) })}
-              >
-                <Sun />
-              </Button>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Remove month"
-                disabled={cal.months.length <= 1}
-                onClick={() => patch({ months: cal.months.filter((_, j) => j !== i) })}
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-        </div>
-        <Button size="sm" variant="ghost" className="self-start" onClick={() => patch({ months: [...cal.months, { name: `Month ${cal.months.length + 1}`, days: 30 }] })}>
-          <Plus /> Add month
-        </Button>
-        <p className="text-xs text-muted-foreground">
-          Changing months or leap years re-reads the current time with the new calendar; check the date afterwards.
-        </p>
-      </div>
+    <section className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/60 px-4 py-3 text-sm" data-testid="calendar-own">
+      <Switch
+        id="cal-own"
+        checked={campaign.ownCalendar}
+        disabled={blockedInPast()}
+        onCheckedChange={(own) => void updateCampaign(campaign.id, { ownCalendar: own })}
+      />
+      <Label htmlFor="cal-own">This campaign keeps its own calendar</Label>
+      <span className="flex-1 text-xs text-muted-foreground">
+        {campaign.ownCalendar
+          ? 'Changes here stay in this campaign. Switch off to go back to the world calendar.'
+          : others > 0
+            ? `This is the world calendar: changes here change it for ${others} other campaign${others === 1 ? '' : 's'} too. Renaming today stays in this campaign.`
+            : 'This is the world calendar: changes here change it for the world and every campaign that follows it. Renaming today stays in this campaign.'}
+      </span>
     </section>
   )
 }

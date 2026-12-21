@@ -1,12 +1,13 @@
 import { ArrowLeft, ArrowRightLeft, ArchiveRestore, Copy, Download, FolderOpen, Globe2, MoreHorizontal, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type { CampaignInfo } from '@shared/domain'
+import { GAME_RULES, GAME_RULES_META, type CampaignInfo, type GameRules } from '@shared/domain'
+import { NAV_ITEMS } from '../components/layout/NavRail'
 import { WorldBackupsDialog } from '../components/backups/WorldBackups'
 import { CopyToWorldDialog, DuplicateCampaignDialog, ExportCampaignDialog } from '../components/saves/CampaignFileDialogs'
 import { Button } from '../components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
-import { Input, Label, Textarea } from '../components/ui/input'
+import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
 import { createDebouncedSaver } from '../lib/debounce'
 import { useCampaignFiles } from '../stores/campaignFiles'
 import { useWorldBackups } from '../stores/worldBackups'
@@ -82,6 +83,48 @@ function CampaignDialog({
   )
 }
 
+/** Working on the world without a campaign: its pages, its calendar and its default game rules. */
+function WorldSection() {
+  const world = useWorld((s) => s.session!.world)
+  const { enterWorld, updateWorld } = useWorld()
+  const pages = NAV_ITEMS.filter((n) => n.group === 'world')
+  return (
+    <section className="flex flex-col gap-3 rounded-2xl border border-border bg-card/60 p-5" data-testid="hub-world">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h2 className="text-sm font-semibold">Build the world</h2>
+          <p className="text-xs text-muted-foreground">Maps, wiki, NPCs, history, homebrew and rules belong to the world: every campaign in it shares them. No campaign needs to be open.</p>
+        </div>
+        <Button size="sm" onClick={() => void enterWorld('wiki')} data-testid="enter-world">
+          <Globe2 /> Work on the world
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {pages.map((n) => (
+          <Button key={n.id} size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void enterWorld(n.id)}>
+            <n.icon /> {n.label}
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-4 border-t border-border pt-3 text-xs">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="world-rules">Default game rules</Label>
+          <NativeSelect id="world-rules" className="h-8 w-48" value={world.rules} onChange={(e) => void updateWorld({ rules: e.target.value as GameRules })}>
+            {GAME_RULES.map((r) => (
+              <option key={r} value={r}>
+                {GAME_RULES_META[r].label}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        <p className="max-w-md pb-1.5 text-muted-foreground">
+          New campaigns start with these rules, and the World pages use them when no campaign is open. World calendar: <span className="text-foreground">{world.calendar.name}</span> (set it on World History).
+        </p>
+      </div>
+    </section>
+  )
+}
+
 export function WorldHubPage() {
   const session = useWorld((s) => s.session)!
   const { updateWorld, createCampaign, openCampaign, updateCampaign, deleteCampaign, closeWorld } = useWorld()
@@ -150,6 +193,8 @@ export function WorldHubPage() {
             />
           </div>
         </header>
+
+        <WorldSection />
 
         <section className="flex flex-col gap-3">
           <div className="flex items-center">

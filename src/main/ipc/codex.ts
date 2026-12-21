@@ -28,6 +28,10 @@ export function registerCodexIpc(ctx: MainContext): void {
     if (removed?.portraitPath) deleteAssetFile(worlds.requireDir(), removed.portraitPath)
   })
 
+  handle('history:list', () => repo.listHistory(connection.db))
+  handle('history:create', (_e, input) => repo.createHistoryEvent(connection.db, input))
+  handle('history:update', (_e, id, patch) => repo.updateHistoryEvent(connection.db, id, patch))
+  handle('history:delete', (_e, id) => repo.deleteHistoryEvent(connection.db, id))
   handle('quests:list', () => repo.listQuests(connection.db, requireCampaign()))
   handle('quests:create', (_e, input) => repo.createQuest(connection.db, requireCampaign(), input))
   handle('quests:update', (_e, id, patch) => repo.updateQuest(connection.db, id, patch))

@@ -4,15 +4,15 @@ import type { SrdMonster } from '@shared/statblock'
 import { matchesQuery } from '../../lib/entities'
 import { cn } from '../../lib/utils'
 import { monsterSrdForRules, SRD_EDITIONS, useSrd, type SrdEdition } from '../../stores/srdStore'
-import { useActiveCampaign } from '../../stores/worldStore'
+import { useGameRules } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 
 /** Popover to pick an SRD monster (used to give an NPC combat stats). */
 export function SrdPicker({ onPick, label = 'Copy stats from SRD…' }: { onPick(m: SrdMonster, edition: SrdEdition): void; label?: string }) {
   const [open, setOpen] = useState(false)
-  // The campaign's SRD first: 5.2 for 5.5e, 5.1 for 5e, 3.5 for 3.5e.
-  const rules = useActiveCampaign()?.rules
+  // The campaign's (or the world's default) SRD first: 5.2 for 5.5e, 5.1 for 5e, 3.5 for 3.5e.
+  const rules = useGameRules()
   const [edition, setEdition] = useState<SrdEdition>(monsterSrdForRules(rules))
   const [query, setQuery] = useState('')
   const list = useSrd((s) => s.monsters[edition])

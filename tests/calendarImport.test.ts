@@ -490,11 +490,19 @@ describe('importing a calendar into a campaign', () => {
       format: 'realmforge',
       version: 1,
       calendar: { calendar: velmoran(), today: { year: 1024, monthIndex: 1, day: 5, minuteOfDay: null } },
-      events: [{ title: 'Founding Day', month: 'Seedmoon', day: 12, yearly: true }]
+      events: [
+        { title: 'Founding Day', month: 'Seedmoon', day: 12, yearly: true },
+        { title: 'Harbour fair', month: 'Seedmoon', day: 20 }
+      ]
     })
     const result = applyBundle(w.db, w.dir, campaignId, bundle)
     expect(result.counts.calendar).toBe(1)
+    // The world calendar's yearly events are the world's holidays; the others are the campaign's.
     expect(result.counts.events).toBe(1)
+    expect(result.counts.history).toBe(1)
+    expect(repo.listHistory(w.db)).toMatchObject([{ kind: 'holiday', title: 'Founding Day', month: 3, day: 12 }])
+    expect(normalizeCalendar(repo.getWorldRow(w.db)!.calendar).name).toBe('Velmoran Reckoning')
+    expect(result.worldCalendar?.name).toBe('Velmoran Reckoning')
 
     const after = repo.getCampaign(w.db, campaignId)!
     expect(after.gameTime).toBe(clock)
@@ -503,17 +511,44 @@ describe('importing a calendar into a campaign', () => {
     expect(minutesToDate(cal, clock)).toMatchObject({ year: 1024, monthIndex: 1, day: 5, minuteOfDay: clock % MINUTES_PER_DAY })
 
     const events = repo.listCalendarEvents(w.db, campaignId)
-    const founding = events.find((e) => e.title === 'Founding Day')!
-    expect(dayToDate(cal, founding.day)).toMatchObject({ monthIndex: 3, day: 12 })
+    const fair = events.find((e) => e.title === 'Harbour fair')!
+    expect(dayToDate(cal, fair.day)).toMatchObject({ year: 1024, monthIndex: 3, day: 20 })
     // An event that was two days ahead is still two days ahead.
     expect(events.find((e) => e.id === existing.id)!.day - Math.floor(clock / MINUTES_PER_DAY)).toBe(2)
   })
 
-  it('skips the calendar on the World Hub with a warning', () => {
+  it('sets the world calendar on the World Hub, and skips a campaign calendar there with a warning', () => {
     const w = makeWorld('Velmora')
-    const { bundle } = normalizeBundle({ format: 'realmforge', version: 1, calendar: { calendar: velmoran() } })
+    const { bundle } = normalizeBundle({ format: 'realmforge', version: 1, calendar: { calendar: velmoran(), today: { year: 1024, monthIndex: 0, day: 1, minuteOfDay: null } } })
     const result = applyBundle(w.db, w.dir, null, bundle)
-    expect(result.counts.calendar).toBe(0)
-    expect(result.warnings.join(' ')).toMatch(/open a campaign/)
+    expect(result.counts.calendar).toBe(1)
+    const world = normalizeCalendar(repo.getWorldRow(w.db)!.calendar)
+    expect(world.name).toBe('Velmoran Reckoning')
+    // New campaigns start on the file's today and follow the world calendar.
+    const c = repo.createCampaign(w.db, { name: 'Later' })
+    expect(c.ownCalendar).toBe(false)
+    expect(minutesToDate(c.calendar, c.calendar.start)).toMatchObject({ year: 1024, monthIndex: 0, day: 1 })
+
+    const own = normalizeBundle({ format: 'realmforge', version: 1, calendar: { calendar: { ...velmoran(), name: 'Other' }, scope: 'campaign' } }).bundle
+    const skipped = applyBundle(w.db, w.dir, null, own)
+    expect(skipped.counts.calendar).toBe(0)
+    expect(skipped.warnings.join(' ')).toMatch(/open one first/)
+    expect(normalizeCalendar(repo.getWorldRow(w.db)!.calendar).name).toBe('Velmoran Reckoning')
+  })
+
+  it('keeps a campaign-only calendar off the world and the other campaigns', () => {
+    const w = makeWorld('Velmora')
+    const a = repo.createCampaign(w.db, { name: 'A' }).id
+    const b = repo.createCampaign(w.db, { name: 'B' }).id
+    const { bundle } = normalizeBundle({ format: 'realmforge', version: 1, calendar: { calendar: velmoran(), scope: 'campaign' }, events: [{ title: 'Founding Day', month: 'Seedmoon', day: 12, yearly: true }] })
+    const result = applyBundle(w.db, w.dir, a, bundle)
+    expect(result.counts.calendar).toBe(1)
+    expect(result.worldCalendar).toBeUndefined()
+    expect(repo.getCampaign(w.db, a)).toMatchObject({ ownCalendar: true, calendar: { name: 'Velmoran Reckoning' } })
+    expect(repo.getCampaign(w.db, b)).toMatchObject({ ownCalendar: false, calendar: { preset: 'harptos' } })
+    expect(repo.getWorldRow(w.db)!.calendar).toBeNull()
+    // Its yearly events stay the campaign's.
+    expect(result.counts.events).toBe(1)
+    expect(repo.listHistory(w.db)).toEqual([])
   })
 })

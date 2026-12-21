@@ -1,4 +1,4 @@
-import { Link2, MapPin } from 'lucide-react'
+import { Hourglass, Link2, MapPin } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { PinLocation } from '@shared/domain'
 import type { EntityRef } from '@shared/richtext'
@@ -33,7 +33,10 @@ export function Backlinks({ entity, refreshKey }: { entity: EntityRef; refreshKe
     }
   }, [entity.kind, entity.id, refreshKey])
 
-  const linked = refs.map((r) => findEntity(entities, r)).filter((e) => e !== undefined)
+  const all = refs.map((r) => findEntity(entities, r)).filter((e) => e !== undefined)
+  // World History that mentions this entry gets its own list, with the dates.
+  const history = entity.kind === 'history' ? [] : all.filter((e) => e.kind === 'history')
+  const linked = all.filter((e) => !history.includes(e))
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
@@ -86,6 +89,27 @@ export function Backlinks({ entity, refreshKey }: { entity: EntityRef; refreshKe
           </ul>
         )}
       </section>
+      {history.length > 0 && (
+        <section className="sm:col-span-2" data-testid="in-world-history">
+          <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <Hourglass className="size-3.5" /> In world history
+          </h3>
+          <ul className="flex flex-col gap-0.5">
+            {history.map((e) => (
+              <li key={e.id}>
+                <button
+                  onClick={() => openEntity(e)}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
+                >
+                  <e.icon className="size-3.5 shrink-0" style={{ color: e.color }} />
+                  <span className="min-w-0 flex-1 truncate">{e.title}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{e.subtitle}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }

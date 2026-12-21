@@ -3,6 +3,7 @@ import { PIN_CATEGORIES } from '@shared/domain'
 import { PIN_META } from '../../lib/pins'
 import { cn } from '../../lib/utils'
 import { useMaps, type MapTool } from '../../stores/mapStore'
+import { useActiveCampaign } from '../../stores/worldStore'
 import { Tooltip } from '../ui/tooltip'
 
 function ToolButton({
@@ -43,6 +44,9 @@ function ToolButton({
   )
 }
 
+/** Map tools that work on a campaign's state (hidden while working on the world alone). */
+export const CAMPAIGN_TOOLS: MapTool[] = ['fog', 'party', 'tracker']
+
 export function MapToolbar({
   hasVtt,
   gridOpen,
@@ -57,7 +61,8 @@ export function MapToolbar({
   onZoom(factor: number): void
 }) {
   const { tool, setTool, newPinCategory, setNewPinCategory, showWalls, toggleWalls } = useMaps()
-  const tools: { id: MapTool; icon: LucideIcon; label: string; shortcut: string }[] = [
+  const inCampaign = !!useActiveCampaign()
+  const all: { id: MapTool; icon: LucideIcon; label: string; shortcut: string }[] = [
     { id: 'select', icon: Hand, label: 'Select / Pan', shortcut: 'V' },
     { id: 'pin', icon: MapPinPlus, label: 'Drop Pin', shortcut: 'P' },
     { id: 'zone', icon: Hexagon, label: 'Draw Encounter Zone', shortcut: 'Z' },
@@ -67,6 +72,8 @@ export function MapToolbar({
     { id: 'ruler', icon: Ruler, label: 'Distance Ruler', shortcut: 'R' },
     { id: 'calibrate', icon: Scaling, label: 'Calibrate Scale', shortcut: 'C' }
   ]
+  // Fog, the party token and NPC tokens belong to a campaign.
+  const tools = inCampaign ? all : all.filter((t) => !CAMPAIGN_TOOLS.includes(t.id))
 
   return (
     <div className="absolute left-3 top-3 z-20 flex flex-col gap-1 rounded-xl border border-border bg-card/90 p-1 shadow-xl backdrop-blur">

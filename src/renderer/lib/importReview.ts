@@ -14,6 +14,7 @@ import {
   type BundleEncounter,
   type BundleEvent,
   type BundleHandout,
+  type BundleHistoryEntry,
   type BundleHouseRule,
   type BundleCreature,
   type BundleMap,
@@ -51,7 +52,8 @@ export const REVIEW_KINDS = [
   'reaction',
   'houseRule',
   'overlay',
-  'calendar'
+  'calendar',
+  'history'
 ] as const
 export type ReviewKind = (typeof REVIEW_KINDS)[number]
 
@@ -79,11 +81,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   reaction: 'Lore reaction',
   houseRule: 'House rule',
   overlay: 'Species adjustment',
-  calendar: 'Calendar'
+  calendar: 'Calendar',
+  history: 'World History'
 }
 
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
-const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay', 'calendar']
+const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay', 'calendar', 'history']
 
 const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 
@@ -143,8 +146,10 @@ export interface ReviewItem {
     houseRule?: BundleHouseRule
     /** A species adjustment overlay: the row's name is its name, its text the lore summary. */
     overlay?: SpeciesOverlayDefinition
-    /** The campaign's new calendar: the row's name is the calendar's name. */
+    /** The new calendar (the world's or the campaign's): the row's name is the calendar's name. */
     calendar?: BundleCalendar
+    /** A World History event, era or holiday: the row's name is its title, its text what happened. */
+    history?: BundleHistoryEntry
   }
 }
 
@@ -161,8 +166,10 @@ export interface ExistingNames {
   houseRule?: { kind: HouseRuleKind; title: string }[]
   /** The world's overlays by id (→ name), so an import can say which one it replaces. */
   overlay?: Map<string, string>
-  /** The open campaign's calendar name, which an imported calendar replaces. */
+  /** The calendar name an imported calendar replaces (the world's, or the open campaign's own). */
   calendar?: string
+  /** World History entries already in the world, as `kind|title` (lower case). */
+  history?: Set<string>
 }
 
 /** Kinds whose rules are combined in play: an imported one is added unless a rule has the same title. */
@@ -203,7 +210,8 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
       const updates = existing.overlay?.get(o.id)
       return { ...row('overlay', o.name, o.loreSummary, false, { overlay: o }), ...(updates ? { updates } : {}) }
     }),
-    ...(bundle.calendar ? [{ ...row('calendar', bundle.calendar.calendar.name, '', false, { calendar: bundle.calendar }), ...(existing.calendar ? { updates: existing.calendar } : {}) }] : [])
+    ...(bundle.calendar ? [{ ...row('calendar', bundle.calendar.calendar.name, '', false, { calendar: bundle.calendar }), ...(existing.calendar ? { updates: existing.calendar } : {}) }] : []),
+    ...(bundle.history ?? []).map((h) => row('history', h.title, h.content, !!existing.history?.has(`${h.kind}|${norm(h.title)}`), { history: h }))
   ]
 }
 
@@ -231,7 +239,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
   for (const it of items) {
     if (!it.include || !it.name.trim()) continue
     const title = it.name.trim()
-    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay, calendar } = it.source
+    const { wiki, creature, quest, table, map, character, encounter, event, handout, reaction, houseRule, overlay, calendar, history } = it.source
     switch (it.kind) {
       case 'location':
       case 'faction':
@@ -313,9 +321,24 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'calendar':
         if (calendar) out.calendar = { ...calendar, calendar: { ...calendar.calendar, name: title } }
         break
+      case 'history':
+        if (history) out.history.push({ ...history, title, content: it.text })
+        break
     }
   }
   return out
+}
+
+/** "Era · 1201–1240", "Event · 15 Seedmoon 1024", "Holiday · every year, 1 Frostmoon", "Event · during the Age of Ash". */
+export function historyDateText(h: BundleHistoryEntry): string {
+  const kind = h.kind === 'era' ? 'Era' : h.kind === 'holiday' ? 'Holiday' : 'Event'
+  const span = (from: number | null, to: number | null) => (from === null ? '' : to !== null && to !== from ? `${from}–${to}` : String(from))
+  if (h.kind === 'holiday') return `${kind} · every year, ${[h.day, h.month].filter(Boolean).join(' ') || 'date not set'}`
+  if (h.kind === 'era') return `${kind} · ${h.year === null ? 'undated' : h.endYear === null ? `${h.year} onward` : span(h.year, h.endYear)}`
+  if (h.precision === 'era' || h.year === null) return `${kind} · ${h.era ? `during ${h.era}` : 'date unknown'}`
+  if (h.precision === 'year') return `${kind} · ${span(h.year, h.endYear)}`
+  if (h.precision === 'month') return `${kind} · ${[h.month, h.year].filter(Boolean).join(' ')}`
+  return `${kind} · ${[h.day, h.month, h.year].filter((x) => x !== null && x !== '').join(' ')}`
 }
 
 /** One-line summary of a row for the review list. */
@@ -356,6 +379,7 @@ export function reviewSummary(it: ReviewItem): string {
     const month = today ? cal.months[today.monthIndex] : undefined
     return [calendarSummary(cal), today && month && `today: ${today.day} ${month.name} ${formatYear(cal, today.year)}`].filter(Boolean).join(' · ')
   }
+  if (it.kind === 'history' && it.source.history) return historyDateText(it.source.history)
   if (it.kind === 'handout' && handout) return `${handout.kind === 'image' ? 'Image' : 'Text'} handout${handout.campaignOnly ? ' · this campaign' : ''}`
   if (it.kind === 'shop' && wiki?.inventory.length) return `${wiki.inventory.length} items for sale`
   if (it.kind === 'item' && wiki?.fields.rarity) return [wiki.fields.itemType, wiki.fields.rarity].filter(Boolean).join(', ')

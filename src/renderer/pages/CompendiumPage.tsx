@@ -13,7 +13,7 @@ import { filterItems, filterSpells, groupByLevel, spellClasses, variesInRarity }
 import { cn } from '../lib/utils'
 import { EMPTY_FILTERS, findCompendium, itemRef, spellRef, useCompendium } from '../stores/compendiumStore'
 import { ITEM_COLOR, SPELL_COLOR } from '../stores/entityIndex'
-import { useWorld } from '../stores/worldStore'
+import { useGameRules, useWorld } from '../stores/worldStore'
 
 const EDITION_LABEL: Record<SrdEdition, string> = { '5.2': 'SRD 5.2 (2024)', '5.1': 'SRD 5.1 (2014)', '3.5': 'SRD 3.5 (3.5e)' }
 
@@ -54,7 +54,7 @@ function Toggle({ on, onClick, children, title }: { on: boolean; onClick(): void
 /** SRD spells and magic items: searchable, filterable and linkable (`[[Fireball]]`). */
 export function CompendiumPage() {
   const { tab, setTab, edition: chosen, setEdition, selected, select, setFilters, data, load } = useCompendium()
-  const campaignEdition = useWorld((s) => editionForRules(s.session?.campaigns.find((c) => c.id === s.session?.activeCampaignId)?.rules))
+  const campaignEdition = editionForRules(useGameRules())
   const edition = chosen ?? campaignEdition
   const compendium = data[edition]
 

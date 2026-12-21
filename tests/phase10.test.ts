@@ -351,7 +351,7 @@ describe('migration 0010', () => {
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO quests (id, campaign_id, title, stages) VALUES ('q', 'c', 'Old quest', '[]')`).run()
     old.prepare(`INSERT INTO handouts (id, world_id, title) VALUES ('h', 'w', 'Old handout')`).run()
-    expect(runMigrations(old, all)).toEqual(['0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering'])
+    expect(runMigrations(old, all)).toEqual(['0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar'])
     expect(old.prepare(`SELECT player_visible FROM quests`).get()).toEqual({ player_visible: 0 })
     expect(old.prepare(`SELECT entity_kind, entity_id FROM handouts`).get()).toEqual({ entity_kind: null, entity_id: null })
     const db = drizzle(old, { schema })

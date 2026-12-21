@@ -146,6 +146,12 @@ const api: RealmForgeApi = {
     exportPack: (id) => invoke('overlays:exportPack', id),
     saveSchema: () => invoke('overlays:saveSchema')
   },
+  history: {
+    list: () => invoke('history:list'),
+    create: (input) => invoke('history:create', input),
+    update: (id, patch) => invoke('history:update', id, patch),
+    delete: (id) => invoke('history:delete', id)
+  },
   calendarEvents: {
     list: () => invoke('calendarEvents:list'),
     create: (input) => invoke('calendarEvents:create', input),

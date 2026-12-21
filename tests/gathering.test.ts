@@ -539,7 +539,7 @@ describe('migration 0016', () => {
       `INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Valdorn', 'image', 'maps/m.png', 10, 10)`
     ).run()
     old.prepare(`INSERT INTO map_zones (id, map_id, name, points) VALUES ('z', 'm', 'Thornwild', '[0,0,1,0,1,1]')`).run()
-    expect(runMigrations(old, all)).toEqual(['0016_phase18_gathering'])
+    expect(runMigrations(old, all)).toEqual(['0016_phase18_gathering', '0017_phase19_world_calendar'])
     const db = drizzle(old, { schema })
     expect(repo.listZones(db, 'm', 'c')[0]!.resources).toEqual([])
     expect(repo.listGatheringFinds(db, 'c')).toEqual([])

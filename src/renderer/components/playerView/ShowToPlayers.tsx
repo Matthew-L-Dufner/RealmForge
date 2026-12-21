@@ -2,17 +2,24 @@ import { MonitorPlay } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { cn } from '../../lib/utils'
 import { useHandouts, useKnowledge } from '../../stores/codexStores'
-import { findKnowledge, presentHandout, showEntityToPlayers, type HandoutDraft, type KnowledgeTarget } from '../../stores/knowledgeActions'
+import { findKnowledge, presentHandout, showEntityToPlayers, type HandoutDraft, type HandoutTarget } from '../../stores/knowledgeActions'
+import { useActiveCampaign } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Input, Label, Textarea } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 
 /**
- * "Show to players" on a wiki page or NPC: makes a handout from it (title, the text selected on
- * the page or the party's note, optionally the portrait or an image) and shows it on the Player
- * View. Handouts made earlier from the same entry can be shown again from here.
+ * "Show to players" on a wiki page, NPC or World History entry: makes a handout from it (title,
+ * the text selected on the page or the party's note, optionally the portrait or an image) and
+ * shows it on the Player View. Handouts made earlier from the same entry can be shown again from
+ * here. Needs an open campaign (the Player View is the campaign's).
  */
-export function ShowToPlayers({ target, title, portraitPath = null }: { target: KnowledgeTarget; title: string; portraitPath?: string | null }) {
+export function ShowToPlayers(props: { target: HandoutTarget; title: string; portraitPath?: string | null; defaultText?: string }) {
+  const campaign = useActiveCampaign()
+  return campaign ? <ShowToPlayersButton {...props} /> : null
+}
+
+function ShowToPlayersButton({ target, title, portraitPath = null, defaultText = '' }: { target: HandoutTarget; title: string; portraitPath?: string | null; defaultText?: string }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState<HandoutDraft>({ title, text: '', image: 'none' })
@@ -23,7 +30,7 @@ export function ShowToPlayers({ target, title, portraitPath = null }: { target: 
   const onOpenChange = (next: boolean) => {
     if (next) {
       const note = findKnowledge(useKnowledge.getState().items, target)?.note ?? ''
-      setDraft({ title, text: selection.current || note, image: portraitPath ? 'portrait' : 'none' })
+      setDraft({ title, text: selection.current || note || defaultText, image: portraitPath ? 'portrait' : 'none' })
     }
     setOpen(next)
   }

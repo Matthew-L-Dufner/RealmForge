@@ -9,7 +9,7 @@ import { useCreatures } from '../../stores/codexStores'
 import { openEntity, openEntityPage } from '../../stores/entityIndex'
 import { SRD_EDITIONS } from '../../stores/srdStore'
 import { useUi } from '../../stores/uiStore'
-import { useActiveCampaign } from '../../stores/worldStore'
+import { useGameRules } from '../../stores/worldStore'
 import { Backlinks } from '../codex/Backlinks'
 import { DeleteButton, Field, TagInput, TitleInput } from '../codex/common'
 import { RichEditor } from '../editor/RichEditor'
@@ -46,7 +46,7 @@ export function CreatureEditor({ creature, compact = false }: { creature: Creatu
   const select = useCreatures((s) => s.select)
   const [tab, setTab] = useState<Tab>(creature.kind === 'monster' ? 'stats' : 'profile')
   const [editingStats, setEditingStats] = useState(false)
-  const rules = useActiveCampaign()?.rules
+  const rules = useGameRules()
   const set = (patch: CreaturePatch) => update(creature.id, patch)
   const setRp = (patch: Partial<Roleplay>) => set({ roleplay: { ...creature.roleplay, ...patch } })
   const meta = CREATURE_META[creature.kind]

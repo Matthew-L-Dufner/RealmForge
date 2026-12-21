@@ -92,11 +92,13 @@ import type {
   PinRecord,
   RecentWorld,
   WorldInfo,
+  WorldPatch,
   WorldSession,
   ZoneCreate,
   ZonePatch,
   ZoneRecord
 } from '../shared/domain'
+import type { HistoryEventCreate, HistoryEventPatch, HistoryEventRecord } from '../shared/history'
 
 export interface CampaignExportOptions {
   /** Include every map, page, NPC and table in the world, not only what the campaign uses. */
@@ -159,7 +161,7 @@ export interface IpcContract {
   'world:defaultParentDir': () => string
   'world:close': () => void
   'world:session': () => WorldSession | null
-  'world:update': (patch: { name?: string; description?: string }) => WorldInfo
+  'world:update': (patch: WorldPatch) => WorldInfo
   'world:recent': () => RecentWorld[]
   'world:removeRecent': (dir: string) => RecentWorld[]
   'world:revealFolder': () => void
@@ -297,6 +299,10 @@ export interface IpcContract {
   'sessionLog:update': (id: string, patch: SessionLogPatch) => SessionLogRecord
   'sessionLog:delete': (id: string) => void
 
+  'history:list': () => HistoryEventRecord[]
+  'history:create': (input: HistoryEventCreate) => HistoryEventRecord
+  'history:update': (id: string, patch: HistoryEventPatch) => HistoryEventRecord
+  'history:delete': (id: string) => void
   'wiki:list': () => WikiPageRecord[]
   'wiki:create': (input: WikiPageCreate) => WikiPageRecord
   'wiki:update': (id: string, patch: WikiPagePatch) => WikiPageRecord
@@ -561,6 +567,7 @@ export interface RealmForgeApi {
     saveSchema(): Promise<string | null>
   }
   calendarEvents: Crud<CalendarEventRecord, CalendarEventCreate, CalendarEventPatch>
+  history: Crud<HistoryEventRecord, HistoryEventCreate, HistoryEventPatch>
   sessions: Crud<SessionRecord, SessionCreate, SessionPatch>
   sessionLog: {
     list(sessionId: string): Promise<SessionLogRecord[]>

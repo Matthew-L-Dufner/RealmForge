@@ -6,7 +6,7 @@ import oglText from '../data/OGL-1.0a.txt?raw'
 import { WorldBackups } from '../components/backups/WorldBackups'
 import { Button } from '../components/ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
-import { GAME_RULES, GAME_RULES_META, rulesEdition, type GameRules } from '@shared/domain'
+import { GAME_RULES, GAME_RULES_META, rulesEdition, type CampaignInfo, type GameRules } from '@shared/domain'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { useImport } from '../stores/importStore'
@@ -159,56 +159,63 @@ function ImportSettings() {
   )
 }
 
+function CampaignSettings({ campaign }: { campaign: CampaignInfo }) {
+  const updateCampaign = useWorld((s) => s.updateCampaign)
+  const saveCampaign = useMemo(() => (patch: Patch) => updateCampaign(campaign.id, patch), [updateCampaign, campaign.id])
+  return (
+    <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
+      <h2 className="flex items-center gap-2 text-sm font-semibold">
+        <Swords className="size-4 text-primary" /> Campaign
+      </h2>
+      <NameDescription
+        key={campaign.id}
+        idPrefix="c"
+        name={campaign.name}
+        description={campaign.description}
+        onSave={saveCampaign}
+        placeholder="Party, hooks, session zero notes…"
+      />
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="c-rules">Game rules</Label>
+        <NativeSelect
+          id="c-rules"
+          value={campaign.rules}
+          onChange={(e) => {
+            const rules = e.target.value as GameRules
+            void updateCampaign(campaign.id, { rules })
+            useUi.getState().setRulesEdition(rulesEdition(rules))
+          }}
+          className="w-56"
+        >
+          {GAME_RULES.map((r) => (
+            <option key={r} value={r}>
+              {GAME_RULES_META[r].label}
+            </option>
+          ))}
+        </NativeSelect>
+        <p className="text-[11px] text-muted-foreground">
+          {GAME_RULES_META[campaign.rules].hint} Sets the difficulty rules of new encounters, the quick reference’s
+          edition, the SRD edition of the Compendium and the spell slot rules for characters (3.5e: spells per day are set by hand).
+        </p>
+      </div>
+    </section>
+  )
+}
+
 export function SettingsPage() {
   const world = useWorld((s) => s.session!.world)
-  const campaign = useActiveCampaign()!
-  const { updateWorld, updateCampaign, leaveCampaign, closeWorld } = useWorld()
+  const campaign = useActiveCampaign()
+  const { updateWorld, leaveCampaign, exitWorld, closeWorld } = useWorld()
   const backupBusy = useWorldBackups((s) => s.busy)
-  const saveCampaign = useMemo(() => (patch: Patch) => updateCampaign(campaign.id, patch), [updateCampaign, campaign.id])
 
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-2xl flex-col gap-6 p-8">
         <h1 className="font-display text-2xl font-semibold">Settings</h1>
 
-        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Swords className="size-4 text-primary" /> Campaign
-          </h2>
-          <NameDescription
-            key={campaign.id}
-            idPrefix="c"
-            name={campaign.name}
-            description={campaign.description}
-            onSave={saveCampaign}
-            placeholder="Party, hooks, session zero notes…"
-          />
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="c-rules">Game rules</Label>
-            <NativeSelect
-              id="c-rules"
-              value={campaign.rules}
-              onChange={(e) => {
-                const rules = e.target.value as GameRules
-                void updateCampaign(campaign.id, { rules })
-                useUi.getState().setRulesEdition(rulesEdition(rules))
-              }}
-              className="w-56"
-            >
-              {GAME_RULES.map((r) => (
-                <option key={r} value={r}>
-                  {GAME_RULES_META[r].label}
-                </option>
-              ))}
-            </NativeSelect>
-            <p className="text-[11px] text-muted-foreground">
-              {GAME_RULES_META[campaign.rules].hint} Sets the difficulty rules of new encounters, the quick reference’s
-              edition, the SRD edition of the Compendium and the spell slot rules for characters (3.5e: spells per day are set by hand).
-            </p>
-          </div>
-        </section>
+        {campaign && <CampaignSettings campaign={campaign} />}
 
-        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
+        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5" data-testid="settings-world">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <Globe2 className="size-4 text-primary" /> World
           </h2>
@@ -220,6 +227,29 @@ export function SettingsPage() {
             onSave={updateWorld}
             placeholder="Setting, tone, themes…"
           />
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="w-rules">Default game rules</Label>
+            <NativeSelect
+              id="w-rules"
+              value={world.rules}
+              onChange={(e) => {
+                const rules = e.target.value as GameRules
+                void updateWorld({ rules })
+                if (!campaign) useUi.getState().setRulesEdition(rulesEdition(rules))
+              }}
+              className="w-56"
+            >
+              {GAME_RULES.map((r) => (
+                <option key={r} value={r}>
+                  {GAME_RULES_META[r].label}
+                </option>
+              ))}
+            </NativeSelect>
+            <p className="text-[11px] text-muted-foreground">
+              New campaigns start with these rules, and the World pages use them when no campaign is open (the SRD edition of the
+              Compendium and NPC stat blocks, which house rules apply). Each campaign can change its own.
+            </p>
+          </div>
           <p className="text-[11px] text-muted-foreground">Changes save automatically.</p>
         </section>
 
@@ -235,7 +265,7 @@ export function SettingsPage() {
             <Button variant="secondary" size="sm" disabled={!!backupBusy} onClick={() => void useWorldBackups.getState().exportWorld()}>
               <Download /> Export world…
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void leaveCampaign()}>
+            <Button variant="ghost" size="sm" onClick={() => void (campaign ? leaveCampaign() : exitWorld())}>
               <Globe2 /> World Hub
             </Button>
             <Button variant="ghost" size="sm" onClick={() => void closeWorld()}>

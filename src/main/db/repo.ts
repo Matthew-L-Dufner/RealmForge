@@ -12,6 +12,9 @@ import type {
   TrackerTickResult,
   Backlink,
   CampaignInfo,
+  GameRules,
+  WorldInfo,
+  WorldPatch,
   CampaignPatch,
   EncounterCreate,
   EncounterPatch,
@@ -85,12 +88,13 @@ import type {
 } from '../../shared/domain'
 import { ATTITUDES, emptyCoins, emptyRoleplay, KNOWLEDGE_KINDS, LORE_CONTEXTS, OPERATION_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
 import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
-import { normalizeCalendar } from '../../shared/calendar'
+import { campaignCalendar, cleanDayOffset, normalizeCalendar, sameCalendar, withoutDayOffset, type CalendarConfig } from '../../shared/calendar'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
 import { homebrewCasters } from '../../shared/homebrew'
 import { normalizeSheet } from '../../shared/pcSheet'
+import { normalizeHistoryDates, type HistoryEventCreate, type HistoryEventPatch, type HistoryEventRecord } from '../../shared/history'
 import { newCharacterProfession, normalizeZoneResources } from '../../shared/professions'
 import {
   clockEventText,
@@ -143,7 +147,8 @@ import {
   houseRules,
   speciesOverlays,
   loreAlerts,
-  gatheringFinds
+  gatheringFinds,
+  worldEvents
 } from './schema'
 
 /* ------------------------------- worlds ------------------------------- */
@@ -161,42 +166,69 @@ export function ensureWorldRow(db: WorldDb, name: string) {
   return row
 }
 
-export function updateWorldRow(db: WorldDb, patch: { name?: string; description?: string }) {
+export function updateWorldRow(db: WorldDb, patch: WorldPatch) {
   const row = getWorldRow(db)
   if (!row) throw new Error('World row missing')
+  if (patch.rules !== undefined && !(GAME_RULES as readonly string[]).includes(patch.rules)) throw new Error(`Unknown game rules: ${patch.rules}`)
+  const clean: Partial<typeof worlds.$inferInsert> = {}
+  if (patch.name !== undefined) clean.name = patch.name
+  if (patch.description !== undefined) clean.description = patch.description
+  if (patch.rules !== undefined) clean.rules = patch.rules
+  // The world calendar never carries a day offset: each campaign keeps its own today.
+  if (patch.calendar !== undefined) clean.calendar = patch.calendar === null ? null : withoutDayOffset(normalizeCalendar(patch.calendar))
   db.update(worlds)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...clean, updatedAt: Date.now() })
     .where(eq(worlds.id, row.id))
     .run()
   return getWorldRow(db)!
 }
 
+/** The world row as the renderer sees it (calendar filled in). */
+export function worldFields(db: WorldDb): Omit<WorldInfo, 'dir'> {
+  const row = getWorldRow(db)
+  if (!row) throw new Error('World row missing')
+  return { ...row, calendar: withoutDayOffset(normalizeCalendar(row.calendar)) }
+}
+
 /* ------------------------------ campaigns ----------------------------- */
+
+type CampaignRow = typeof campaigns.$inferSelect
+
+/** A campaign row as the app sees it: the calendar it reads dates in (its own or the world's, with its today). */
+function campaignInfo(row: CampaignRow, worldCalendar: CalendarConfig | null): CampaignInfo {
+  const { calendar, dayOffset, ...rest } = row
+  return { ...rest, calendar: campaignCalendar(worldCalendar, calendar, dayOffset), ownCalendar: calendar !== null }
+}
 
 /** Most recently played first, then newest. */
 export function listCampaigns(db: WorldDb): CampaignInfo[] {
+  const worldCalendar = getWorldRow(db)?.calendar ?? null
   return db
     .select()
     .from(campaigns)
     .orderBy(desc(sql`coalesce(${campaigns.lastOpenedAt}, 0)`), desc(campaigns.createdAt))
     .all()
+    .map((r) => campaignInfo(r, worldCalendar))
 }
 
 export function getCampaign(db: WorldDb, id: string): CampaignInfo | undefined {
-  return db.select().from(campaigns).where(eq(campaigns.id, id)).get()
+  const row = db.select().from(campaigns).where(eq(campaigns.id, id)).get()
+  return row ? campaignInfo(row, getWorldRow(db)?.calendar ?? null) : undefined
 }
 
-export function createCampaign(db: WorldDb, input: { name: string; description?: string }): CampaignInfo {
+export function createCampaign(db: WorldDb, input: { name: string; description?: string; rules?: GameRules }): CampaignInfo {
   const world = getWorldRow(db)
   if (!world) throw new Error('World row missing')
   const name = input.name.trim()
   if (!name) throw new Error('Campaign name is required')
   const now = Date.now()
+  const rules = input.rules && (GAME_RULES as readonly string[]).includes(input.rules) ? input.rules : world.rules
   const row = {
     id: randomUUID(),
     worldId: world.id,
     name,
     description: input.description ?? '',
+    rules,
     lastOpenedAt: null,
     createdAt: now,
     updatedAt: now
@@ -205,11 +237,29 @@ export function createCampaign(db: WorldDb, input: { name: string; description?:
   return getCampaign(db, row.id)!
 }
 
+/**
+ * Edits a campaign. `calendar` is the calendar as the campaign reads it: its day offset is the
+ * campaign's own, the rest goes to the campaign's own calendar or, when it follows the world's,
+ * to the world calendar (every campaign that follows it changes with it). `ownCalendar` starts
+ * the campaign on a copy of the world calendar, or sends it back to the world's.
+ */
 export function updateCampaign(db: WorldDb, id: string, patch: CampaignPatch): CampaignInfo {
   if (patch.name !== undefined && !patch.name.trim()) throw new Error('Campaign name is required')
   if (patch.rules !== undefined && !(GAME_RULES as readonly string[]).includes(patch.rules)) throw new Error(`Unknown game rules: ${patch.rules}`)
-  const clean: CampaignPatch = { ...patch }
-  if (patch.calendar !== undefined) clean.calendar = patch.calendar === null ? null : normalizeCalendar(patch.calendar)
+  const current = db.select().from(campaigns).where(eq(campaigns.id, id)).get()
+  if (!current) throw new Error(`Campaign ${id} not found`)
+  const world = getWorldRow(db)
+  const { calendar, ownCalendar, ...rest } = patch
+  const clean: Partial<typeof campaigns.$inferInsert> = { ...rest }
+  let own = current.calendar
+  if (ownCalendar !== undefined) own = ownCalendar ? (own ?? withoutDayOffset(normalizeCalendar(world?.calendar ?? null))) : null
+  if (calendar !== undefined && calendar !== null) {
+    const next = normalizeCalendar(calendar)
+    clean.dayOffset = cleanDayOffset(next.dayOffset)
+    if (own) own = withoutDayOffset(next)
+    else if (world && !sameCalendar(world.calendar, next)) updateWorldRow(db, { calendar: next })
+  }
+  if (own !== current.calendar) clean.calendar = own
   if (patch.houseRulesOff !== undefined) {
     clean.houseRulesOff = Array.isArray(patch.houseRulesOff) ? [...new Set(patch.houseRulesOff.filter((x) => typeof x === 'string'))].slice(0, 500) : []
   }
@@ -473,11 +523,12 @@ function forgetEntity(db: WorldDb, kind: EntityKind, id: string): void {
     .set({ entityKind: null, entityId: null })
     .where(and(eq(mapPins.entityKind, kind), eq(mapPins.entityId, id)))
     .run()
-  if (kind === 'wiki' || kind === 'creature') {
+  if (kind === 'wiki' || kind === 'creature' || kind === 'history') {
     // The party can no longer know about it; handouts made from it keep their content.
-    db.delete(partyKnowledge)
-      .where(and(eq(partyKnowledge.entityKind, kind), eq(partyKnowledge.entityId, id)))
-      .run()
+    if (kind !== 'history')
+      db.delete(partyKnowledge)
+        .where(and(eq(partyKnowledge.entityKind, kind), eq(partyKnowledge.entityId, id)))
+        .run()
     db.update(handouts)
       .set({ entityKind: null, entityId: null })
       .where(and(eq(handouts.entityKind, kind), eq(handouts.entityId, id)))
@@ -575,6 +626,73 @@ export function deleteWikiPage(db: WorldDb, id: string): void {
     tx.update(wikiPages).set({ parentId: row.parentId }).where(eq(wikiPages.parentId, id)).run()
     tx.delete(wikiPages).where(eq(wikiPages.id, id)).run()
     forgetEntity(tx as unknown as WorldDb, 'wiki', id)
+  })
+}
+
+/* ---------------------------- world history ---------------------------- */
+
+const toHistory = (row: typeof worldEvents.$inferSelect): HistoryEventRecord => ({ ...row, ...normalizeHistoryDates(row) })
+
+export function listHistory(db: WorldDb): HistoryEventRecord[] {
+  return db.select().from(worldEvents).orderBy(asc(worldEvents.sortOrder), asc(worldEvents.createdAt)).all().map(toHistory)
+}
+
+export function getHistoryEvent(db: WorldDb, id: string): HistoryEventRecord | undefined {
+  const row = db.select().from(worldEvents).where(eq(worldEvents.id, id)).get()
+  return row && toHistory(row)
+}
+
+/** An era an event names must be one of this world's eras. */
+function cleanEraId(db: WorldDb, eraId: string | null, self?: string): string | null {
+  if (!eraId || eraId === self) return null
+  const era = db.select({ kind: worldEvents.kind }).from(worldEvents).where(eq(worldEvents.id, eraId)).get()
+  return era?.kind === 'era' ? eraId : null
+}
+
+export function createHistoryEvent(db: WorldDb, input: HistoryEventCreate): HistoryEventRecord {
+  const now = Date.now()
+  const dates = normalizeHistoryDates(input)
+  const row = {
+    id: randomUUID(),
+    worldId: requireWorldId(db),
+    title: String(input.title ?? '').trim().slice(0, 300) || 'Untitled',
+    ...dates,
+    eraId: cleanEraId(db, dates.eraId),
+    content: input.content ?? null,
+    sortOrder: Number.isFinite(input.sortOrder) ? Math.round(input.sortOrder!) : 0,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.insert(worldEvents).values(row).run()
+  syncLinks(db, { kind: 'history', id: row.id }, null, extractLinks(row.content))
+  return getHistoryEvent(db, row.id)!
+}
+
+export function updateHistoryEvent(db: WorldDb, id: string, patch: HistoryEventPatch): HistoryEventRecord {
+  const current = getHistoryEvent(db, id)
+  if (!current) throw new Error(`History entry ${id} not found`)
+  const dates = normalizeHistoryDates({ ...current, ...patch })
+  const clean: Partial<typeof worldEvents.$inferInsert> = { ...dates, eraId: cleanEraId(db, dates.eraId, id), updatedAt: Date.now() }
+  if (patch.title !== undefined) clean.title = String(patch.title).trim().slice(0, 300) || 'Untitled'
+  if (patch.content !== undefined) clean.content = patch.content
+  if (patch.sortOrder !== undefined && Number.isFinite(patch.sortOrder)) clean.sortOrder = Math.round(patch.sortOrder)
+  db.transaction((tx) => {
+    tx.update(worldEvents).set(clean).where(eq(worldEvents.id, id)).run()
+    // An era that becomes an event or a holiday no longer dates the events placed in it.
+    if (current.kind === 'era' && dates.kind !== 'era') {
+      tx.update(worldEvents).set({ eraId: null, precision: 'year' }).where(eq(worldEvents.eraId, id)).run()
+    }
+  })
+  if (patch.content !== undefined) syncLinks(db, { kind: 'history', id }, null, extractLinks(patch.content))
+  return getHistoryEvent(db, id)!
+}
+
+/** Deletes an entry; events dated only to a deleted era lose their date. */
+export function deleteHistoryEvent(db: WorldDb, id: string): void {
+  db.transaction((tx) => {
+    tx.update(worldEvents).set({ eraId: null }).where(eq(worldEvents.eraId, id)).run()
+    tx.delete(worldEvents).where(eq(worldEvents.id, id)).run()
+    forgetEntity(tx as unknown as WorldDb, 'history', id)
   })
 }
 

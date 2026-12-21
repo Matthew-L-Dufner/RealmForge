@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Gavel,
   Gem,
+  Hourglass,
   Landmark,
   Layers,
   Loader2,
@@ -33,6 +34,7 @@ import {
 import { useMemo, useState, type DragEvent } from 'react'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { BUNDLE_EXTENSION, type BundleApplyResult } from '@shared/importBundle'
+import type { BundleCalendar } from '@shared/calendarImport'
 import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
 import { CATEGORY_LABELS } from '../../lib/speciesOverlays'
 import { approxTokens } from '../../lib/folderImport'
@@ -42,6 +44,7 @@ import { cn } from '../../lib/utils'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
 import { CLAUDE_PART_CHARS, useImport } from '../../stores/importStore'
 import { useUi } from '../../stores/uiStore'
+import { useWorld } from '../../stores/worldStore'
 import { StatBlockView } from '../creatures/StatBlockView'
 import { CalendarPreview } from '../calendar/CalendarPreview'
 import { Button } from '../ui/button'
@@ -73,7 +76,8 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   reaction: Sparkles,
   houseRule: Gavel,
   overlay: Dna,
-  calendar: CalendarRange
+  calendar: CalendarRange,
+  history: Hourglass
 }
 
 /** Import from PDF/Word documents and RealmForge bundles, with a review step before anything is saved. */
@@ -534,7 +538,11 @@ function Detail({ it }: { it: ReviewItem }) {
             <span className="ml-1 text-amber-300">Importing replaces the world's overlay “{it.updates}” (same id); characters using it keep their state.</span>
           )}
           {it.updates && it.kind === 'calendar' && (
-            <span className="ml-1 text-amber-300">Importing replaces this campaign's calendar “{it.updates}”. Today gets the file's date; no time passes.</span>
+            <span className="ml-1 text-amber-300">
+              {it.source.calendar?.scope === 'campaign'
+                ? `Importing gives this campaign its own calendar instead of “${it.updates}”. Today gets the file's date; no time passes.`
+                : `Importing replaces the world calendar “${it.updates}” (every campaign that follows it). Today gets the file's date; no time passes.`}
+            </span>
           )}
           {it.updates && it.kind !== 'overlay' && it.kind !== 'calendar' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
         </p>
@@ -596,6 +604,7 @@ function Detail({ it }: { it: ReviewItem }) {
       )}
 
       {it.kind === 'overlay' && it.source.overlay && <OverlayImportPreview overlay={it.source.overlay} />}
+      {it.kind === 'calendar' && it.source.calendar && <CalendarScopeChoice item={it} onChange={(calendar) => update(it.uid, { source: { ...it.source, calendar } })} />}
       {it.kind === 'calendar' && it.source.calendar && <CalendarPreview calendar={it.source.calendar.calendar} today={it.source.calendar.today} />}
 
       {it.kind !== 'map' && it.kind !== 'calendar' && (
@@ -617,6 +626,31 @@ function Detail({ it }: { it: ReviewItem }) {
 }
 
 /** What an overlay pack brings, level by level (the full view is on the Species Adjustments page). */
+/** A calendar row: the world calendar (every campaign that follows it) or only the open campaign's. */
+function CalendarScopeChoice({ item, onChange }: { item: ReviewItem; onChange(calendar: BundleCalendar): void }) {
+  const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
+  const cal = item.source.calendar
+  if (!cal) return null
+  if (!inCampaign) return <p className="text-xs text-muted-foreground">It becomes the world calendar: every campaign that follows it reads its dates in it. Its yearly events become world holidays.</p>
+  const scope = cal.scope ?? 'world'
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs" role="radiogroup" aria-label="Use the calendar for" data-testid="import-calendar-scope">
+      <span className="font-medium text-muted-foreground">Use it for</span>
+      {(
+        [
+          ['world', 'The world (every campaign that follows it; yearly events become holidays)'],
+          ['campaign', 'Only this campaign']
+        ] as const
+      ).map(([id, label]) => (
+        <label key={id} className="flex cursor-pointer items-center gap-1.5">
+          <input type="radio" name={`scope-${item.uid}`} className="accent-primary" checked={scope === id} onChange={() => onChange({ ...cal, scope: id })} />
+          {label}
+        </label>
+      ))}
+    </div>
+  )
+}
+
 function OverlayImportPreview({ overlay: o }: { overlay: SpeciesOverlayDefinition }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-border p-2 text-xs" data-testid="import-overlay-preview">
@@ -683,7 +717,8 @@ function DoneStage() {
     [c.reactions, 'lore reaction'],
     [c.houseRules, 'house rule'],
     [c.overlays ?? 0, 'species adjustment'],
-    [c.calendar ?? 0, 'calendar']
+    [c.calendar ?? 0, 'calendar'],
+    [c.history ?? 0, 'World History entry', 'World History entries']
   ] as const
   return (
     <>

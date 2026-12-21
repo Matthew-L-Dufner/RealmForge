@@ -437,7 +437,7 @@ describe('applying a bundle', () => {
     repo.createCreature(db, { kind: 'npc', name: 'Old Friend' })
     const { bundle } = normalizeBundle(BUNDLE)
     const res = applyBundle(db, dir, campaign, bundle)
-    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0 })
+    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 })
     expect(res.warnings).toEqual([])
 
     const coast = repo.listWikiPages(db).find((w) => w.title === 'Sword Coast')!

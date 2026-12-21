@@ -10,6 +10,7 @@ import {
   type BundleEncounter,
   type BundleEvent,
   type BundleHandout,
+  type BundleHistoryEntry,
   type BundleMap,
   type ImportBundle,
   nameVariants
@@ -135,7 +136,7 @@ export function characterInput(c: BundleCharacter) {
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
     created: [],
     warnings: []
   }
@@ -271,19 +272,35 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           })
         : []
       if (!campaignId && bundle.encounters.length) result.warnings.push('Encounters were skipped: open a campaign to import them.')
-      // The calendar first, so the bundle's events are dated in it.
+      // The calendar first, so the bundle's events are dated in it. It is the world's unless the
+      // bundle says it is only the open campaign's; the open campaign's today is renamed to its today.
       let campaignCalendar = campaign?.calendar ?? null
-      if (bundle.calendar && campaignId && campaign) {
-        const next = importedCalendar(bundle.calendar, campaign.gameTime ?? null)
-        repo.updateCampaign(db, campaignId, { calendar: next })
-        campaignCalendar = next
-        result.calendar = next
+      const worldCalendar = () => normalizeCalendar(repo.getWorldRow(db)?.calendar ?? null)
+      const calendarScope = bundle.calendar?.scope ?? 'world'
+      if (bundle.calendar && calendarScope === 'campaign' && !campaign) result.warnings.push('The calendar was skipped: it is for a campaign, so open one first.')
+      else if (bundle.calendar) {
+        const next = importedCalendar(bundle.calendar, campaign?.gameTime ?? null)
+        if (campaignId && campaign) {
+          const others = repo.listCampaigns(db).filter((c) => c.id !== campaignId && !c.ownCalendar).length
+          const updated = repo.updateCampaign(db, campaignId, { ownCalendar: calendarScope === 'campaign', calendar: next })
+          campaignCalendar = updated.calendar
+          result.calendar = updated.calendar
+          if (calendarScope === 'world' && others) result.warnings.push(`The world calendar changed: ${others} other campaign${others === 1 ? '' : 's'} on it now read${others === 1 ? 's' : ''} its dates in ${next.name}.`)
+        } else repo.updateWorldRow(db, { calendar: next })
+        if (calendarScope === 'world') result.worldCalendar = worldCalendar()
         result.counts.calendar = 1
-      } else if (bundle.calendar) result.warnings.push('The calendar was skipped: open a campaign to use it.')
+      }
+      // A world calendar's yearly events are the world's holidays.
+      const holidays = calendarScope === 'world' && bundle.calendar ? bundle.events.filter((ev) => ev.yearly) : []
+      const history = [
+        ...holidays.map((ev): BundleHistoryEntry => ({ title: ev.title, kind: 'holiday', precision: 'day', year: null, month: ev.month, day: ev.day, endYear: null, era: '', content: ev.notes })),
+        ...bundle.history
+      ]
+      const events = bundle.events.filter((ev) => !holidays.includes(ev))
       if (campaignId && campaign) {
         const cal = normalizeCalendar(campaignCalendar ?? harptos())
         const year = minutesToDate(cal, campaign.gameTime ?? cal.start).year
-        for (const ev of bundle.events) {
+        for (const ev of events) {
           const day = eventDay(cal, year, ev)
           if (typeof day === 'string') {
             result.warnings.push(`Calendar event "${ev.title}" was skipped: ${day}.`)
@@ -292,7 +309,51 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           repo.createCalendarEvent(db, campaignId, { title: ev.title, day, yearly: ev.yearly, notes: ev.notes })
           result.counts.events++
         }
-      } else if (bundle.events.length) result.warnings.push('Calendar events were skipped: open a campaign to import them.')
+      } else if (events.length) result.warnings.push('Calendar events were skipped: open a campaign to import them.')
+
+      /* ---- World History: eras first (events name them), dated in the world calendar ---- */
+      const historyRecs: { src: BundleHistoryEntry; id: string }[] = []
+      if (history.length) {
+        const cal = worldCalendar()
+        const existing = repo.listHistory(db)
+        const eras = new Map(existing.filter((e) => e.kind === 'era').map((e) => [key(e.title), e.id]))
+        const seen = new Set(existing.map((e) => `${e.kind}|${key(e.title)}|${e.year ?? ''}`))
+        const ordered = [...history.filter((h) => h.kind === 'era'), ...history.filter((h) => h.kind !== 'era')]
+        for (const h of ordered) {
+          if (seen.has(`${h.kind}|${key(h.title)}|${h.year ?? ''}`)) {
+            result.warnings.push(`World History already has "${h.title}"; it was not added again.`)
+            continue
+          }
+          let month: number | null = null
+          if (h.month && (h.kind === 'holiday' || h.precision === 'day' || h.precision === 'month')) {
+            month = resolveMonth(cal, h.month)
+            if (month === null) {
+              if (h.kind === 'holiday') {
+                result.warnings.push(`Holiday "${h.title}" was skipped: month "${h.month}" is not in the ${cal.name} calendar.`)
+                continue
+              }
+              result.warnings.push(`"${h.title}": month "${h.month}" is not in the ${cal.name} calendar, so it is dated to the year.`)
+            }
+          }
+          const eraId = h.era ? (eras.get(key(h.era)) ?? null) : null
+          if (h.era && !eraId && h.precision === 'era') result.warnings.push(`"${h.title}": the era "${h.era}" was not found.`)
+          const rec = repo.createHistoryEvent(db, {
+            title: h.title,
+            kind: h.kind,
+            precision: h.precision === 'era' && !eraId ? 'era' : month === null && (h.precision === 'day' || h.precision === 'month') ? 'year' : h.precision,
+            year: h.year,
+            month,
+            day: h.day,
+            endYear: h.endYear,
+            eraId
+          })
+          seen.add(`${h.kind}|${key(h.title)}|${h.year ?? ''}`)
+          if (rec.kind === 'era') eras.set(key(rec.title), rec.id)
+          add('history', rec.id, rec.title)
+          historyRecs.push({ src: h, id: rec.id })
+          result.counts.history++
+        }
+      }
       for (const h of bundle.handouts) {
         if (h.campaignOnly && !campaignId) {
           result.warnings.push(`Handout "${h.title}" was skipped: it belongs to a campaign, so open one first.`)
@@ -348,6 +409,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       bundle.creatures.forEach((c, i) => {
         if (c.notes) repo.updateCreature(db, creatures[i]!.id, { notes: markdownToDoc(c.notes, resolve) })
       })
+      for (const { src, id } of historyRecs) if (src.content) repo.updateHistoryEvent(db, id, { content: markdownToDoc(src.content, resolve) })
       quests.forEach((rec, i) => {
         const q = bundle.quests[i]!
         const giver = find(q.giver, 'creature')
