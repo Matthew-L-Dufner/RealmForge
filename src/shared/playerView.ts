@@ -31,6 +31,40 @@ export interface PlayerToken {
   label: string
 }
 
+/** A combatant's token on the battle map, as players see it: a label, no name, HP or stats. */
+export interface PlayerBattleToken {
+  id: string
+  x: number
+  y: number
+  /** Width in map pixels. */
+  size: number
+  /** The player label ("Goblin 2", "?"), or a PC's own name. */
+  label: string
+  side: 'party' | 'ally' | 'enemy'
+  /** PCs' portraits; a creature's only when the DM shows it. */
+  portraitPath: string | null
+  health: PlayerHealth
+  conditions: string[]
+  defeated: boolean
+  /** Whose turn it is. */
+  current: boolean
+}
+
+/** A spell area (or other template) the DM shows: its outline in map pixels and a label at its origin. */
+export type PlayerArea = ({ kind: 'circle'; x: number; y: number; radius: number } | { kind: 'poly'; points: number[] }) & {
+  id: string
+  color: string
+  label: string
+  labelX: number
+  labelY: number
+}
+
+/** A distance the DM measures for the players. */
+export interface PlayerMeasure {
+  points: number[]
+  label: string
+}
+
 export interface PlayerMapScene {
   kind: 'map'
   mapId: string
@@ -45,7 +79,11 @@ export interface PlayerMapScene {
   showPinLabels: boolean
   party: { x: number; y: number } | null
   tokens: PlayerToken[]
-  /** Map rectangle to frame (the DM's view); null = fit the whole map. */
+  /** Tokens of the running encounter's combatants that players may see. */
+  combat: PlayerBattleToken[]
+  areas: PlayerArea[]
+  measure: PlayerMeasure | null
+  /** Map rectangle to frame (the DM's view or the active token); null = fit the whole map. */
   view: { x: number; y: number; width: number; height: number } | null
 }
 
@@ -115,6 +153,10 @@ export interface PlayerInitiative {
   name: string
   round: number
   combatants: PlayerCombatant[]
+  /** Where the strip sits: beside the scene or along the bottom. */
+  at: 'side' | 'bottom'
+  /** Bigger text for a TV across the room. */
+  large: boolean
 }
 
 /** A player character on the party bar (players see their own exact HP). */

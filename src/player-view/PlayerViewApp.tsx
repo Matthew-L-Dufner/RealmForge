@@ -13,6 +13,7 @@ import {
   type PlayerPartyMember,
   type PlayerQuest
 } from '@shared/playerView'
+import { AreaShapeView, BattleToken, MeasureView } from '../renderer/components/map/BattleLayer'
 import { FogLayer } from '../renderer/components/map/FogLayer'
 import { GridOverlay } from '../renderer/components/map/GridLayer'
 import { PartyToken } from '../renderer/components/map/PartyToken'
@@ -40,27 +41,30 @@ export default function PlayerViewApp() {
     }
   }, [])
 
-  const { scene } = frame
+  const { scene, initiative } = frame
   const party = frame.party && frame.party.length > 0 ? frame.party : null
+  const bottom = initiative?.at === 'bottom'
   return (
     <div
-      className={cn('relative h-full overflow-hidden bg-black text-foreground select-none', idle && 'cursor-none')}
+      className={cn('flex h-full overflow-hidden bg-black text-foreground select-none', bottom ? 'flex-col' : 'flex-row', idle && 'cursor-none')}
       onDoubleClick={() => void window.api.playerView.toggleFullscreen()}
       data-testid="player-view"
       data-scene={scene.kind}
     >
-      {scene.kind === 'map' && <MapScene scene={scene} />}
-      {scene.kind === 'board' && <BoardScene scene={scene} roomForParty={!!party} roomForInitiative={!!frame.initiative} />}
-      {scene.kind === 'handout' && <HandoutScene scene={scene} roomForParty={!!party} />}
-      {scene.kind === 'blank' && <BlankScene message={scene.message} />}
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        {scene.kind === 'map' && <MapScene scene={scene} />}
+        {scene.kind === 'board' && <BoardScene scene={scene} roomForParty={!!party} />}
+        {scene.kind === 'handout' && <HandoutScene scene={scene} roomForParty={!!party} />}
+        {scene.kind === 'blank' && <BlankScene message={scene.message} />}
 
-      {frame.clock && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/10 bg-black/70 px-4 py-1.5 text-sm text-white/85 backdrop-blur" data-testid="player-clock">
-          {frame.clock}
-        </div>
-      )}
-      {frame.initiative && <InitiativeOverlay init={frame.initiative} />}
-      {party && <PartyBar party={party} roomForInitiative={!!frame.initiative} />}
+        {frame.clock && (
+          <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/10 bg-black/70 px-4 py-1.5 text-sm text-white/85 backdrop-blur" data-testid="player-clock">
+            {frame.clock}
+          </div>
+        )}
+        {party && <PartyBar party={party} />}
+      </main>
+      {initiative && <InitiativeStrip init={initiative} />}
     </div>
   )
 }
@@ -97,12 +101,50 @@ function useSize(ref: React.RefObject<HTMLDivElement | null>) {
   return size
 }
 
+type StageView = { scale: number; x: number; y: number }
+
+/** Glides from one view to the next (following the turn), but jumps on a new map or a resize. */
+function useGlide(target: StageView | null, key: string): StageView | null {
+  const [shown, setShown] = useState(target)
+  const from = useRef(target)
+  const lastKey = useRef(key)
+  useEffect(() => {
+    if (!target) {
+      from.current = null
+      setShown(null)
+      return
+    }
+    const start = from.current
+    if (!start || lastKey.current !== key) {
+      lastKey.current = key
+      from.current = target
+      setShown(target)
+      return
+    }
+    const t0 = performance.now()
+    const ms = 350
+    let raf = 0
+    const tick = (now: number) => {
+      const k = Math.min(1, (now - t0) / ms)
+      const e = 1 - Math.pow(1 - k, 3)
+      const v = { scale: start.scale + (target.scale - start.scale) * e, x: start.x + (target.x - start.x) * e, y: start.y + (target.y - start.y) * e }
+      from.current = v
+      setShown(v)
+      if (k < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target?.scale, target?.x, target?.y, key])
+  return shown
+}
+
 function MapScene({ scene }: { scene: PlayerMapScene }) {
   const ref = useRef<HTMLDivElement>(null)
   const size = useSize(ref)
   const [image, status] = useHtmlImage(assetUrl(scene.imagePath))
 
-  const view = useMemo(() => {
+  const target = useMemo(() => {
     const r = scene.view ?? { x: 0, y: 0, width: scene.width, height: scene.height }
     if (size.width === 0 || r.width <= 0 || r.height <= 0) return null
     const scale = Math.min(size.width / r.width, size.height / r.height)
@@ -112,6 +154,9 @@ function MapScene({ scene }: { scene: PlayerMapScene }) {
       y: size.height / 2 - (r.y + r.height / 2) * scale
     }
   }, [scene.view, scene.width, scene.height, size.width, size.height])
+  const view = useGlide(target, `${scene.mapId}:${size.width}x${size.height}`)
+  const combat = scene.combat ?? []
+  const areas = scene.areas ?? []
 
   return (
     <div ref={ref} className="absolute inset-0">
@@ -148,12 +193,33 @@ function MapScene({ scene }: { scene: PlayerMapScene }) {
             })}
           </Layer>
           {scene.fog.enabled && <FogLayer width={scene.width} height={scene.height} shapes={scene.fog.shapes} draft={null} opacity={1} />}
+          {areas.length > 0 && (
+            <Layer listening={false}>
+              {areas.map((a) => (
+                <AreaShapeView key={a.id} geometry={a} color={a.color} label={a.label} labelX={a.labelX} labelY={a.labelY} scale={view.scale} labelSize={16} />
+              ))}
+            </Layer>
+          )}
           {((scene.tokens ?? []).length > 0 || scene.party) && (
             <Layer listening={false}>
               {(scene.tokens ?? []).map((t) => (
                 <TrackerToken key={t.id} x={t.x} y={t.y} color={t.color} label={t.label} scale={view.scale} />
               ))}
               {scene.party && <PartyToken x={scene.party.x} y={scene.party.y} scale={view.scale} />}
+            </Layer>
+          )}
+          {combat.length > 0 && (
+            <Layer listening={false}>
+              {[...combat]
+                .sort((a, b) => Number(a.current) - Number(b.current))
+                .map((t) => (
+                  <BattleToken key={t.id} t={t} scale={view.scale} labelSize={15} />
+                ))}
+            </Layer>
+          )}
+          {scene.measure && (
+            <Layer listening={false}>
+              <MeasureView points={scene.measure.points} label={scene.measure.label} scale={view.scale} labelSize={20} />
             </Layer>
           )}
         </Stage>
@@ -201,7 +267,7 @@ function BlankScene({ message }: { message: string }) {
 
 /* ------------------------------ Quest board ------------------------------ */
 
-function BoardScene({ scene, roomForParty, roomForInitiative }: { scene: PlayerBoardScene; roomForParty: boolean; roomForInitiative: boolean }) {
+function BoardScene({ scene, roomForParty }: { scene: PlayerBoardScene; roomForParty: boolean }) {
   const side = [
     { key: 'places', title: 'Places', items: scene.places },
     { key: 'people', title: 'People', items: scene.people },
@@ -212,8 +278,7 @@ function BoardScene({ scene, roomForParty, roomForInitiative }: { scene: PlayerB
     <div
       className={cn(
         'flex h-full flex-col gap-6 overflow-hidden bg-[radial-gradient(ellipse_at_top,#1d2130,#07080c_70%)] px-10 pt-16 pb-8',
-        roomForParty && 'pb-32',
-        roomForInitiative && 'pr-80'
+        roomForParty && 'pb-32'
       )}
       data-testid="player-board"
     >
@@ -299,10 +364,10 @@ function KnownCard({ entry: e }: { entry: PlayerKnownEntry }) {
 
 /* ------------------------------- Party bar ------------------------------- */
 
-function PartyBar({ party, roomForInitiative }: { party: PlayerPartyMember[]; roomForInitiative: boolean }) {
+function PartyBar({ party }: { party: PlayerPartyMember[] }) {
   return (
     <aside
-      className={cn('pointer-events-none absolute bottom-4 left-4 flex flex-wrap items-end justify-center gap-2', roomForInitiative ? 'right-80' : 'right-4')}
+      className="pointer-events-none absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-center gap-2"
       data-testid="player-party"
     >
       {party.map((m) => (
@@ -398,45 +463,67 @@ const HEALTH_LABEL: Record<PlayerCombatant['health'], string> = {
   down: 'Down'
 }
 
-function InitiativeOverlay({ init }: { init: NonNullable<PlayerFrame['initiative']> }) {
+/** The initiative order beside the scene (or along the bottom), the current turn kept in view. */
+function InitiativeStrip({ init }: { init: NonNullable<PlayerFrame['initiative']> }) {
+  const bottom = init.at === 'bottom'
+  const big = init.large
+  const currentRef = useRef<HTMLDivElement>(null)
+  const currentId = init.combatants.find((c) => c.current)?.id
+  useEffect(() => {
+    currentRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [currentId])
   return (
-    <aside className="pointer-events-none absolute bottom-4 right-4 top-14 flex w-72 flex-col gap-1 overflow-hidden" data-testid="player-initiative">
-      <div className="rounded-t-lg bg-black/75 px-3 py-2 backdrop-blur">
-        <div className="truncate font-display text-base text-white">{init.name}</div>
-        <div className="text-xs text-white/60">Round {init.round}</div>
+    <aside
+      className={cn(
+        'pointer-events-none flex shrink-0 gap-1.5 overflow-hidden bg-[#07080c] p-2',
+        bottom ? 'flex-row items-stretch border-t border-white/10' : cn('flex-col border-l border-white/10', big ? 'w-96' : 'w-72')
+      )}
+      data-testid="player-initiative"
+      data-at={init.at}
+    >
+      <div className={cn('shrink-0 rounded-lg bg-white/5 px-3 py-2', bottom && 'flex flex-col justify-center')}>
+        <div className={cn('truncate font-display text-white', big ? 'text-2xl' : 'text-base', bottom && 'max-w-48')}>{init.name}</div>
+        <div className={cn('text-white/60', big ? 'text-base' : 'text-xs')}>Round {init.round}</div>
       </div>
-      {init.combatants.map((c) => (
-        <div
-          key={c.id}
-          className={cn(
-            'flex items-center gap-2 rounded-md border bg-black/70 px-3 py-1.5 backdrop-blur',
-            c.current ? 'border-primary shadow-[0_0_12px_rgba(245,181,68,0.5)]' : 'border-white/5',
-            c.health === 'down' && 'opacity-50'
-          )}
-        >
-          {c.side === 'party' ? (
-            <Shield className="size-4 shrink-0 text-sky-300" />
-          ) : c.side === 'ally' ? (
-            <Shield className="size-4 shrink-0 text-emerald-300" />
-          ) : c.health === 'down' ? (
-            <Skull className="size-4 shrink-0 text-white/60" />
-          ) : (
-            <Swords className="size-4 shrink-0 text-red-400" />
-          )}
-          <div className="min-w-0 flex-1">
-            <div className={cn('truncate text-sm', c.current ? 'font-semibold text-white' : 'text-white/85')}>{c.name}</div>
-            {c.conditions.length > 0 && <div className="truncate text-[11px] text-amber-200/80">{c.conditions.join(', ')}</div>}
-          </div>
-          <span
+      <div className={cn('flex min-h-0 min-w-0 flex-1 gap-1.5', bottom ? 'flex-row overflow-x-hidden' : 'flex-col overflow-y-hidden')}>
+        {init.combatants.map((c) => (
+          <div
+            key={c.id}
+            ref={c.current ? currentRef : undefined}
             className={cn(
-              'shrink-0 text-xs tabular-nums',
-              c.health === 'bloodied' ? 'text-red-400' : c.health === 'down' ? 'text-white/50' : 'text-white/60'
+              'flex shrink-0 items-center gap-2 rounded-md border bg-white/[0.04] px-3',
+              big ? 'py-2.5' : 'py-1.5',
+              bottom && (big ? 'w-64' : 'w-48'),
+              c.current ? 'border-primary bg-primary/10 shadow-[0_0_12px_rgba(245,181,68,0.5)]' : 'border-white/5',
+              c.health === 'down' && 'opacity-50'
             )}
+            data-current={c.current || undefined}
           >
-            {c.hp ? `${c.hp.current}/${c.hp.max}${c.hp.temp ? ` +${c.hp.temp}` : ''}` : HEALTH_LABEL[c.health]}
-          </span>
-        </div>
-      ))}
+            {c.side === 'party' ? (
+              <Shield className={cn('shrink-0 text-sky-300', big ? 'size-6' : 'size-4')} />
+            ) : c.side === 'ally' ? (
+              <Shield className={cn('shrink-0 text-emerald-300', big ? 'size-6' : 'size-4')} />
+            ) : c.health === 'down' ? (
+              <Skull className={cn('shrink-0 text-white/60', big ? 'size-6' : 'size-4')} />
+            ) : (
+              <Swords className={cn('shrink-0 text-red-400', big ? 'size-6' : 'size-4')} />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className={cn('truncate', big ? 'text-xl' : 'text-sm', c.current ? 'font-semibold text-white' : 'text-white/85')}>{c.name}</div>
+              {c.conditions.length > 0 && <div className={cn('truncate text-amber-200/80', big ? 'text-sm' : 'text-[11px]')}>{c.conditions.join(', ')}</div>}
+            </div>
+            <span
+              className={cn(
+                'shrink-0 tabular-nums',
+                big ? 'text-base' : 'text-xs',
+                c.health === 'bloodied' ? 'text-red-400' : c.health === 'down' ? 'text-white/50' : 'text-white/60'
+              )}
+            >
+              {c.hp ? `${c.hp.current}/${c.hp.max}${c.hp.temp ? ` +${c.hp.temp}` : ''}` : HEALTH_LABEL[c.health]}
+            </span>
+          </div>
+        ))}
+      </div>
     </aside>
   )
 }

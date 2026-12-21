@@ -10,8 +10,8 @@ import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
-/** `tracker` places NPC/monster tokens; `path` adds patrol waypoints to `pathTrackerId`. */
-export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party' | 'tracker' | 'path'
+/** `tracker` places NPC/monster tokens; `path` adds patrol waypoints to `pathTrackerId`; `area` draws spell areas. */
+export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party' | 'tracker' | 'path' | 'area'
 
 export interface ViewState {
   scale: number

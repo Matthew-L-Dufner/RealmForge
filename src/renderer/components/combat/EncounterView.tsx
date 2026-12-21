@@ -39,6 +39,8 @@ import { RichEditor } from '../editor/RichEditor'
 import { Button } from '../ui/button'
 import { NativeSelect } from '../ui/input'
 import { AddCreatures } from './AddCreatures'
+import { BattleMapButtons } from './BattleMapButtons'
+import { setOutTokens } from '../../stores/battleActions'
 import { AwardXpDialog } from './AwardXpDialog'
 import { CombatantRow } from './CombatantRow'
 import { DifficultyMeter } from './DifficultyMeter'
@@ -360,6 +362,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
             <Button size="sm" variant="outline" onClick={() => rollMissing()} title="Roll for creatures without initiative">
               <Dices /> Roll missing
             </Button>
+            <BattleMapButtons encounter={e} />
             <span className="flex-1" />
             <Button size="sm" variant="destructive" onClick={end}>
               <Square /> End combat
@@ -377,6 +380,7 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
             <Button size="sm" variant="ghost" onClick={() => rollMissing(true)} disabled={!e.combatants.some((c) => c.kind !== 'pc')}>
               <Dices /> Roll initiative
             </Button>
+            {e.status === 'planned' && <BattleMapButtons encounter={e} />}
             <span className="flex-1" />
             {e.status === 'finished' && (
               <>
@@ -428,8 +432,12 @@ export function EncounterView({ encounter: e, compact = false }: { encounter: En
               onRemove={() => setCombatants(e.combatants.filter((x) => x.id !== c.id), e.turnId === c.id ? { turnId: null } : {})}
               onDuplicate={() => {
                 const [name] = copyNames(c.name.replace(/ \d+$/, ''), 1, e.combatants.map((x) => x.name))
-                setCombatants([...e.combatants, { ...structuredClone(c), id: newId(), name: name!, initiative: null, hpCurrent: c.hpMax, hpTemp: 0, conditions: [], defeated: false }])
+                setCombatants([
+                  ...e.combatants,
+                  { ...structuredClone(c), id: newId(), name: name!, initiative: null, hpCurrent: c.hpMax, hpTemp: 0, conditions: [], defeated: false, token: null, playerLabel: '' }
+                ])
               }}
+              onPlace={() => void setOutTokens(e.id, [c.id])}
             />
           ))}
         </div>

@@ -7,6 +7,7 @@ import { flushCodex, loadCodex, resetCodex } from './codexStores'
 import { useLore } from './loreStore'
 import { useMaps } from './mapStore'
 import { usePlayerView } from './playerViewStore'
+import { useBattle } from './battleStore'
 import { useSessionLog } from './sessionLogStore'
 import { useMapState } from './mapStateStore'
 import { blockedInPast, usePastLock } from './pastLock'
@@ -97,6 +98,7 @@ export const useWorld = create<WorldState>((set, get) => {
       if (rules) useUi.getState().setRulesEdition(rulesEdition(rules))
       resetCodex()
       useMapState.getState().reset()
+      useBattle.getState().reset()
       usePlayerView.getState().reset()
       useSessionLog.getState().reset()
       useLore.getState().reset()
@@ -106,6 +108,7 @@ export const useWorld = create<WorldState>((set, get) => {
     } else {
       useMaps.getState().reset()
       useMapState.getState().reset()
+      useBattle.getState().reset()
       usePlayerView.getState().reset()
       useSessionLog.getState().reset()
       useLore.getState().reset()
@@ -227,6 +230,7 @@ export const useWorld = create<WorldState>((set, get) => {
       resetCodex()
       useMaps.getState().reset()
       useMapState.getState().reset()
+      useBattle.getState().reset()
       useLore.getState().reset()
       useUi.getState().setRulesEdition(rulesEdition(session.world.rules))
       useUi.getState().setPage(page)
@@ -240,6 +244,7 @@ export const useWorld = create<WorldState>((set, get) => {
       set({ worldOnly: false })
       useMaps.getState().reset()
       useMapState.getState().reset()
+      useBattle.getState().reset()
       useLore.getState().reset()
       resetCodex()
     },

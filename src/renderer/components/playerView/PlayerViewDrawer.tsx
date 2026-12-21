@@ -143,6 +143,8 @@ export function PlayerViewDrawer() {
           <Toggle id="pv-clock" label="Show date and time" checked={settings.showClock} onChange={(v) => setSettings({ showClock: v })} />
         </section>
 
+        <BattleMapSettings />
+
         <section
           className={cn('flex flex-col gap-2 rounded-lg', dragOver && 'outline-2 outline-dashed outline-primary')}
           onDragOver={(e) => {
@@ -177,6 +179,80 @@ export function PlayerViewDrawer() {
         </section>
       </div>
     </SlideOverDrawer>
+  )
+}
+
+const VISION_FT = [30, 60, 90, 120]
+const FOLLOW_SQUARES = [8, 12, 16, 24, 32]
+
+/** How a fight looks on the table screen: tokens, the initiative strip, following the turn and the party's vision. */
+function BattleMapSettings() {
+  const settings = usePlayerView((s) => s.settings)
+  const setSettings = usePlayerView((s) => s.setSettings)
+  return (
+    <section className="flex flex-col gap-3" data-testid="pv-battle">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Battle map</h3>
+      <Toggle id="pv-tokens" label="Show combat tokens" checked={settings.showTokens} onChange={(v) => setSettings({ showTokens: v })} />
+      <Toggle id="pv-follow-turn" label="Pan to whoever’s turn it is" checked={settings.followTurn} onChange={(v) => setSettings({ followTurn: v })} />
+      {settings.followTurn && !settings.followView && (
+        <label className="flex items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground">Squares across the screen</span>
+          <NativeSelect className="h-8 w-24" value={String(settings.followSquares)} onChange={(e) => setSettings({ followSquares: Number(e.target.value) })} aria-label="Squares across the screen">
+            {FOLLOW_SQUARES.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
+      <label className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">Party vision through fog</span>
+        <NativeSelect
+          className="h-8 w-28"
+          value={settings.visionFt === null ? '' : String(settings.visionFt)}
+          onChange={(e) => setSettings({ visionFt: e.target.value ? Number(e.target.value) : null })}
+          aria-label="Party vision through fog"
+        >
+          <option value="">Off</option>
+          {VISION_FT.map((n) => (
+            <option key={n} value={n}>
+              {n} ft
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      {settings.visionFt !== null && (
+        <Toggle id="pv-vision-keep" label="Keep what they saw revealed" checked={settings.visionKeep} onChange={(v) => setSettings({ visionKeep: v })} />
+      )}
+      {settings.showInitiative && (
+        <>
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">Initiative strip</span>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-background/60 p-1">
+              {(['side', 'bottom'] as const).map((at) => (
+                <button
+                  key={at}
+                  onClick={() => setSettings({ initiativeAt: at })}
+                  aria-pressed={settings.initiativeAt === at}
+                  className={cn(
+                    'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium',
+                    settings.initiativeAt === at ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {at === 'side' ? 'Side' : 'Bottom'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Toggle id="pv-init-large" label="Large text (TV across the room)" checked={settings.initiativeLarge} onChange={(v) => setSettings({ initiativeLarge: v })} />
+        </>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Set a fight out from the combat tracker. Players see tokens outside the fog (their own always) with the names you give them and health words, never HP.
+        Vision reveals fog around the party token and the PCs’ tokens.
+      </p>
+    </section>
   )
 }
 

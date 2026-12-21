@@ -1,7 +1,7 @@
 import type Konva from 'konva'
 import { Loader2, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Circle, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
+import { Circle, Group, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
 import type { FogShape, MapFootprint, MapLayer, MapRecord, PinRecord, TrackerRecord, ZoneRecord } from '@shared/domain'
 import { TRACKER_COLORS, normalizeRoutine } from '@shared/tracker'
@@ -24,7 +24,14 @@ import { usePlayerView } from '../../stores/playerViewStore'
 import { usePastLock } from '../../stores/pastLock'
 import { useMaps, type ViewState } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
-import { useTrackers } from '../../stores/codexStores'
+import { useCreatures, useEncounters, useParty, useTrackers } from '../../stores/codexStores'
+import { areaFromDrag, areaGeometry, areaLabel, battleEncounter, visionReveals } from '../../lib/battleMap'
+import { partyEyes } from '../../lib/playerFrame'
+import { useBattle } from '../../stores/battleStore'
+import { dmTokenViews, keepVision, moveToken } from '../../stores/battleActions'
+import { AreaShapeView, BattleLayer } from './BattleLayer'
+import { BattleTokenCard } from './BattleTokenCard'
+import { AreaPanel } from './AreaPanel'
 import { useTrackerRuntime } from '../../stores/trackerStore'
 import { TrackerLayer } from './TrackerLayer'
 import { CalibrateDialog } from './CalibrateDialog'
@@ -37,6 +44,7 @@ import { CAMPAIGN_TOOLS, MapToolbar } from './MapToolbar'
 import { useWorld } from '../../stores/worldStore'
 import { PinLayer } from './PinLayer'
 import { translatePolygon } from '../../lib/zones'
+import { cn } from '../../lib/utils'
 import { useHtmlImage } from './useHtmlImage'
 import { VttOverlay } from './VttOverlay'
 import { ZoneLayer } from './ZoneLayer'
@@ -108,6 +116,21 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   // Fog of war and the party token are the campaign's: working on the world alone has neither.
   const inCampaign = useWorld((s) => !!s.session?.activeCampaignId)
+
+  // The fight on this map: the running encounter's tokens (or the planned one chosen on the Combat page).
+  const encounters = useEncounters((s) => s.items)
+  const selectedEncounterId = useEncounters((s) => s.selectedId)
+  const party = useParty((s) => s.items)
+  const creatures = useCreatures((s) => s.items)
+  const battle = inCampaign ? battleEncounter(encounters, selectedEncounterId) : undefined
+  const tokenViews = useMemo(() => dmTokenViews(battle, map, party, creatures), [battle, map, party, creatures])
+  const selectedToken = useBattle((s) => s.selectedToken)
+  const areas = useBattle((s) => s.areas)
+  const mapAreas = useMemo(() => areas.filter((a) => a.mapId === map.id), [areas, map.id])
+  const shareRuler = useBattle((s) => s.shareRuler)
+  const visionFt = usePlayerView((s) => s.settings.visionFt)
+  /** A spell area being dragged out: from its point of origin to the pointer. */
+  const [areaDraft, setAreaDraft] = useState<{ origin: Vec; to: Vec } | null>(null)
   useEffect(() => {
     if (inCampaign) void useMapState.getState().load(map.id)
   }, [map.id, inCampaign])
@@ -224,6 +247,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     setZoneDraft([])
     setHover(null)
     setFogDraft(null)
+    setAreaDraft(null)
     fogStart.current = null
     fogPath.current = []
     fogPoly.current = []
@@ -266,12 +290,16 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           return
         }
         // Consume Esc for in-progress map gestures before the global handler closes drawers.
-        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0 || fogDraft) {
+        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0 || fogDraft || areaDraft) {
           e.stopImmediatePropagation()
           setRuler({ points: [], done: false })
           setCalStart(null)
           setZoneDraft([])
+          setAreaDraft(null)
           cancelFog()
+        } else if (selectedToken) {
+          e.stopImmediatePropagation()
+          useBattle.getState().selectToken(null)
         } else if (gridOpen) {
           e.stopImmediatePropagation()
           setGridOpen(false)
@@ -304,6 +332,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       else if (k === 'r') setTool('ruler')
       else if (k === 'c') setTool('calibrate')
       else if (k === 'z') setTool('zone')
+      else if (k === 's') setTool(tool === 'area' ? 'select' : 'area')
       else if (k === 'o' && inCampaign) setTool(tool === 'fog' ? 'select' : 'fog')
       else if (k === 't' && inCampaign) setTool(tool === 'party' ? 'select' : 'party')
       else if (k === 'a' && inCampaign) setTool(tool === 'tracker' ? 'select' : 'tracker')
@@ -330,7 +359,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   /** Drawing something or placing a sub-map: the wheel only zooms this map. */
   const busy = () =>
-    !!placingChild || tool === 'path' || ruler.points.length > 0 || !!calStart || zoneDraft.length > 0 || !!fogDraft
+    !!placingChild || tool === 'path' || ruler.points.length > 0 || !!calStart || zoneDraft.length > 0 || !!fogDraft || !!areaDraft
 
   const onWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault()
@@ -367,6 +396,8 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (e.evt.button !== 0) return
     const w = worldPointer()
     if (!w) return
+    // A click on the map itself puts the picked token down (tokens stop their own clicks).
+    if (tool === 'select' && selectedToken) useBattle.getState().selectToken(null)
     if (tool === 'pin') {
       if (w.x < 0 || w.y < 0 || w.x > map.width || w.y > map.height) return
       const pin = await createPin(w.x, w.y, newPinLayer(map, zoomLayer))
@@ -400,6 +431,13 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   /* ------------------------------- fog -------------------------------- */
 
   const fogEnabled = !!mapState?.fogEnabled
+  // What the party sees: the DM map shows the vision circles the players get (faded like the fog).
+  const dmFog = useMemo(() => {
+    const saved = mapState?.fog ?? []
+    if (!fogEnabled || !visionFt) return saved
+    const eyes = partyEyes({ encounters, selectedEncounterId, mapStates: mapState ? { [map.id]: mapState } : {} }, map.id)
+    return [...saved, ...visionReveals(map, eyes, visionFt)]
+  }, [mapState, fogEnabled, visionFt, encounters, selectedEncounterId, map])
   const effectiveMode = (): FogShape['mode'] => (fogAlt.current ? (fogMode === 'reveal' ? 'hide' : 'reveal') : fogMode)
 
   const cancelFog = () => {
@@ -492,7 +530,40 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const placeParty = (w: Vec) => {
     if (w.x < 0 || w.y < 0 || w.x > map.width || w.y > map.height) return
     useMapState.getState().update(map.id, { partyX: w.x, partyY: w.y }, true)
+    keepVision(map.id, [w])
     setTool('select')
+  }
+
+  /* --------------------------- spell areas ---------------------------- */
+
+  const onAreaDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    if (tool !== 'area' || e.evt.button !== 0) return
+    const w = worldPointer()
+    if (!w) return
+    // Pressing on a token starts the area from its centre (a cone from the caster, an emanation round it).
+    const on = tokenViews.find((t) => Math.hypot(t.x - w.x, t.y - w.y) <= t.size / 2)
+    setAreaDraft({ origin: on ? { x: on.x, y: on.y } : w, to: w })
+  }
+
+  const onAreaMove = () => {
+    if (tool !== 'area' || !areaDraft) return
+    const w = worldPointer()
+    if (w) setAreaDraft({ ...areaDraft, to: w })
+  }
+
+  /** The draft's size and direction: dragged out, or the panel's size pointing right for a click. */
+  const draftShape = (d: { origin: Vec; to: Vec }) => {
+    const b = useBattle.getState()
+    const dragged = Math.hypot(d.to.x - d.origin.x, d.to.y - d.origin.y) * scale > 6
+    const { angle, sizeFt } = dragged ? areaFromDrag(map, d.origin, d.to) : { angle: 0, sizeFt: b.areaSize }
+    return { shape: b.areaShape, x: d.origin.x, y: d.origin.y, angle, sizeFt, widthFt: b.lineWidth, color: b.color, label: '' }
+  }
+
+  const onAreaUp = () => {
+    if (tool !== 'area' || !areaDraft) return
+    const d = draftShape(areaDraft)
+    setAreaDraft(null)
+    useBattle.getState().addArea({ ...d, mapId: map.id, shown: inCampaign && useBattle.getState().showNew })
   }
 
   const inMap = (w: Vec) => w.x >= 0 && w.y >= 0 && w.x <= map.width && w.y <= map.height
@@ -570,6 +641,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   }
 
   const onMouseMove = () => {
+    onAreaMove()
     if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone' || tool === 'path') setHover(worldPointer())
     if (tool === 'fog') {
       setHover(worldPointer())
@@ -626,11 +698,55 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     return { dist, travel, at: rulerPoints[rulerPoints.length - 1]! }
   }, [rulerPoints, map.gridSize, map.distancePerCell, map.distanceUnit])
 
+  // Share the ruler with the players while measuring.
+  useEffect(() => {
+    const b = useBattle.getState()
+    if (!shareRuler || !inCampaign || tool !== 'ruler' || !rulerReadout) {
+      if (b.measure?.mapId === map.id) b.setMeasure(null)
+      return
+    }
+    b.setMeasure({ mapId: map.id, points: rulerPoints.flatMap((p) => [p.x, p.y]), label: formatDistance(rulerReadout.dist, map.distanceUnit) })
+  }, [shareRuler, inCampaign, tool, rulerPoints, rulerReadout, map.id, map.distanceUnit])
+  useEffect(
+    () => () => {
+      const b = useBattle.getState()
+      if (b.measure?.mapId === map.id) b.setMeasure(null)
+    },
+    [map.id]
+  )
+
   const scale = view?.scale ?? 1
   const toScreen = (p: Vec): Vec => ({
     x: p.x * scale + (view?.position.x ?? 0),
     y: p.y * scale + (view?.position.y ?? 0)
   })
+
+  // The picked token's card, beside the token and kept inside the map area.
+  const pickedToken = battle && selectedToken ? battle.combatants.find((c) => c.id === selectedToken && c.token?.mapId === map.id) : undefined
+  useEffect(() => {
+    if (selectedToken && !pickedToken) useBattle.getState().selectToken(null)
+  }, [selectedToken, pickedToken])
+  const tokenCard = (() => {
+    if (!battle || !pickedToken?.token) return null
+    const at = toScreen(pickedToken.token)
+    const r = (tokenViews.find((t) => t.id === pickedToken.id)?.size ?? 0) * scale * 0.5
+    const W = 256
+    const H = 300
+    const left = at.x + r + 12 + W > size.width ? Math.max(8, at.x - r - 12 - W) : at.x + r + 12
+    const top = Math.max(8, Math.min(size.height - H - 8, at.y - 40))
+    return (
+      <BattleTokenCard
+        encounter={battle}
+        combatant={pickedToken}
+        pc={pickedToken.kind === 'pc' ? party.find((p) => p.id === pickedToken.refId) : undefined}
+        creature={pickedToken.kind === 'creature' && pickedToken.refId ? creatures.find((x) => x.id === pickedToken.refId) : undefined}
+        left={left}
+        top={top}
+        readOnly={viewingPast}
+        onClose={() => useBattle.getState().selectToken(null)}
+      />
+    )
+  })()
 
   const selectedPinId = drawer?.kind === 'pin' ? drawer.pinId : null
   const selectedZoneId = drawer?.kind === 'zone' ? drawer.zoneId : null
@@ -670,7 +786,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
                 ? 'Click the map to place an NPC or monster token'
                 : tool === 'path'
                   ? 'Click to add patrol waypoints · right-click removes the last · Enter or Esc when done'
-                  : null
+                  : tool === 'area'
+                    ? 'Drag from the point of origin to aim a spell area · click drops one of the panel’s size'
+                    : null
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#0b0d12]" style={{ cursor: crosshair ? 'crosshair' : undefined }}>
@@ -683,7 +801,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           y={view.position.y}
           scaleX={view.scale}
           scaleY={view.scale}
-          draggable={tool !== 'fog'}
+          draggable={tool !== 'fog' && tool !== 'area'}
           dragDistance={4}
           onWheel={onWheel}
           onDragMove={syncDrag}
@@ -694,9 +812,16 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           onMouseLeave={() => {
             setHover(null)
             onFogUp()
+            onAreaUp()
           }}
-          onMouseDown={onFogDown}
-          onMouseUp={onFogUp}
+          onMouseDown={(e) => {
+            onFogDown(e)
+            onAreaDown(e)
+          }}
+          onMouseUp={() => {
+            onFogUp()
+            onAreaUp()
+          }}
           onContextMenu={onContextMenu}
         >
           <Layer listening={false}>
@@ -707,11 +832,43 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           </Layer>
 
           {fogEnabled && mapState && (
-            <FogLayer width={map.width} height={map.height} shapes={mapState.fog} draft={tool === 'fog' ? fogDraft : null} opacity={0.5} />
+            <FogLayer width={map.width} height={map.height} shapes={dmFog} draft={tool === 'fog' ? fogDraft : null} opacity={0.5} />
           )}
 
           {regions.length > 0 && (
             <RegionLayer regions={regions} scale={scale} visible={showRegions} listening={tool === 'select' && !placingChild} onOpen={openRegion} />
+          )}
+
+          {(mapAreas.length > 0 || areaDraft) && (
+            <Layer listening={tool === 'area'}>
+              {mapAreas.map((a) => (
+                <Group
+                  key={a.id}
+                  draggable={tool === 'area' && !viewingPast}
+                  onMouseDown={(e) => {
+                    // Dragging an area moves it instead of starting a new one.
+                    e.cancelBubble = true
+                  }}
+                  onDragEnd={(e) => {
+                    const dx = e.target.x()
+                    const dy = e.target.y()
+                    e.target.position({ x: 0, y: 0 })
+                    useBattle.getState().updateArea(a.id, { x: a.x + dx, y: a.y + dy })
+                  }}
+                  onContextMenu={(e) => {
+                    e.evt.preventDefault()
+                    e.cancelBubble = true
+                    useBattle.getState().removeArea(a.id)
+                  }}
+                >
+                  <AreaShapeView geometry={areaGeometry(a, map)} color={a.color} label={areaLabel(a)} labelX={a.x} labelY={a.y} scale={scale} faint={!a.shown} />
+                </Group>
+              ))}
+              {areaDraft && (() => {
+                const d = draftShape(areaDraft)
+                return <AreaShapeView geometry={areaGeometry(d, map)} color={d.color} label={areaLabel(d)} labelX={d.x} labelY={d.y} scale={scale} faint />
+              })()}
+            </Layer>
           )}
 
           <ZoneLayer
@@ -758,9 +915,24 @@ export function MapCanvas({ map }: { map: MapRecord }) {
                 y={mapState.partyY}
                 scale={scale}
                 draggable={editable}
-                onMove={(x, y) => useMapState.getState().update(map.id, { partyX: x, partyY: y }, true)}
+                onMove={(x, y) => {
+                  useMapState.getState().update(map.id, { partyX: x, partyY: y }, true)
+                  keepVision(map.id, [{ x, y }])
+                }}
               />
             </Layer>
+          )}
+
+          {tokenViews.length > 0 && battle && (
+            <BattleLayer
+              tokens={tokenViews}
+              scale={scale}
+              selectedId={selectedToken}
+              draggable={editable}
+              listening={tool === 'select'}
+              onSelect={(id) => useBattle.getState().selectToken(id)}
+              onMove={(id, x, y, free) => moveToken(battle.id, id, x, y, free)}
+            />
           )}
 
           {placingChild && placeBox && <PlacementLayer child={placingChild} box={placeBox} scale={scale} onChange={setPlaceBox} />}
@@ -876,6 +1048,21 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         onZoom={(f) => zoomBy(f)}
       />
       {tool === 'fog' && <FogPanel map={map} onClose={() => setTool('select')} />}
+      {tool === 'area' && <AreaPanel map={map} inCampaign={inCampaign} onClose={() => setTool('select')} />}
+      {tool === 'ruler' && inCampaign && (
+        <button
+          className={cn(
+            'absolute bottom-11 left-1/2 z-10 -translate-x-1/2 cursor-pointer rounded-full border px-3 py-1 text-xs shadow',
+            shareRuler ? 'border-primary bg-primary/20 text-primary' : 'border-border bg-card/90 text-muted-foreground hover:text-foreground'
+          )}
+          aria-pressed={shareRuler}
+          onClick={() => useBattle.getState().setOptions({ shareRuler: !shareRuler })}
+          data-testid="share-ruler"
+        >
+          {shareRuler ? 'Players see the ruler' : 'Show the ruler to players'}
+        </button>
+      )}
+      {tokenCard}
       {gridOpen && (
         <GridSettingsPanel
           map={map}

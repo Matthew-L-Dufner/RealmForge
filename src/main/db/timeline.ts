@@ -301,7 +301,12 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
       sheet: sheetWithoutMissingFactions(normalizeSheet((c as { sheet?: unknown }).sheet), wikiIds),
       overlay: normalizeOverlayState((c as { overlay?: unknown }).overlay)
     })),
-    encounters: snap.encounters.map((e) => ({ ...e, campaignId })),
+    // Battle map tokens on maps deleted since come off the map.
+    encounters: snap.encounters.map((e) => ({
+      ...e,
+      campaignId,
+      combatants: e.combatants.map((c) => (c.token && !mapIds.has(c.token.mapId) ? { ...c, token: null } : c))
+    })),
     quests: snap.quests.map((q) => ({ ...q, campaignId, giverId: keep(q.giverId, creatureIds) })),
     // Older snapshots have no weights or shop rate flags (a rate other than 50 % was the DM's).
     loot: snap.loot.map((l) => ({ ...l, campaignId, weightLb: l.weightLb ?? 0, ownerId: keep(l.ownerId, charIds), wikiId: keep(l.wikiId, wikiIds) })),
