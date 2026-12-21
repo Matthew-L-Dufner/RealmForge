@@ -8,6 +8,9 @@ import {
   EyeOff,
   Hourglass,
   HeartHandshake,
+  MapPin,
+  MapPinOff,
+  MapPinned,
   MoreHorizontal,
   Plus,
   Shield,
@@ -104,6 +107,8 @@ interface Props {
   onChange(patch: Partial<Combatant>): void
   onRemove(): void
   onDuplicate(): void
+  /** Puts this combatant's token on the map open on the Maps page (battle map). */
+  onPlace?(): void
   /** House rules for pips, delays and the attack roller (combat running). */
   running?: boolean
   edition?: GameRules
@@ -144,7 +149,7 @@ function ActionPips({ c, edition, rules, pcLevel, onChange }: { c: Combatant; ed
 }
 
 /** One line of the initiative tracker. */
-export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDuplicate, running = false, edition = '5.5e', rules, targets = [], onHit, onActNow }: Props) {
+export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDuplicate, onPlace, running = false, edition = '5.5e', rules, targets = [], onHit, onActNow }: Props) {
   const pc = useParty((s) => (c.kind === 'pc' ? s.items.find((p) => p.id === c.refId) : undefined))
   const creature = useCreatures((s) => (c.kind === 'creature' ? s.items.find((x) => x.id === c.refId) : undefined))
   const updatePc = useParty((s) => s.update)
@@ -229,6 +234,12 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
               )}
               <span className={cn('truncate font-medium', c.defeated && 'line-through')}>{c.name}</span>
               {c.hidden && <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-label="Hidden from players" />}
+              {c.token && (
+                <MapPinned
+                  className={cn('size-3 shrink-0', c.token.hidden ? 'text-muted-foreground/60' : 'text-primary')}
+                  aria-label={c.token.hidden ? 'On the battle map, hidden from players' : 'On the battle map'}
+                />
+              )}
               {c.delayed && (
                 <span className="flex items-center gap-0.5 rounded bg-secondary px-1 text-[10px] text-muted-foreground">
                   <Hourglass className="size-2.5" /> Delayed
@@ -321,6 +332,22 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
             <DropdownMenuItem onSelect={() => onChange({ hidden: !c.hidden })}>
               {c.hidden ? <Eye /> : <EyeOff />} {c.hidden ? 'Show to players' : 'Hide from players'}
             </DropdownMenuItem>
+            {c.token ? (
+              <>
+                <DropdownMenuItem onSelect={() => onChange({ token: { ...c.token!, hidden: !c.token!.hidden } })}>
+                  <MapPin /> {c.token.hidden ? 'Show the token to players' : 'Hide the token from players'}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onChange({ token: null })}>
+                  <MapPinOff /> Take the token off the map
+                </DropdownMenuItem>
+              </>
+            ) : (
+              onPlace && (
+                <DropdownMenuItem onSelect={onPlace}>
+                  <MapPinned /> Put a token on the map
+                </DropdownMenuItem>
+              )
+            )}
             {c.kind !== 'pc' && (
               <>
                 <DropdownMenuItem onSelect={() => onChange({ ally: !c.ally })}>
@@ -418,6 +445,29 @@ export function CombatantRow({ combatant: c, isTurn, onChange, onRemove, onDupli
               <NumberField label="XP" value={c.xp} onChange={(xp) => onChange({ xp })} />
               <NumberField label="Legendary actions" value={c.legendaryMax} onChange={(legendaryMax) => onChange({ legendaryMax, legendaryUsed: Math.min(c.legendaryUsed, legendaryMax) })} />
             </div>
+          )}
+          {c.kind !== 'pc' && (
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="shrink-0">Players see it as</span>
+              <Input
+                value={c.playerLabel ?? ''}
+                placeholder={c.name}
+                onChange={(e) => onChange({ playerLabel: e.target.value })}
+                aria-label={`What players see ${c.name} as`}
+                className="h-7 max-w-56 text-xs"
+              />
+              {c.token && creature?.portraitPath && (
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={!!c.token.portrait}
+                    onChange={(e) => onChange({ token: { ...c.token!, portrait: e.target.checked } })}
+                    className="accent-primary"
+                  />
+                  Portrait on the token
+                </label>
+              )}
+            </label>
           )}
           <textarea
             value={c.notes}

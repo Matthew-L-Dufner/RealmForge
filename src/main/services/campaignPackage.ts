@@ -191,7 +191,12 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     for (const l of s.loot) add('wiki', l.wikiId)
     for (const x of s.shopStates) add('wiki', x.shopId)
     for (const x of s.shopTransactions) add('wiki', x.shopId)
-    for (const e of s.encounters) for (const c of e.combatants) if (c.kind === 'creature') add('creature', c.refId)
+    for (const e of s.encounters)
+      for (const c of e.combatants) {
+        if (c.kind === 'creature') add('creature', c.refId)
+        // Battle maps the fight's tokens stand on.
+        add('map', c.token?.mapId)
+      }
     for (const o of s.operations) add(o.ownerKind, o.ownerId)
     for (const l of s.links) add(l.toKind, l.toId)
     for (const k of s.knowledge ?? []) add(k.entityKind, k.entityId)

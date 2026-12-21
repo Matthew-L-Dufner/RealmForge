@@ -617,6 +617,19 @@ export interface CombatCondition {
 export const COMBATANT_KINDS = ['pc', 'creature', 'custom'] as const
 export type CombatantKind = (typeof COMBATANT_KINDS)[number]
 
+/** A combatant's token on a battle map (map pixels: the token's centre). */
+export interface CombatToken {
+  mapId: string
+  x: number
+  y: number
+  /** Kept off the Player View (the combatant still shows in initiative unless it is hidden too). */
+  hidden?: boolean
+  /** Size in grid squares set by hand; unset = from the stat block (PCs: 1). */
+  squares?: number | null
+  /** Players see the creature's portrait on its token (PCs always show theirs). */
+  portrait?: boolean
+}
+
 export interface Combatant {
   id: string
   kind: CombatantKind
@@ -659,6 +672,10 @@ export interface Combatant {
   overlay?: CharacterOverlayState | null
   /** Its temp HP came from a grant that doesn't stack (temp HP stacking rule; PCs keep it on the sheet). */
   tempLock?: boolean
+  /** Its token on a battle map; unset = not on a map. */
+  token?: CombatToken | null
+  /** What players see instead of its name ("Goblin 2", "?"); empty = its name. PCs always show their own. */
+  playerLabel?: string
 }
 
 /** Campaign content: an encounter, planned in the builder and run in the initiative tracker. */

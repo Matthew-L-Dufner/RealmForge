@@ -5,6 +5,8 @@
 import type {
   TrackerRecord,
   CampaignInfo,
+  Combatant,
+  FogShape,
   CharacterRecord,
   CreatureRecord,
   EncounterRecord,
@@ -23,6 +25,8 @@ import { formatDate, harptos, minutesToDate, normalizeCalendar, partOfDay, forma
 import {
   BLANK_FRAME,
   healthOf,
+  type PlayerArea,
+  type PlayerBattleToken,
   type PlayerBoardScene,
   type PlayerCombatant,
   type PlayerFrame,
@@ -35,6 +39,7 @@ import {
 import { isFogged } from './fog'
 import { sortByInitiative } from './encounter'
 import { pinShownAt } from './mapLayers'
+import { areaGeometry, areaLabel, runningEncounter, sideOf, tokenPx, tokenSquares, tokensOn, visionReveals, type BattleArea } from './battleMap'
 
 export type PlayerSceneMode = 'map' | 'board' | 'handout' | 'blank'
 
@@ -62,6 +67,20 @@ export interface PlayerViewSettings {
   board: BoardSettings
   handoutId: string | null
   blankMessage: string
+  /** Tokens of the running encounter on the map. */
+  showTokens: boolean
+  /** Where the initiative strip sits: beside the scene or along the bottom. */
+  initiativeAt: 'side' | 'bottom'
+  /** Bigger initiative strip for a TV across the room. */
+  initiativeLarge: boolean
+  /** Pan to whoever's turn it is (to their token, when players can see it). */
+  followTurn: boolean
+  /** Squares across the screen while panning to the active token (without "Match my zoom and pan"). */
+  followSquares: number
+  /** Fog cut away within this many feet of the party's tokens; null = off. */
+  visionFt: number | null
+  /** What the party saw stays revealed: the DM map adds it to the fog as tokens move on. */
+  visionKeep: boolean
 }
 
 export const DEFAULT_BOARD: BoardSettings = { quests: true, finished: false, places: true, people: true, lore: true }
@@ -76,7 +95,14 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerViewSettings = {
   showParty: true,
   board: DEFAULT_BOARD,
   handoutId: null,
-  blankMessage: ''
+  blankMessage: '',
+  showTokens: true,
+  initiativeAt: 'side',
+  initiativeLarge: false,
+  followTurn: false,
+  followSquares: 16,
+  visionFt: null,
+  visionKeep: false
 }
 
 export interface ViewRect {
@@ -110,6 +136,71 @@ export interface FrameInputs {
   creatures?: CreatureRecord[]
   /** The death saves house rule keeps death saving throws secret: they stay off the party bar. */
   hideDeathSaves?: boolean
+  /** The encounter chosen on the Combat page (its tokens show while it runs). */
+  selectedEncounterId?: string | null
+  /** Spell areas the DM put on maps; only those marked shown reach the players. */
+  areas?: BattleArea[]
+  /** The ruler the DM shares with the players. */
+  measure?: { mapId: string; points: number[]; label: string } | null
+}
+
+/**
+ * The running encounter's tokens on this map that players may see: never a hidden combatant
+ * or a hidden token, and never one under the fog (a PC's own token shows, like the party
+ * token). Players get the player label, a health word, conditions and a ring on whoever's turn
+ * it is; the portrait only for PCs and creatures the DM shows. No HP, AC, stats or notes.
+ */
+export function battleTokens(
+  inp: Pick<FrameInputs, 'encounters' | 'party' | 'creatures' | 'selectedEncounterId'>,
+  map: MapRecord,
+  fog: FogShape[] | null
+): PlayerBattleToken[] {
+  const enc = runningEncounter(inp.encounters, inp.selectedEncounterId)
+  if (!enc) return []
+  const creatures = new Map((inp.creatures ?? []).map((c) => [c.id, c]))
+  const out: PlayerBattleToken[] = []
+  for (const c of tokensOn(enc, map.id)) {
+    if (c.hidden || c.token.hidden) continue
+    if (c.kind !== 'pc' && fog && isFogged(fog, c.token)) continue
+    const pc = c.kind === 'pc' ? inp.party.find((p) => p.id === c.refId) : undefined
+    const creature = c.kind === 'creature' && c.refId ? creatures.get(c.refId) : undefined
+    const cur = pc ? pc.hpCurrent : c.hpCurrent
+    const max = pc ? pc.hpMax : c.hpMax
+    out.push({
+      id: c.id,
+      x: c.token.x,
+      y: c.token.y,
+      size: tokenPx(map, tokenSquares(c, creature?.stats ?? c.stats)),
+      label: pc?.name ?? playerName(c),
+      side: sideOf(c),
+      portraitPath: pc ? (pc.portraitPath ?? null) : c.token.portrait ? (creature?.portraitPath ?? null) : null,
+      health: c.defeated ? 'down' : healthOf(cur, max),
+      conditions: c.conditions.map((k) => k.name),
+      defeated: c.defeated,
+      current: c.id === enc.turnId
+    })
+  }
+  return out
+}
+
+/** What players call a combatant: its player label, else its name. */
+export const playerName = (c: Pick<Combatant, 'name' | 'playerLabel'>): string => c.playerLabel?.trim() || c.name
+
+/** Where the party is on a map: the party token and the PCs' tokens players can see (vision comes from these). */
+export function partyEyes(inp: Pick<FrameInputs, 'encounters' | 'mapStates' | 'selectedEncounterId'>, mapId: string): { x: number; y: number }[] {
+  const pts: { x: number; y: number }[] = []
+  const st = inp.mapStates[mapId]
+  if (st && st.partyX !== null && st.partyY !== null) pts.push({ x: st.partyX, y: st.partyY })
+  for (const c of tokensOn(runningEncounter(inp.encounters, inp.selectedEncounterId), mapId)) {
+    if (c.kind === 'pc' && !c.hidden && !c.token.hidden) pts.push({ x: c.token.x, y: c.token.y })
+  }
+  return pts
+}
+
+function playerAreas(inp: FrameInputs, map: MapRecord): PlayerArea[] {
+  return (inp.areas ?? [])
+    .filter((a) => a.mapId === map.id && a.shown)
+    .map((a) => ({ ...areaGeometry(a, map), id: a.id, color: a.color, label: areaLabel(a), labelX: a.x, labelY: a.y }))
 }
 
 function mapScene(inp: FrameInputs): PlayerScene {
@@ -118,9 +209,20 @@ function mapScene(inp: FrameInputs): PlayerScene {
   if (!map) return { kind: 'blank', message: inp.settings.blankMessage }
   const state = inp.mapStates[map.id]
   const fogOn = !!state?.fogEnabled
-  const fog = fogOn ? state!.fog : []
+  const s = inp.settings
+  // Vision: the fog is cut away around the party (after the DM's own edits, so it always shows what they see).
+  const vision = fogOn && s.visionFt ? visionReveals(map, partyEyes(inp, map.id), s.visionFt) : []
+  const fog = fogOn ? [...state!.fog, ...vision] : []
   const dmView = inp.dmViews[map.id]
-  const view = inp.settings.followView ? (dmView ?? null) : null
+  const combat = s.showTokens ? battleTokens(inp, map, fogOn ? fog : null) : []
+  let view: ViewRect | null = s.followView ? (dmView ?? null) : null
+  const turn = s.followTurn ? combat.find((t) => t.current) : undefined
+  if (turn) {
+    // Pan to the active token: the DM's zoom while following it, else a fixed number of squares across.
+    const width = view?.width ?? Math.max(1, s.followSquares) * tokenPx(map, 1)
+    const height = view?.height ?? width * (9 / 16)
+    view = { x: turn.x - width / 2, y: turn.y - height / 2, width, height, layer: view?.layer ?? null }
+  }
   // Markers show at the layer the players see: the DM's while following them, else the map's own.
   const layer = view?.layer ?? map.layer ?? null
   const pins = inp.pins
@@ -152,11 +254,18 @@ function mapScene(inp: FrameInputs): PlayerScene {
     showPinLabels: inp.settings.showPinLabels,
     party,
     tokens,
+    combat,
+    areas: playerAreas(inp, map),
+    measure: inp.measure && inp.measure.mapId === map.id && inp.measure.points.length >= 4 ? { points: inp.measure.points, label: inp.measure.label } : null,
     view: view ? { x: view.x, y: view.y, width: view.width, height: view.height } : null
   }
 }
 
-export function playerInitiative(enc: EncounterRecord | undefined, party: CharacterRecord[]): PlayerInitiative | null {
+export function playerInitiative(
+  enc: EncounterRecord | undefined,
+  party: CharacterRecord[],
+  layout: Pick<PlayerViewSettings, 'initiativeAt' | 'initiativeLarge'> = DEFAULT_PLAYER_SETTINGS
+): PlayerInitiative | null {
   if (!enc || enc.status !== 'running' || enc.round < 1) return null
   const combatants: PlayerCombatant[] = sortByInitiative(enc.combatants)
     .filter((c) => !c.hidden)
@@ -167,15 +276,15 @@ export function playerInitiative(enc: EncounterRecord | undefined, party: Charac
       const temp = pc ? pc.hpTemp : c.hpTemp
       return {
         id: c.id,
-        name: pc?.name ?? c.name,
-        side: c.kind === 'pc' ? 'party' : c.ally ? 'ally' : 'enemy',
+        name: pc?.name ?? playerName(c),
+        side: sideOf(c),
         current: c.id === enc.turnId,
         hp: c.kind === 'pc' ? { current: cur, max, temp } : null,
         health: c.defeated ? 'down' : healthOf(cur, max),
         conditions: c.conditions.map((k) => k.name)
       }
     })
-  return { name: enc.name, round: enc.round, combatants }
+  return { name: enc.name, round: enc.round, combatants, at: layout.initiativeAt === 'bottom' ? 'bottom' : 'side', large: !!layout.initiativeLarge }
 }
 
 export function playerClock(campaign: CampaignInfo | null): string | null {
@@ -267,7 +376,7 @@ export function buildPlayerFrame(inp: FrameInputs): PlayerFrame {
 
   return {
     scene,
-    initiative: s.showInitiative ? playerInitiative(inp.encounters.find((e) => e.status === 'running'), inp.party) : null,
+    initiative: s.showInitiative ? playerInitiative(runningEncounter(inp.encounters, inp.selectedEncounterId), inp.party, s) : null,
     clock: s.showClock ? playerClock(inp.campaign) : null,
     party:
       s.showParty && inp.party.length > 0

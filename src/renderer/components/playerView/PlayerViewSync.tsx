@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { buildPlayerFrame } from '../../lib/playerFrame'
 import { useCreatures, useEncounters, useHandouts, useHouseRules, useKnowledge, useParty, useQuests, useTrackers, useWiki } from '../../stores/codexStores'
+import { useBattle } from '../../stores/battleStore'
 import { useMapState } from '../../stores/mapStateStore'
 import { currentRules } from '../../stores/houseRulesStore'
 import { useMaps } from '../../stores/mapStore'
@@ -23,6 +24,7 @@ export function PlayerViewSync() {
       const pv = usePlayerView.getState()
       const maps = useMaps.getState()
       const session = useWorld.getState().session
+      const battle = useBattle.getState()
       const frame = buildPlayerFrame({
         settings: pv.settings,
         activeMapId: maps.activeMapId,
@@ -32,6 +34,9 @@ export function PlayerViewSync() {
         dmViews: pv.dmViews,
         handouts: useHandouts.getState().items,
         encounters: useEncounters.getState().items,
+        selectedEncounterId: useEncounters.getState().selectedId,
+        areas: battle.areas,
+        measure: battle.measure,
         party: useParty.getState().items,
         trackers: useTrackers.getState().items,
         quests: useQuests.getState().items,
@@ -52,6 +57,10 @@ export function PlayerViewSync() {
       usePlayerView.subscribe(schedule),
       useMaps.subscribe(schedule),
       useMapState.subscribe(schedule),
+      useBattle.subscribe((s, prev) => {
+        // Picking a token on the DM map changes nothing players see.
+        if (s.areas !== prev.areas || s.measure !== prev.measure) schedule()
+      }),
       useHandouts.subscribe(schedule),
       useEncounters.subscribe(schedule),
       useParty.subscribe(schedule),

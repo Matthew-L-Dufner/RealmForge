@@ -1,4 +1,4 @@
-import { CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, Layers, MapPinPlus, Maximize, Ruler, Scaling, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
+import { CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, Layers, MapPinPlus, Maximize, Ruler, Scaling, Target, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
 import { PIN_CATEGORIES } from '@shared/domain'
 import { PIN_META } from '../../lib/pins'
 import { cn } from '../../lib/utils'
@@ -74,6 +74,7 @@ export function MapToolbar({
     { id: 'party', icon: Star, label: 'Place Party Token', shortcut: 'T' },
     { id: 'tracker', icon: Footprints, label: 'Place NPC / Monster Token', shortcut: 'A' },
     { id: 'ruler', icon: Ruler, label: 'Distance Ruler', shortcut: 'R' },
+    { id: 'area', icon: Target, label: 'Spell Area', shortcut: 'S' },
     { id: 'calibrate', icon: Scaling, label: 'Calibrate Scale', shortcut: 'C' }
   ]
   // Fog, the party token and NPC tokens belong to a campaign.
