@@ -298,7 +298,7 @@ export type ZonePatch = Partial<
 /* ------------------------------ World Wiki ------------------------------ */
 
 /** World pages (location … item) and homebrew rules entries (spell … feat, see `shared/homebrew.ts`). */
-export const WIKI_TYPES = ['location', 'faction', 'lore', 'deity', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat'] as const
+export const WIKI_TYPES = ['location', 'faction', 'lore', 'deity', 'shop', 'item', 'spell', 'class', 'subclass', 'species', 'feat', 'recipe'] as const
 export type WikiType = (typeof WIKI_TYPES)[number]
 
 export interface ShopItem {
@@ -1067,6 +1067,128 @@ export interface GatherResult {
   loot: { upserted: LootItemRecord[]; removed: string[] }
 }
 
+/* ------------------------- Crafting (Phase 20) ------------------------- */
+
+export const CRAFT_KINDS = ['craft', 'salvage'] as const
+export type CraftKind = (typeof CRAFT_KINDS)[number]
+export const CRAFT_STATUSES = ['active', 'success', 'failure'] as const
+export type CraftStatus = (typeof CRAFT_STATUSES)[number]
+
+/** The crafting check, rolled when the project starts. */
+export interface CraftCheck {
+  rolls: number[]
+  kept: number
+  mode: 'normal' | 'advantage' | 'disadvantage'
+  bonus: number
+  dc: number
+  total: number
+  success: boolean
+  nat1: boolean
+  nat20: boolean
+  /** A natural 20 halved the work. */
+  halved: boolean
+  /** A failed natural 1 loses the materials. */
+  ruined: boolean
+  /** The natural 1 may still be re-rolled once (for more work). */
+  canReroll: boolean
+  rerolled: boolean
+}
+
+/** A material a project took from loot (or used from outside it, `lootId` null). */
+export interface CraftMaterial {
+  name: string
+  lootId: string | null
+  qty: number
+  /** The loot row as it was, to bring it back if it was used up. */
+  item: LootItemCreate | null
+}
+
+/** Loot a project put in (its result, materials given back or salvaged): undo takes it out again. */
+export interface CraftOutput {
+  lootId: string
+  name: string
+  qty: number
+}
+
+/** Campaign content: a crafting project worked in blocks on the clock, or an item taken apart. */
+export interface CraftingProjectRecord {
+  id: string
+  campaignId: string
+  kind: CraftKind
+  /** The recipe page (world content), null when typed in by hand or the page was deleted. */
+  recipeId: string | null
+  name: string
+  profession: string
+  characterId: string | null
+  /** Material tier id or name. */
+  tier: string
+  complexity: string
+  dc: number
+  blocksTotal: number
+  blocksDone: number
+  /** Workers: blocks of work done per block of time. */
+  crew: number
+  materials: CraftMaterial[]
+  resultName: string
+  resultQty: number
+  /** The result goes to the crafter (true) or the party stash. */
+  carry: boolean
+  status: CraftStatus
+  check: CraftCheck | null
+  outputs: CraftOutput[]
+  gains: ProfessionGain[]
+  /** Salvage: the share of the materials kept (percent). */
+  salvagePct: number | null
+  /** In-game time (minutes since year 0). */
+  startedAt: number
+  finishedAt: number | null
+  note: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CraftStartInput {
+  recipeId: string | null
+  name: string
+  profession: string
+  characterId: string | null
+  tier: string
+  complexity: string
+  dc: number
+  blocks: number
+  crew: number
+  materials: { name: string; lootId: string | null; qty: number }[]
+  resultName: string
+  resultQty: number
+  carry: boolean
+  check: CraftCheck | null
+  note: string
+}
+
+export interface CraftSalvageInput {
+  /** The item taken apart (one of it). */
+  lootId: string
+  recipeId: string | null
+  profession: string
+  characterId: string | null
+  pct: number
+  /** Materials back, already worked out from the recipe and the share. */
+  returns: { name: string; qty: number }[]
+  blocks: number
+  xp: number
+  /** Who carries what comes back: the character (true) or the party stash. */
+  carry: boolean
+  note: string
+}
+
+export interface CraftResult {
+  projects: CraftingProjectRecord[]
+  /** Projects removed (a cancel or an undo). */
+  removed: string[]
+  characters: CharacterRecord[]
+  loot: { upserted: LootItemRecord[]; removed: string[] }
+}
+
 /* ------------------------- NPC & monster tracker (Phase 6) ------------------------- */
 
 /**
@@ -1239,6 +1361,7 @@ export interface CampaignSnapshot {
   links: SnapshotLink[]
   knowledge: KnowledgeRecord[]
   finds: GatheringFindRecord[]
+  crafting: CraftingProjectRecord[]
 }
 
 /** The campaign shown as it was at `time` (read-only) while the real clock stays at `presentTime`. */

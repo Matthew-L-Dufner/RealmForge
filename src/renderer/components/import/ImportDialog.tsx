@@ -64,6 +64,7 @@ const KIND_ICON: Record<ReviewKind, LucideIcon> = {
   subclass: WIKI_META.subclass.icon,
   species: WIKI_META.species.icon,
   feat: WIKI_META.feat.icon,
+  recipe: WIKI_META.recipe.icon,
   npc: UserRound,
   monster: Skull,
   quest: ScrollText,

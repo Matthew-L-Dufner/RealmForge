@@ -1,10 +1,14 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import {
+  CRAFT_DC_FROM,
   PROFESSION_KINDS,
   slugId,
   YIELD_MODE_LABELS,
   YIELD_MODES,
+  type ComplexityLevel,
+  type CraftingCrits,
+  type CraftingParams,
   type GatheringCrits,
   type GatheringParams,
   type GearTier,
@@ -13,8 +17,10 @@ import {
   type ProfessionDef,
   type ProfessionsParams,
   type ResourceTier,
-  type StudySource
+  type StudySource,
+  type TierBlocks
 } from '@shared/professions'
+import { useActiveRules } from '../../stores/houseRulesStore'
 import { Button } from '../ui/button'
 import { Input, NativeSelect } from '../ui/input'
 import { Switch } from '../ui/switch'
@@ -367,6 +373,139 @@ export function GatheringParamsEditor({ params, onChange }: { params: GatheringP
             <Num label="In (minutes)" value={c.double20.minutes} min={0} blank="usual" hint="Empty: the usual time" onChange={(minutes) => crits({ double20: { ...c.double20!, minutes } })} />
           </div>
         )}
+      </Section>
+    </div>
+  )
+}
+
+/* -------------------------------- crafting -------------------------------- */
+
+const DC_FROM_LABELS: Record<(typeof CRAFT_DC_FROM)[number], string> = { tier: "The material tier's search DC", fixed: 'A base DC' }
+
+/** A percent range (both ends the same for a fixed share; the rule sorts them). */
+function PctRange({ label, value, onChange }: { label: string; value: [number, number]; onChange(v: [number, number]): void }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1">
+        <NumCell label={`${label} from`} value={value[0]} onChange={(v) => onChange([v ?? 0, value[1]])} />
+        <span className="text-xs text-muted-foreground">to</span>
+        <NumCell label={`${label} to`} value={value[1]} onChange={(v) => onChange([value[0], v ?? 0])} />
+      </div>
+    </label>
+  )
+}
+
+export function CraftingParamsEditor({ params, onChange }: { params: CraftingParams; onChange(p: CraftingParams): void }) {
+  const set = (patch: Partial<CraftingParams>) => onChange({ ...params, ...patch })
+  const crits = (patch: Partial<CraftingCrits>) => set({ crits: { ...params.crits, ...patch } })
+  const { complexity, tierBlocks, crits: c, salvage } = params
+  const gatheringTiers = useActiveRules().gathering?.tiers ?? []
+  const unused = gatheringTiers.filter((t) => !tierBlocks.some((b) => b.tier === t.id))
+  const tierName = (id: string) => gatheringTiers.find((t) => t.id === id)?.name ?? id
+  return (
+    <div className="flex flex-col gap-3" data-testid="crafting-params">
+      <Section title="Work blocks" hint="Projects are worked in blocks of game time; recipes give their work in blocks.">
+        <div className={grid}>
+          <Num label="Minutes per block" value={params.blockMinutes} min={1} onChange={(blockMinutes) => set({ blockMinutes: blockMinutes ?? 60 })} />
+          <Num label="Hours in a work day" value={params.workDayHours} min={0.25} max={24} step={0.25} onChange={(workDayHours) => set({ workDayHours: workDayHours ?? 8 })} />
+        </div>
+        <Toggle label="Round multiplied blocks up" checked={params.roundUp} onChange={(roundUp) => set({ roundUp })} />
+      </Section>
+
+      <Section title="Check DC" hint="A recipe with a DC of its own uses it; otherwise the DC is built from these.">
+        <div className={grid}>
+          <Choice label="Base of the DC" value={params.dcFrom} options={CRAFT_DC_FROM} labels={DC_FROM_LABELS} onChange={(dcFrom) => set({ dcFrom })} />
+          <Num
+            label={params.dcFrom === 'tier' ? 'Base DC (no tier)' : 'Base DC'}
+            value={params.baseDc}
+            min={0}
+            onChange={(baseDc) => set({ baseDc: baseDc ?? 10 })}
+          />
+        </div>
+        <Head cols="1.5fr 1fr auto" names={['Complexity', '+DC', '']} />
+        {complexity.map((l, i) => (
+          <div key={l.id || i} className="grid items-center gap-2" style={{ gridTemplateColumns: '1.5fr 1fr auto' }} data-testid="complexity-row">
+            <TextCell label={`Complexity ${i + 1}`} value={l.name} onChange={(name) => set({ complexity: replace<ComplexityLevel>(complexity, i, { name }) })} />
+            <NumCell label={`DC of ${l.name || 'complexity'}`} value={l.dc} onChange={(dc) => set({ complexity: replace<ComplexityLevel>(complexity, i, { dc: dc ?? 0 }) })} />
+            <RemoveButton label={`Remove ${l.name || 'complexity'}`} onClick={() => set({ complexity: without(complexity, i) })} />
+          </div>
+        ))}
+        <AddButton
+          label="Add complexity"
+          onClick={() => set({ complexity: [...complexity, { id: slugId('level', complexity.map((l) => l.id)), name: '', dc: (complexity.at(-1)?.dc ?? 0) + 2 }] })}
+        />
+      </Section>
+
+      <Section
+        title="Work by material tier"
+        hint={gatheringTiers.length ? 'Blocks × this for materials of a tier (tiers not listed: × 1).' : 'Add the gathering rule to name resource tiers; blocks are then multiplied per tier.'}
+      >
+        {tierBlocks.length > 0 && <Head cols="1.5fr 1fr auto" names={['Tier', 'Blocks ×', '']} />}
+        {tierBlocks.map((b, i) => (
+          <div key={b.tier || i} className="grid items-center gap-2" style={{ gridTemplateColumns: '1.5fr 1fr auto' }} data-testid="tier-blocks-row">
+            {gatheringTiers.length ? (
+              <NativeSelect
+                value={b.tier}
+                aria-label={`Tier ${i + 1}`}
+                onChange={(e) => set({ tierBlocks: replace<TierBlocks>(tierBlocks, i, { tier: e.target.value }) })}
+                className="h-8 text-sm"
+              >
+                {!gatheringTiers.some((t) => t.id === b.tier) && <option value={b.tier}>{b.tier}</option>}
+                {gatheringTiers
+                  .filter((t) => t.id === b.tier || !tierBlocks.some((x) => x.tier === t.id))
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name || t.id}
+                    </option>
+                  ))}
+              </NativeSelect>
+            ) : (
+              <TextCell label={`Tier ${i + 1}`} value={b.tier} onChange={(tier) => set({ tierBlocks: replace<TierBlocks>(tierBlocks, i, { tier: tier.toLowerCase() }) })} />
+            )}
+            <NumCell label={`Blocks × for ${tierName(b.tier) || 'tier'}`} value={b.multiplier} step={0.25} onChange={(m) => set({ tierBlocks: replace<TierBlocks>(tierBlocks, i, { multiplier: m ?? 1 }) })} />
+            <RemoveButton label={`Remove ${tierName(b.tier) || 'tier'}`} onClick={() => set({ tierBlocks: without(tierBlocks, i) })} />
+          </div>
+        ))}
+        {(unused.length > 0 || !gatheringTiers.length) && (
+          <AddButton
+            label="Add tier"
+            onClick={() => {
+              const tier = unused[0]?.id ?? ''
+              set({ tierBlocks: [...tierBlocks, { tier, multiplier: (tierBlocks.at(-1)?.multiplier ?? 1) + 0.5 }] })
+            }}
+          />
+        )}
+      </Section>
+
+      <Section title="XP and failure">
+        <div className={grid}>
+          <Num label="Profession XP per block" value={params.xpPerBlock} min={0} step={0.5} onChange={(xpPerBlock) => set({ xpPerBlock: xpPerBlock ?? 0 })} />
+          <Num label="XP for a finished item" value={params.successXp} min={0} onChange={(successXp) => set({ successXp: successXp ?? 0 })} />
+          <Num label="Materials back on a failure (%)" value={params.failReturnPct} min={0} max={100} onChange={(failReturnPct) => set({ failReturnPct: failReturnPct ?? 0 })} />
+        </div>
+      </Section>
+
+      <Section title="Critical results" hint="The check is rolled when a project starts.">
+        <Toggle label="A natural 1 fails" checked={c.nat1Fails} onChange={(nat1Fails) => crits({ nat1Fails, nat1Ruins: nat1Fails && c.nat1Ruins })} />
+        {c.nat1Fails && <Toggle label="…and ruins the materials" checked={c.nat1Ruins} onChange={(nat1Ruins) => crits({ nat1Ruins })} />}
+        <Toggle label="A natural 1 may be re-rolled once" checked={c.reroll !== null} onChange={(on) => crits({ reroll: on ? { maxDc: 15, minutes: params.blockMinutes } : null })} />
+        {c.reroll && (
+          <div className={grid}>
+            <Num label="On checks up to DC" value={c.reroll.maxDc} min={0} onChange={(maxDc) => crits({ reroll: { ...c.reroll!, maxDc: maxDc ?? 0 } })} />
+            <Num label="For more work (minutes)" value={c.reroll.minutes} min={0} hint="Added to the project as blocks" onChange={(minutes) => crits({ reroll: { ...c.reroll!, minutes: minutes ?? 0 } })} />
+          </div>
+        )}
+        <Toggle label="A natural 20 succeeds" checked={c.nat20Succeeds} onChange={(nat20Succeeds) => crits({ nat20Succeeds })} />
+        <Toggle label="A natural 20 halves the work" checked={c.nat20Halves} onChange={(nat20Halves) => crits({ nat20Halves })} />
+      </Section>
+
+      <Section title="Salvage" hint="Taking an item apart gives back a share of its recipe's materials, rolled in the range.">
+        <div className={grid}>
+          <PctRange label="Mundane items (%)" value={salvage.mundane} onChange={(mundane) => set({ salvage: { ...salvage, mundane } })} />
+          <PctRange label="Magic items (%)" value={salvage.magic} onChange={(magic) => set({ salvage: { ...salvage, magic } })} />
+          <Num label="Blocks to take apart" value={salvage.blocks} min={0} onChange={(blocks) => set({ salvage: { ...salvage, blocks: blocks ?? 0 } })} />
+        </div>
       </Section>
     </div>
   )

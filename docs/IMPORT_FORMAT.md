@@ -1,7 +1,7 @@
 # RealmForge import bundles (`.rforge.json`)
 
 A bundle is one JSON file that adds wiki pages, NPCs/monsters, quests, random tables,
-interactive maps, player characters, encounters, a calendar and its events, handouts, lore reactions, house rules, species adjustment overlays and homebrew (spells, classes, subclasses, species, feats) in a single step. You can get one in three ways:
+interactive maps, player characters, encounters, a calendar and its events, handouts, lore reactions, house rules, species adjustment overlays and homebrew (spells, classes, subclasses, species, feats, crafting recipes) in a single step. You can get one in three ways:
 
 - **Claude chat.** Copy the prompt (import dialog › *Copy prompt for Claude*, `Ctrl+K` ›
   *Copy Claude prompt*, or Settings › Import), paste it into a conversation and describe what you
@@ -26,10 +26,11 @@ Every section is optional. Unknown fields are ignored. `normalizeBundle()` also 
 common alternatives:
 
 - `npcs`, `monsters`, `locations`, `factions`, `deities` (or `gods`), `lore`, `shops` or `items` arrays,
-  and the homebrew arrays `spells`, `classes`, `subclasses`, `species` and `feats` (see below).
+  and the homebrew arrays `spells`, `classes`, `subclasses`, `species`, `feats` and `recipes` (see below).
 - Other words for a wiki entry's `type`: `god`, `goddess` (deity); `group`, `organization`, `guild`,
   `religion`, `church`, `order` (faction); `place`, `region`, `city`, `town`, `village`, `dungeon`
-  (location); `magic item` (item); `race` (species); `history`, `legend` (lore). `guild`,
+  (location); `magic item` (item); `race` (species); `schematic`, `formula`, `blueprint`, `pattern`,
+  `crafting recipe` (recipe); `history`, `legend` (lore). `guild`,
   `religion`, `church`, `region`, `city`, `town`, `village`, `dungeon`, `history` and `legend` also
   set the page's kind or category.
 - A table entry `range` such as `"3-4"` in place of `weight`.
@@ -123,9 +124,9 @@ text shown on the House Rules page and in the quick reference.
   `freeSpeech`, `tempHp`, `critShatter`, `critHealing`, `enchantments`, `materials`, the optional rules `critDamage`,
   `initiative`, `monsterHp`, `deathSaves`, `flanking`, `concentration`, `potions`, `resting`,
   `levelling`, `encumbrance`, `exhaustion`, `levelUpHp`, `abilityMax` and `shopRates`, the profession rules
-  `professions` and `gathering`, or `reference` (shown, not run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
+  `professions`, `gathering` and `crafting`, or `reference` (shown, not run). Spellings such as `trait-dc`, `downed-option`, `temporary-hit-points`, `critical-hits`,
   `group-initiative`, `gritty-realism`, `milestone`, `carrying-capacity`, `critical-shatter` or
-  `critical-healing`, `ability-score-maximum`, `mastery`, `foraging` or `resource-tiers` are read too; an unknown
+  `critical-healing`, `ability-score-maximum`, `mastery`, `foraging`, `resource-tiers`, `craft`, `salvage` or `refining` are read too; an unknown
   kind becomes `reference`. The settings of each kind are listed in `HOUSE_RULE_SHAPES`
   (`src/shared/bundleGuide.ts`), generated from the catalogue in `src/shared/houseRules.ts`.
 - `params` may be an object or a JSON string. Missing or invalid settings take the kind's defaults.
@@ -182,7 +183,30 @@ text shown on the House Rules page and in the quick reference.
   unit from easy tiers (`nat1SalvageRank`, `nat1SalvageMaxDc`), `nat20Succeeds`, a better tier on a
   natural 20 search (`nat20Tier`, a tier id) with a minimum yield (`nat20MinUnits`), and natural 20
   gathers (`nat20Gather: { "units", "minutes" or null, "tiers": [] }`, `double20: { "units", "minutes" }`).
-  These two rules are not read from prose documents; enter them on the House Rules page or in a bundle.
+- **Crafting** (`crafting`, the Crafting page):
+  ```json
+  { "kind": "crafting", "title": "Crafting", "params": {
+      "blockMinutes": 60, "workDayHours": 8, "dcFrom": "tier", "baseDc": 10,
+      "complexity": [ { "id": "simple", "name": "Simple", "dc": 0 }, { "id": "standard", "name": "Standard", "dc": 2 },
+                      { "id": "complex", "name": "Complex", "dc": 5 } ],
+      "tierBlocks": [ { "tier": "rare", "multiplier": 2 } ], "roundUp": true,
+      "xpPerBlock": 1, "successXp": 10, "failReturnPct": 50,
+      "crits": { "nat1Fails": true, "nat1Ruins": false, "reroll": { "maxDc": 15, "minutes": 30 },
+                 "nat20Succeeds": true, "nat20Halves": true },
+      "salvage": { "mundane": [40, 60], "magic": [20, 30], "blocks": 1 } } }
+  ```
+  Work is done in blocks of `blockMinutes`; *Work a day* is `workDayHours` of blocks. The check's DC
+  is the material tier's DC in the gathering rule (`dcFrom: "tier"`) or `baseDc` (`"fixed"`), plus
+  the recipe's `complexity` level; a recipe's own DC wins. Materials of a tier listed in
+  `tierBlocks` multiply the work (rounded up with `roundUp`, otherwise to the nearest). The check is
+  rolled when a project starts: `nat1Fails`/`nat20Succeeds` make natural rolls fail or succeed,
+  `nat1Ruins` loses the materials on a failed natural 1, `reroll` (or `null`) lets a natural 1 on a
+  check of `maxDc` or lower be re-rolled once for `minutes` more work, `nat20Halves` halves the
+  blocks. A finished item gives `xpPerBlock` profession XP per block plus `successXp`; a failure
+  gives back `failReturnPct` percent of the materials. Taking an item apart takes `salvage.blocks`
+  and gives back a share of its recipe's materials rolled in the `mundane` or `magic` range.
+  These three rules are also read from rules documents (see *Rules documents* below); the House
+  Rules page edits every setting.
 - `editions` (`3.5e`, `5e`, `5.5e`) limits a rule to campaigns with those game rules; `[]` means
   every campaign. Left out, it takes the kind's default (the dim-light trait is 5.5e only, the downed
   option 5e and 5.5e).
@@ -205,6 +229,18 @@ text shown on the House Rules page and in the quick reference.
   document, a section headed *House Rules* (or *Homebrew*, *Variant*, *Optional* rules) is read the
   same way. In a notes folder, a note with `type: rules`, in a `Rules/` folder, or that reads as a
   rules document becomes house rules.
+- **Profession, gathering and crafting rules in documents.** Under a heading or in a sentence about
+  crafting, gathering, salvage, professions or recipes, tables and lines become settings of these
+  three rules, merged into one rule each: a mastery table (*Rank | Title | XP | Bonus*; XP may be
+  cumulative or "XP to next"), resource tiers (*Tier | DC | Points | Time | XP*, and a work
+  multiplier column for crafting), complexity levels (*Complexity | DC*), gear tiers, study sources,
+  searches per travel pace, a profession list and salvage shares; sentences such as "a work block is
+  30 minutes", "a work day is 6 hours", "salvage returns 40–60% of the materials (20% for magic
+  items)", "a failed check returns half the materials", "a natural 1 on DC 15 or lower may be
+  re-rolled for 30 more minutes", "a natural 20 halves the crafting time", "1 XP per block", "a
+  search takes 30 minutes", "finds respawn after 7 days" or "each find raises the DC by 2". Recipe
+  tables in the same document become recipes (see *Crafting recipes*), and their professions join
+  the professions rule as crafting professions.
 
 ## Homebrew
 
@@ -251,6 +287,49 @@ or Hit Point Die line), subclasses ("(Fighter Subclass)"), species (Creature Typ
 lines) and feats (an "Origin Feat" or prerequisite line); the lines read into fields are left out of
 the page text. Notes in `Spells/`, `Classes/`, `Subclasses/`, `Species/` (or `Races/`) and `Feats/`
 folders, or with `type: spell` and so on, become homebrew too, with fields from front matter.
+
+## Crafting recipes
+
+A recipe is a wiki entry of type `recipe` (in `wiki`, or in the `recipes` array), listed on the
+Homebrew page. A recipe page has a *Craft this* button that starts a project on the Crafting page.
+Its `fields` (all text):
+
+| Field | What it holds |
+|---|---|
+| `profession` | The crafting profession ("Smithing") |
+| `materials` | What it uses: "2 iron ingot, 1 leather strip", one per line, with "+", "and" or ";"; ranges ("4–6 nails") and alternatives ("hide or fur") work |
+| `blocks` | The work: blocks ("6", "12–18"), a time ("3 hours", "2 work days") or blocks per material tier ("Common 1, Rare 2") |
+| `dc` | The check: "15" is the DC, "+2" adds to the material tier's DC, or per tier ("Rare +2, Very rare +5") |
+| `complexity` | A complexity level of the crafting rule ("Standard") |
+| `result` | What it makes, with a quantity ("2 healing salve"); the title when left out |
+| `makes` | Items the recipe covers ("Longsword, Scimitar"); one is picked as the result |
+| `tier` | A material tier the recipe fixes |
+| `rank` | The minimum profession rank |
+
+The fields may also sit on the entry itself, under other names: `ingredients`, `inputs` or
+`requires` (materials), `output`, `yields`, `produces` or `creates` (result), `workBlocks`, `work` or
+`craftingTime` (blocks), `difficulty` (complexity), `examples` or `covers` (makes), `trade`,
+`craft` or `craftingProfession` (profession), `minRank` or `mastery` (rank), `materialTier`
+(tier). `materials` may be a list of strings or of `{ "name": …, "qty": … }` objects.
+
+```json
+{ "recipes": [
+    { "title": "Copper Gear", "profession": "Tinkering", "complexity": "Standard",
+      "materials": [ { "name": "copper ingot", "qty": 2 }, "1 rivet" ], "blocks": "3 hours",
+      "dc": "+1", "result": "2 copper gear" } ] }
+```
+
+In play, a project takes its materials out of the crafter's (or the party's) loot when it starts
+and rolls the check then; working it moves the clock by its blocks (several workers do one block
+each per block of time). When it is done the result goes into loot, or part of the materials come
+back on a failure, and the crafter gets profession XP. Every project and salvage can be undone.
+
+Offline, documents give recipes from tables with a materials column plus a name or result column
+and one of work, DC, complexity or profession (*Item | Materials | Work | DC*; one recipe per row;
+a "Smithing Recipes" heading or a "Smithing recipes:" line before the table names the profession; a column of hours or days keeps the unit), and
+from labelled sections (*Materials:* plus a *Work*, *DC*, *Profession*, *Complexity* or *Result*
+line). Notes with `type: recipe` or in a `Recipes/` folder become recipes; such a note holding a
+recipe table gives one recipe per row.
 
 ## Species adjustment overlays
 

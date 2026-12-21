@@ -18,7 +18,9 @@ import {
   type LanguageEntry,
   type TermPair
 } from '@shared/houseRules'
-import type { BundleHouseRule, DocBlock } from '@shared/importBundle'
+import type { BundleHouseRule, BundleWikiPage, DocBlock } from '@shared/importBundle'
+import type { ProfessionsParams } from '@shared/professions'
+import { professionOfHeading, professionTablePatches, professionTextPatches, recipeColumns, recipesFromTable, splitRecipes, type ProfessionPatch } from './craftingImport'
 
 /* --------------------------------- items --------------------------------- */
 
@@ -152,7 +154,7 @@ function itemsOf(blocks: DocBlock[]): { title: string; items: Item[] } {
         return
       }
       // The document's introduction, and lead-ins such as "The following rules apply:".
-      if ((title && !section && items.length === 0 && index <= 2) || /:$/.test(text)) {
+      if ((title && !section && !subsection && items.length === 0 && index <= 2) || /:$/.test(text)) {
         current = null
         return
       }
@@ -621,13 +623,15 @@ function matchItem(it: Item): Match {
 
 export interface RulesImportResult {
   rules: BundleHouseRule[]
+  /** Recipes in the document (recipe tables and labelled recipe sections), as recipe pages. */
+  recipes: BundleWikiPage[]
   /** Review hints per rule title (what was read, or why it is kept as text). */
   notes: { name: string; confidence: 'high' | 'medium' | 'low'; reason: string }[]
   /** The document is about rules: its title or headings say so, or it holds several rules that run. */
   isRulesDocument: boolean
 }
 
-const RULES_TITLE = /\b(rules?|mechanics|homebrew|house ?rules?|variants?|rulings)\b/i
+const RULES_TITLE = /\b(rules?|mechanics|homebrew|house ?rules?|variants?|rulings|crafting|professions?|gathering|salvag\w*)\b/i
 
 /** Lists start empty (the text gives them); the other kinds start from the catalogue's defaults. */
 function startParams<K extends HouseRuleKind>(kind: K): HouseRuleParamsMap[K] {
@@ -656,10 +660,32 @@ const editionsOf = (kind: HouseRuleKind, it: Item): GameRules[] => {
  * combat schedule and the magic exception, three material rules) become one rule with both texts.
  */
 export function houseRulesFromBlocks(blocks: DocBlock[], opts: { fileName?: string } = {}): RulesImportResult {
-  const { title, items } = itemsOf(blocks)
+  // Recipes (tables and labelled sections) are pages, not rules.
+  const split = splitRecipes(blocks, { sections: true })
+  const recipes = split.recipes
+  const { title, items } = itemsOf(split.rest)
   type Group = { kind: HouseRuleKind; items: Item[]; params: unknown; editions: GameRules[] }
   const groups: Group[] = []
   const merged = new Map<HouseRuleKind, Group>()
+  const groupOf = (kind: HouseRuleKind, it: Item): Group => {
+    let g = merged.get(kind)
+    if (!g) {
+      g = { kind, items: [], params: startParams(kind), editions: editionsOf(kind, it) }
+      merged.set(kind, g)
+      groups.push(g)
+    }
+    if (!g.items.includes(it)) g.items.push(it)
+    return g
+  }
+  // Profession, gathering and crafting settings: a table or sentence can feed more than one of the three rules.
+  const applyPatches = (it: Item, patches: ProfessionPatch[]) => {
+    for (const p of patches) p.apply(groupOf(p.kind, it).params as never)
+  }
+  const ranksSoFar = () => (merged.get('professions')?.params as ProfessionsParams | undefined)?.ranks
+  // A section where a profession, gathering or crafting setting was read: its other lines are about them too.
+  // (A document of `#` title and `##` sections has its sections as subsections.)
+  const profSections = new Set<string>()
+  const sectionKey = (it: Item) => it.section || it.subsection
 
   for (const it of items) {
     if (it.table) {
@@ -670,23 +696,40 @@ export function houseRulesFromBlocks(blocks: DocBlock[], opts: { fileName?: stri
       } else if (/\benchant/i.test(head)) {
         const { items: list, keenFloor } = enchantmentsFrom(it.table)
         groups.push({ kind: 'enchantments', items: [it], params: { items: list, keenFloor: keenFloor ?? 13 }, editions: [] })
-      } else groups.push({ kind: 'reference', items: [it], params: { pending: it.pending }, editions: [] })
+      } else if (recipeColumns(it.table.header)) {
+        recipes.push(...recipesFromTable(it.table.header, it.table.rows, { profession: professionOfHeading(it.subsection || it.section) }))
+      } else {
+        const patches = it.pending ? [] : professionTablePatches(it.table.header, it.table.rows, { heading: [title, it.section, it.subsection].join(' '), ranks: ranksSoFar() })
+        if (patches.length) {
+          applyPatches(it, patches)
+          profSections.add(sectionKey(it))
+        } else groups.push({ kind: 'reference', items: [it], params: { pending: it.pending }, editions: [] })
+      }
       continue
+    }
+    if (!it.pending) {
+      const patches = professionTextPatches(cleanRuleText([it.label, it.body, ...it.sub].join(' ')), [title, it.section, it.subsection, it.label, profSections.has(sectionKey(it)) ? 'crafting' : ''].join(' '))
+      if (patches.length) {
+        applyPatches(it, patches)
+        profSections.add(sectionKey(it))
+        continue
+      }
     }
     const match = matchItem(it)
     if (match.kind === 'reference') {
       groups.push({ kind: 'reference', items: [it], params: { pending: it.pending }, editions: editionsOf('reference', it) })
       continue
     }
-    let g = merged.get(match.kind)
-    if (!g) {
-      g = { kind: match.kind, items: [], params: startParams(match.kind), editions: editionsOf(match.kind, it) }
-      merged.set(match.kind, g)
-      groups.push(g)
-    }
-    g.items.push(it)
+    const g = groupOf(match.kind, it)
     match.apply?.(g.params as never)
   }
+  // Professions named by recipes join the professions rule read from the same document.
+  const profs = merged.get('professions')?.params as ProfessionsParams | undefined
+  if (profs)
+    for (const r of recipes) {
+      const name = r.fields.profession?.trim()
+      if (name && name.length <= 60 && !profs.professions.some((p) => p.name.toLowerCase() === name.toLowerCase())) profs.professions.push({ name, kind: 'crafting' })
+    }
 
   const rules: BundleHouseRule[] = []
   const notes: RulesImportResult['notes'] = []
@@ -705,10 +748,20 @@ export function houseRulesFromBlocks(blocks: DocBlock[], opts: { fileName?: stri
       first.subsection ||
       first.section ||
       HOUSE_RULE_META[g.kind].title
+    // A professions, gathering or crafting rule gathers settings from several tables and lines: it is named
+    // after the one section that holds them all, else after the kind.
+    if (g.kind === 'professions' || g.kind === 'gathering' || g.kind === 'crafting') ruleTitle = (sections.size === 1 && sectionAll && first.section) || HOUSE_RULE_META[g.kind].title
     ruleTitle = ruleTitle.replace(/:$/, '').trim().slice(0, 200)
     if (taken.has(ruleTitle.toLowerCase())) ruleTitle = `${ruleTitle} (${HOUSE_RULE_META[g.kind].label})`
     taken.add(ruleTitle.toLowerCase())
-    const text = first.table ? tableText(first.table) : g.items.length === 1 ? itemText(first) || first.label : g.items.map(itemLine).join('\n')
+    const text =
+      g.items.length === 1
+        ? first.table
+          ? tableText(first.table)
+          : itemText(first) || first.label
+        : g.items.some((i) => i.table)
+          ? g.items.map((i) => (i.table ? tableText(i.table) : itemLine(i))).join('\n\n')
+          : g.items.map(itemLine).join('\n')
     const params = normalizeParams(g.kind, g.params)
     rules.push({ kind: g.kind, title: ruleTitle, text: text.slice(0, 20_000), params, editions: g.editions })
     notes.push(
@@ -722,7 +775,7 @@ export function houseRulesFromBlocks(blocks: DocBlock[], opts: { fileName?: stri
   const running = new Set(rules.filter((r) => r.kind !== 'reference').map((r) => r.kind)).size
   const ruleItems = groups.filter((g) => g.kind !== 'reference').reduce((n, g) => n + g.items.length, 0)
   const titled = RULES_TITLE.test(title) || RULES_TITLE.test(opts.fileName ?? '')
-  return { rules, notes, isRulesDocument: (titled && running >= 1) || (running >= 3 && ruleItems >= items.length / 3) }
+  return { rules, recipes, notes, isRulesDocument: (titled && running >= 1) || (running >= 3 && ruleItems >= items.length / 3) }
 }
 
 /** Headings of a house-rules section inside another document (an adventure's "House Rules"). */

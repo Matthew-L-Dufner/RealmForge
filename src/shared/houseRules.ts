@@ -4,7 +4,20 @@
  * apply to a campaign. Pure: used by Main (repo, bundle import) and the renderer.
  */
 import type { GameRules } from './domain'
-import { defaultGathering, defaultProfessions, describeGathering, describeProfessions, normalizeGathering, normalizeProfessions, type GatheringParams, type ProfessionsParams } from './professions'
+import {
+  defaultCrafting,
+  defaultGathering,
+  defaultProfessions,
+  describeCrafting,
+  describeGathering,
+  describeProfessions,
+  normalizeCrafting,
+  normalizeGathering,
+  normalizeProfessions,
+  type CraftingParams,
+  type GatheringParams,
+  type ProfessionsParams
+} from './professions'
 
 export const HOUSE_RULE_KINDS = [
   'traitSaveDc',
@@ -42,6 +55,7 @@ export const HOUSE_RULE_KINDS = [
   'shopRates',
   'professions',
   'gathering',
+  'crafting',
   'reference'
 ] as const
 export type HouseRuleKind = (typeof HOUSE_RULE_KINDS)[number]
@@ -379,6 +393,7 @@ export interface HouseRuleParamsMap {
   shopRates: ShopRatesParams
   professions: ProfessionsParams
   gathering: GatheringParams
+  crafting: CraftingParams
   reference: ReferenceParams
 }
 
@@ -511,6 +526,7 @@ export function defaultParams<K extends HouseRuleKind>(kind: K): HouseRuleParams
     shopRates: () => ({ sellPct: 50 }),
     professions: defaultProfessions,
     gathering: defaultGathering,
+    crafting: defaultCrafting,
     reference: () => ({ pending: false })
   }
   return d[kind]()
@@ -811,6 +827,14 @@ export const HOUSE_RULE_META: Record<HouseRuleKind, HouseRuleKindMeta> = {
     text: 'A search roll finds a resource against its tier’s DC (higher outside the areas that hold it, and after each find in the same area); a gather roll decides how many units the character collects.',
     editions: []
   },
+  crafting: {
+    label: 'Crafting',
+    area: 'Professions',
+    where: 'Crafting page: projects worked in blocks on the clock, the crafting check, materials taken from loot and the finished item put into it, salvage, profession XP.',
+    title: 'Crafting',
+    text: 'A crafter makes an item from a recipe in work blocks. The check (rank and tool bonuses against the DC) decides whether the item comes out; a failure gives back part of the materials. Taking an item apart salvages some of its materials.',
+    editions: []
+  },
   reference: {
     label: 'Reference',
     area: 'Reference',
@@ -954,6 +978,8 @@ export function describeParams(kind: HouseRuleKind, raw: unknown): string {
       return describeProfessions(p)
     case 'gathering':
       return describeGathering(p)
+    case 'crafting':
+      return describeCrafting(p)
     case 'reference':
       return (p as ReferenceParams).pending ? 'Pending: not finalized' : 'Reference only'
   }
@@ -1200,6 +1226,8 @@ export function normalizeParams<K extends HouseRuleKind>(kind: K, raw: unknown):
         return normalizeProfessions(raw)
       case 'gathering':
         return normalizeGathering(raw)
+      case 'crafting':
+        return normalizeCrafting(raw)
       case 'reference':
         return { pending: bool(r.pending, false) }
     }
@@ -1259,6 +1287,7 @@ export interface ActiveRules {
   shopRates: ShopRatesParams | null
   professions: ProfessionsParams | null
   gathering: GatheringParams | null
+  crafting: CraftingParams | null
   /** Ids of the rules in effect. */
   ids: string[]
 }
@@ -1302,6 +1331,7 @@ export function noRules(edition: GameRules = '5.5e'): ActiveRules {
     shopRates: null,
     professions: null,
     gathering: null,
+    crafting: null,
     ids: []
   }
 }

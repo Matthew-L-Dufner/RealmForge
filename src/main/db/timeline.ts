@@ -41,6 +41,7 @@ import {
   shopTransactions,
   speciesOverlays,
   gatheringFinds,
+  craftingProjects,
   trackers,
   wikiPages,
   xpAwards
@@ -75,7 +76,8 @@ const TABLES = [
   ['zones', mapZones],
   ['links', entityLinks],
   ['knowledge', partyKnowledge],
-  ['finds', gatheringFinds]
+  ['finds', gatheringFinds],
+  ['crafting', craftingProjects]
 ] as const
 
 type SnapshotKey = (typeof TABLES)[number][0]
@@ -323,7 +325,10 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
     // Finds on maps deleted since are dropped; their loot rows may be gone too.
     finds: snap.finds
       .filter((f) => f.mapId === null || mapIds.has(f.mapId))
-      .map((f) => ({ ...f, campaignId, characterId: keep(f.characterId, charIds), lootId: keep(f.lootId, lootIds) }))
+      .map((f) => ({ ...f, campaignId, characterId: keep(f.characterId, charIds), lootId: keep(f.lootId, lootIds) })),
+    // Crafting projects lose links to recipe pages and characters deleted since; loot rows they name may be gone
+    // (undo brings used-up materials back from their snapshot).
+    crafting: snap.crafting.map((p) => ({ ...p, campaignId, characterId: keep(p.characterId, charIds), recipeId: keep(p.recipeId, wikiIds) }))
   }
 
   // Inserts reference each other (loot → characters, XP → encounters); check keys at commit.

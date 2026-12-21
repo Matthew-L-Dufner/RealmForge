@@ -34,6 +34,10 @@ import type {
   GatherInput,
   GatherResult,
   GatheringFindRecord,
+  CraftingProjectRecord,
+  CraftResult,
+  CraftSalvageInput,
+  CraftStartInput,
   ProfessionGain,
   ShopStatePatch,
   ShopStateRecord,
@@ -123,6 +127,8 @@ export interface MapImportResult {
   imported: MapRecord[]
   errors: { file: string; message: string }[]
 }
+
+export type CraftPatch = Partial<Pick<CraftingProjectRecord, 'name' | 'note' | 'blocksTotal' | 'crew' | 'resultName' | 'resultQty' | 'carry'>>
 
 export interface IpcContract {
   'app:info': () => { version: string; platform: string }
@@ -356,6 +362,13 @@ export interface IpcContract {
   'gathering:record': (input: GatherInput) => GatherResult
   'gathering:undo': (id: string) => GatherResult
   'gathering:gain': (gains: ProfessionGain[]) => CharacterRecord[]
+  'crafting:list': () => CraftingProjectRecord[]
+  'crafting:start': (input: CraftStartInput) => CraftResult
+  'crafting:work': (work: { id: string; blocks: number }[]) => CraftResult
+  'crafting:finish': (id: string, success: boolean | null) => CraftResult
+  'crafting:update': (id: string, patch: CraftPatch) => CraftingProjectRecord
+  'crafting:undo': (id: string) => CraftResult
+  'crafting:salvage': (input: CraftSalvageInput) => CraftResult
 
   /** NPC & monster tracker tokens of the active campaign (all maps). */
   'trackers:list': () => TrackerRecord[]
@@ -615,6 +628,20 @@ export interface RealmForgeApi {
     undo(id: string): Promise<GatherResult>
     /** Profession XP or field time outside a find (study, searches that found nothing). */
     gain(gains: ProfessionGain[]): Promise<CharacterRecord[]>
+  }
+  crafting: {
+    list(): Promise<CraftingProjectRecord[]>
+    /** Starts a project: its materials come out of loot, the check rolled for it is kept. */
+    start(input: CraftStartInput): Promise<CraftResult>
+    /** Work after the clock moved (blocks of time each, times the crew); finished projects end at once. */
+    work(work: { id: string; blocks: number }[]): Promise<CraftResult>
+    /** Ends a project now, by its check or the outcome given. */
+    finish(id: string, success: boolean | null): Promise<CraftResult>
+    update(id: string, patch: CraftPatch): Promise<CraftingProjectRecord>
+    /** Takes a project back (cancels an active one): loot, XP and materials as they were. */
+    undo(id: string): Promise<CraftResult>
+    /** Takes one item apart. */
+    salvage(input: CraftSalvageInput): Promise<CraftResult>
   }
   xp: {
     list(): Promise<XpAwardRecord[]>

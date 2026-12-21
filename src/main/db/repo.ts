@@ -62,6 +62,13 @@ import type {
   GatherResult,
   GatheringFindRecord,
   ProfessionGain,
+  CraftCheck,
+  CraftingProjectRecord,
+  CraftMaterial,
+  CraftOutput,
+  CraftResult,
+  CraftSalvageInput,
+  CraftStartInput,
   CalendarEventCreate,
   CalendarEventPatch,
   CalendarEventRecord,
@@ -95,7 +102,7 @@ import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../share
 import { homebrewCasters } from '../../shared/homebrew'
 import { normalizeSheet } from '../../shared/pcSheet'
 import { normalizeHistoryDates, type HistoryEventCreate, type HistoryEventPatch, type HistoryEventRecord } from '../../shared/history'
-import { newCharacterProfession, normalizeZoneResources } from '../../shared/professions'
+import { defaultCrafting, newCharacterProfession, normalizeZoneResources, type CraftingParams } from '../../shared/professions'
 import {
   clockEventText,
   normalizeOverlayState,
@@ -105,6 +112,7 @@ import {
   type SpeciesOverlayRecord
 } from '../../shared/speciesOverlay'
 import { overflowResult, poolTimeStep } from '../../renderer/lib/speciesOverlays'
+import { craftXp, failureReturns } from '../../renderer/lib/crafting'
 import {
   abilityScoreMax,
   activeRules,
@@ -148,6 +156,7 @@ import {
   speciesOverlays,
   loreAlerts,
   gatheringFinds,
+  craftingProjects,
   worldEvents
 } from './schema'
 
@@ -2558,4 +2567,373 @@ export function undoGather(db: WorldDb, campaignId: string, id: string): GatherR
 /** Profession XP or field time outside a find (study sessions, searches that found nothing). */
 export function addProfessionGains(db: WorldDb, campaignId: string, gains: ProfessionGain[]): CharacterRecord[] {
   return db.transaction((tx) => applyGains(tx, cleanGains(tx, campaignId, gains), 1))
+}
+
+/* -------------------------------- crafting ------------------------------- */
+
+export function listCraftingProjects(db: WorldDb, campaignId: string): CraftingProjectRecord[] {
+  return db
+    .select()
+    .from(craftingProjects)
+    .where(eq(craftingProjects.campaignId, campaignId))
+    .orderBy(desc(craftingProjects.startedAt), desc(craftingProjects.createdAt))
+    .all()
+}
+
+function getCraftingProject(db: WorldDb, campaignId: string, id: string): CraftingProjectRecord {
+  const p = db.select().from(craftingProjects).where(eq(craftingProjects.id, id)).get()
+  if (!p || p.campaignId !== campaignId) throw new Error('That project is already gone')
+  return p
+}
+
+/** The campaign's crafting rule (the catalogue defaults when it has none). */
+function craftingRulesFor(db: WorldDb, campaignId: string): CraftingParams {
+  const c = getCampaign(db, campaignId)
+  return (c && activeRules(listHouseRules(db), c.rules, c.houseRulesOff).crafting) || defaultCrafting()
+}
+
+const emptyCraftResult = (): CraftResult => ({ projects: [], removed: [], characters: [], loot: { upserted: [], removed: [] } })
+
+function noteLoot(out: CraftResult, rec: LootItemRecord): void {
+  out.loot.upserted = [...out.loot.upserted.filter((l) => l.id !== rec.id), rec]
+  out.loot.removed = out.loot.removed.filter((id) => id !== rec.id)
+}
+
+function noteLootGone(out: CraftResult, id: string): void {
+  out.loot.upserted = out.loot.upserted.filter((l) => l.id !== id)
+  if (!out.loot.removed.includes(id)) out.loot.removed.push(id)
+}
+
+function noteCharacters(out: CraftResult, list: CharacterRecord[]): void {
+  for (const c of list) out.characters = [...out.characters.filter((x) => x.id !== c.id), c]
+}
+
+const lootSnapshot = (l: LootItemRecord): LootItemCreate => ({
+  name: l.name,
+  qty: l.qty,
+  valueGp: l.valueGp,
+  weightLb: l.weightLb,
+  ownerId: l.ownerId,
+  requiresAttunement: l.requiresAttunement,
+  attuned: false,
+  wikiId: l.wikiId,
+  notes: l.notes
+})
+
+/** Puts items into loot, stacked onto the item of that name the holder already has. */
+function putLoot(tx: WorldDb, campaignId: string, item: LootItemCreate, qty: number, out: CraftResult): CraftOutput | null {
+  if (qty <= 0) return null
+  const ownerId = item.ownerId ?? null
+  const existing = tx
+    .select()
+    .from(lootItems)
+    .where(and(eq(lootItems.campaignId, campaignId), eq(lootItems.name, item.name)))
+    .all()
+    .find((l) => l.ownerId === ownerId && !l.attuned)
+  const ownerOk = !ownerId || getCharacter(tx, ownerId)?.campaignId === campaignId
+  const rec = existing
+    ? updateLootItem(tx, existing.id, { qty: existing.qty + qty })
+    : createLootItem(tx, campaignId, { ...item, ownerId: ownerOk ? ownerId : null, wikiId: item.wikiId && getWikiPage(tx, item.wikiId) ? item.wikiId : null, qty })
+  noteLoot(out, rec)
+  return { lootId: rec.id, name: rec.name, qty }
+}
+
+/** Takes what a project put into loot back out (as much of it as is still there). */
+function takeOutputs(tx: WorldDb, campaignId: string, outputs: readonly CraftOutput[], out: CraftResult): void {
+  for (const o of outputs) {
+    const l = getLootItem(tx, o.lootId)
+    if (!l || l.campaignId !== campaignId) continue
+    const qty = l.qty - o.qty
+    if (qty > 0) noteLoot(out, updateLootItem(tx, l.id, { qty }))
+    else {
+      deleteLootItem(tx, l.id)
+      noteLootGone(out, l.id)
+    }
+  }
+}
+
+/** Gives taken materials back (`qtys[i]` of each): onto their loot row, or a row like the one used up. */
+function returnMaterials(tx: WorldDb, campaignId: string, materials: readonly CraftMaterial[], qtys: readonly number[], out: CraftResult): CraftOutput[] {
+  const outputs: CraftOutput[] = []
+  materials.forEach((m, i) => {
+    const qty = Math.max(0, Math.round(qtys[i] ?? 0))
+    if (!m.lootId || qty <= 0) return
+    const l = getLootItem(tx, m.lootId)
+    if (l && l.campaignId === campaignId) {
+      noteLoot(out, updateLootItem(tx, l.id, { qty: l.qty + qty }))
+      outputs.push({ lootId: l.id, name: l.name, qty })
+      return
+    }
+    const o = putLoot(tx, campaignId, m.item ?? { name: m.name }, qty, out)
+    if (o) outputs.push(o)
+  })
+  return outputs
+}
+
+/** Takes materials out of loot, refusing before anything changes if a row is gone or short. */
+function takeMaterials(tx: WorldDb, campaignId: string, raw: unknown, out: CraftResult): CraftMaterial[] {
+  const list = (Array.isArray(raw) ? raw.slice(0, 40) : []).map((m) => {
+    const r = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>
+    return {
+      name: String(r.name ?? '').trim().slice(0, 120),
+      lootId: typeof r.lootId === 'string' && r.lootId ? r.lootId : null,
+      qty: wholeIn(r.qty, 0, 1000000)
+    }
+  })
+  const need = new Map<string, number>()
+  for (const m of list) if (m.lootId && m.qty > 0) need.set(m.lootId, (need.get(m.lootId) ?? 0) + m.qty)
+  for (const [id, qty] of need) {
+    const l = getLootItem(tx, id)
+    if (!l || l.campaignId !== campaignId) throw new Error('A material is no longer in the loot')
+    if (l.qty < qty) throw new Error(`Not enough ${l.name}: ${l.qty} of ${qty}`)
+  }
+  return list.map((m) => {
+    if (!m.lootId || m.qty <= 0) return { name: m.name || 'Material', lootId: null, qty: m.qty, item: null }
+    const l = getLootItem(tx, m.lootId)!
+    const item = lootSnapshot(l)
+    if (l.qty > m.qty) noteLoot(out, updateLootItem(tx, l.id, { qty: l.qty - m.qty }))
+    else {
+      deleteLootItem(tx, l.id)
+      noteLootGone(out, l.id)
+    }
+    return { name: m.name || l.name, lootId: l.id, qty: m.qty, item }
+  })
+}
+
+const CRAFT_MODES = ['normal', 'advantage', 'disadvantage'] as const
+
+function cleanCheck(raw: unknown): CraftCheck | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const kept = wholeIn(r.kept, 1, 20)
+  const bonus = wholeIn(r.bonus, -1000, 1000)
+  const rolls = Array.isArray(r.rolls) ? r.rolls.slice(0, 2).map((x) => wholeIn(x, 1, 20)) : [kept]
+  const flag = (k: string) => r[k] === true
+  return {
+    rolls: rolls.length ? rolls : [kept],
+    kept,
+    mode: CRAFT_MODES.includes(r.mode as (typeof CRAFT_MODES)[number]) ? (r.mode as CraftCheck['mode']) : 'normal',
+    bonus,
+    dc: wholeIn(r.dc, 0, 1000),
+    total: kept + bonus,
+    success: flag('success'),
+    nat1: kept === 1,
+    nat20: kept === 20,
+    halved: flag('halved') && kept === 20,
+    ruined: flag('ruined') && kept === 1 && !flag('success'),
+    canReroll: false,
+    rerolled: flag('rerolled')
+  }
+}
+
+/** Ends a project: the result into loot on a success, part of the materials back on a failure, profession XP. */
+function finishProject(tx: WorldDb, p: CraftingProjectRecord, success: boolean, out: CraftResult): void {
+  const rules = craftingRulesFor(tx, p.campaignId)
+  const owner = p.carry ? p.characterId : null
+  const outputs: CraftOutput[] = []
+  if (success) {
+    const o = putLoot(tx, p.campaignId, { name: p.resultName || p.name, ownerId: owner, notes: 'Crafted' }, p.resultQty, out)
+    if (o) outputs.push(o)
+  } else {
+    outputs.push(...returnMaterials(tx, p.campaignId, p.materials, failureReturns(rules, p.materials, !!p.check?.ruined), out))
+  }
+  const xp = craftXp(rules, p.blocksTotal, success)
+  const gains = p.characterId && p.profession && xp > 0 ? cleanGains(tx, p.campaignId, [{ characterId: p.characterId, profession: p.profession, xp, fieldMinutes: 0 }]) : []
+  noteCharacters(out, applyGains(tx, gains, 1))
+  const patch = {
+    status: success ? ('success' as const) : ('failure' as const),
+    blocksDone: p.blocksTotal,
+    outputs,
+    gains,
+    finishedAt: wholeIn(campaignClock(tx, p.campaignId) ?? 0, 0, Number.MAX_SAFE_INTEGER),
+    updatedAt: Date.now()
+  }
+  tx.update(craftingProjects).set(patch).where(eq(craftingProjects.id, p.id)).run()
+  out.projects.push({ ...p, ...patch })
+}
+
+/**
+ * Starts a crafting project in one transaction: its materials come out of loot (refused if one is
+ * short), the check rolled for it is stored, and the work starts at the campaign clock.
+ */
+export function startCraft(db: WorldDb, campaignId: string, input: CraftStartInput): CraftResult {
+  return db.transaction((tx) => {
+    const name = String(input.name ?? '').trim().slice(0, 120)
+    if (!name) throw new Error('Name the project')
+    const out = emptyCraftResult()
+    const character = input.characterId ? getCharacter(tx, input.characterId) : undefined
+    const recipe = input.recipeId ? getWikiPage(tx, input.recipeId) : undefined
+    const materials = takeMaterials(tx, campaignId, input.materials, out)
+    const now = Date.now()
+    const row: CraftingProjectRecord = {
+      id: randomUUID(),
+      campaignId,
+      kind: 'craft',
+      recipeId: recipe ? recipe.id : null,
+      name,
+      profession: String(input.profession ?? '').trim().slice(0, 80),
+      characterId: character?.campaignId === campaignId ? character.id : null,
+      tier: String(input.tier ?? '').trim().slice(0, 60),
+      complexity: String(input.complexity ?? '').trim().slice(0, 60),
+      dc: wholeIn(input.dc, 0, 1000),
+      blocksTotal: wholeIn(input.blocks, 1, 1000000),
+      blocksDone: 0,
+      crew: wholeIn(input.crew ?? 1, 1, 1000),
+      materials,
+      resultName: String(input.resultName ?? '').trim().slice(0, 120) || name,
+      resultQty: wholeIn(input.resultQty ?? 1, 1, 100000),
+      carry: input.carry !== false,
+      status: 'active',
+      check: cleanCheck(input.check),
+      outputs: [],
+      gains: [],
+      salvagePct: null,
+      startedAt: wholeIn(campaignClock(tx, campaignId) ?? 0, 0, Number.MAX_SAFE_INTEGER),
+      finishedAt: null,
+      note: String(input.note ?? '').slice(0, 500),
+      createdAt: now,
+      updatedAt: now
+    }
+    tx.insert(craftingProjects).values(row).run()
+    out.projects.push(row)
+    return out
+  })
+}
+
+/**
+ * Work on active projects after the clock moved: `blocks` blocks of time each, times the crew.
+ * A project whose work is done ends at once, by its check (success when it has none).
+ */
+export function workCraft(db: WorldDb, campaignId: string, work: { id: string; blocks: number }[]): CraftResult {
+  return db.transaction((tx) => {
+    const out = emptyCraftResult()
+    for (const w of (Array.isArray(work) ? work : []).slice(0, 100)) {
+      const p = getCraftingProject(tx, campaignId, String(w?.id ?? ''))
+      if (p.status !== 'active') continue
+      const blocksDone = Math.min(p.blocksTotal, p.blocksDone + wholeIn(w.blocks, 0, 1000000) * p.crew)
+      const next = { ...p, blocksDone, updatedAt: Date.now() }
+      if (blocksDone >= p.blocksTotal) {
+        finishProject(tx, next, p.check?.success ?? true, out)
+        continue
+      }
+      tx.update(craftingProjects).set({ blocksDone, updatedAt: next.updatedAt }).where(eq(craftingProjects.id, p.id)).run()
+      out.projects.push(next)
+    }
+    return out
+  })
+}
+
+/** Ends an active project now (the DM says the work is done), by its check or the outcome given. */
+export function finishCraft(db: WorldDb, campaignId: string, id: string, success: boolean | null): CraftResult {
+  return db.transaction((tx) => {
+    const p = getCraftingProject(tx, campaignId, id)
+    if (p.status !== 'active') throw new Error('That project is already finished')
+    const out = emptyCraftResult()
+    finishProject(tx, p, typeof success === 'boolean' ? success : (p.check?.success ?? true), out)
+    return out
+  })
+}
+
+/** Changes an active project: its name, note, work, crew, result and who carries it. */
+export function updateCraft(
+  db: WorldDb,
+  campaignId: string,
+  id: string,
+  patch: Partial<Pick<CraftingProjectRecord, 'name' | 'note' | 'blocksTotal' | 'crew' | 'resultName' | 'resultQty' | 'carry'>>
+): CraftingProjectRecord {
+  const p = getCraftingProject(db, campaignId, id)
+  const set: Partial<CraftingProjectRecord> = { updatedAt: Date.now() }
+  if (typeof patch.name === 'string' && patch.name.trim()) set.name = patch.name.trim().slice(0, 120)
+  if (typeof patch.note === 'string') set.note = patch.note.slice(0, 500)
+  if (typeof patch.resultName === 'string' && patch.resultName.trim()) set.resultName = patch.resultName.trim().slice(0, 120)
+  if (p.status === 'active') {
+    if (patch.blocksTotal !== undefined) set.blocksTotal = Math.max(p.blocksDone + 1, wholeIn(patch.blocksTotal, 1, 1000000))
+    if (patch.crew !== undefined) set.crew = wholeIn(patch.crew, 1, 1000)
+    if (patch.resultQty !== undefined) set.resultQty = wholeIn(patch.resultQty, 1, 100000)
+    if (typeof patch.carry === 'boolean') set.carry = patch.carry
+  }
+  db.update(craftingProjects).set(set).where(eq(craftingProjects.id, id)).run()
+  return { ...p, ...set }
+}
+
+/**
+ * Takes a project back as if it never happened: what it put into loot comes out, its XP comes off
+ * the sheets and its materials (or the item taken apart) go back. The clock stays.
+ */
+export function undoCraft(db: WorldDb, campaignId: string, id: string): CraftResult {
+  return db.transaction((tx) => {
+    const p = getCraftingProject(tx, campaignId, id)
+    const out = emptyCraftResult()
+    takeOutputs(tx, campaignId, p.outputs, out)
+    noteCharacters(out, applyGains(tx, p.gains, -1))
+    returnMaterials(
+      tx,
+      campaignId,
+      p.materials,
+      p.materials.map((m) => m.qty),
+      out
+    )
+    tx.delete(craftingProjects).where(eq(craftingProjects.id, id)).run()
+    out.removed.push(id)
+    return out
+  })
+}
+
+/** Takes one item apart: it leaves the loot, the materials worked out for it come in, XP to the salvager. */
+export function recordSalvage(db: WorldDb, campaignId: string, input: CraftSalvageInput): CraftResult {
+  return db.transaction((tx) => {
+    const out = emptyCraftResult()
+    const item = input.lootId ? getLootItem(tx, input.lootId) : undefined
+    if (!item || item.campaignId !== campaignId || item.qty < 1) throw new Error('That item is no longer in the loot')
+    const [taken] = takeMaterials(tx, campaignId, [{ name: item.name, lootId: item.id, qty: 1 }], out)
+    const character = input.characterId ? getCharacter(tx, input.characterId) : undefined
+    const characterId = character?.campaignId === campaignId ? character.id : null
+    const owner = input.carry !== false ? characterId : null
+    const outputs: CraftOutput[] = []
+    for (const r of (Array.isArray(input.returns) ? input.returns : []).slice(0, 40)) {
+      const name = String(r?.name ?? '').trim().slice(0, 120)
+      const o = name ? putLoot(tx, campaignId, { name, ownerId: owner, notes: 'Salvaged' }, wholeIn(r.qty, 0, 1000000), out) : null
+      if (o) outputs.push(o)
+    }
+    const profession = String(input.profession ?? '').trim().slice(0, 80)
+    const xp = wholeIn(input.xp, 0, 100000000)
+    const gains = characterId && profession && xp ? cleanGains(tx, campaignId, [{ characterId, profession, xp, fieldMinutes: 0 }]) : []
+    noteCharacters(out, applyGains(tx, gains, 1))
+    const recipe = input.recipeId ? getWikiPage(tx, input.recipeId) : undefined
+    const at = wholeIn(campaignClock(tx, campaignId) ?? 0, 0, Number.MAX_SAFE_INTEGER)
+    const blocks = wholeIn(input.blocks, 0, 1000000)
+    const now = Date.now()
+    const row: CraftingProjectRecord = {
+      id: randomUUID(),
+      campaignId,
+      kind: 'salvage',
+      recipeId: recipe ? recipe.id : null,
+      name: item.name,
+      profession,
+      characterId,
+      tier: '',
+      complexity: '',
+      dc: 0,
+      blocksTotal: blocks,
+      blocksDone: blocks,
+      crew: 1,
+      materials: [taken!],
+      resultName: '',
+      resultQty: 0,
+      carry: input.carry !== false,
+      status: 'success',
+      check: null,
+      outputs,
+      gains,
+      salvagePct: wholeIn(input.pct, 0, 100),
+      startedAt: at,
+      finishedAt: at,
+      note: String(input.note ?? '').slice(0, 500),
+      createdAt: now,
+      updatedAt: now
+    }
+    tx.insert(craftingProjects).values(row).run()
+    out.projects.push(row)
+    return out
+  })
 }

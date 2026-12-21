@@ -120,7 +120,17 @@ const RULES_DOC: DocBlock[] = [
   P('- Selling: Merchants pay 40% of the list price for goods.'),
   P('- Shattered Shields: When a creature takes damage from a critical hit, its temporary hit points absorb the damage first and any that remain are lost.'),
   P('- Mending Luck: Whenever a creature is healed, the healer rolls a d20; on a 19 or 20 the healing is tripled. Advantage on spell attacks applies to this roll.'),
-  H('9. Pending Rules'),
+  H('9. Crafting & Gathering'),
+  P('Rank | Title | XP | Bonus'),
+  P('0 | Novice | 0 | +1'),
+  P('1 | Adept | 150 | +2'),
+  P('2 | Master | 900 | +4'),
+  P('- Work Blocks: A work block is 30 minutes, and a work day is 6 hours.'),
+  P('- Salvage: Mundane items keep 40-60% of their materials, magic items 20%.'),
+  P('Tier | Search DC | Work ×'),
+  P('Plain | 11 | 1'),
+  P('Fine | 15 | 1.5'),
+  H('10. Pending Rules'),
   P('These are not final yet:'),
   P('- Wounds: Lasting injuries from critical hits.')
 ]
@@ -138,8 +148,7 @@ describe('rules document recognizer', () => {
   it('recognizes a rules document and every kind the app runs', () => {
     expect(result.isRulesDocument).toBe(true)
     const running = new Set(rules.filter((r) => r.kind !== 'reference').map((r) => r.kind))
-    // Profession and gathering tables come from the House Rules page or bundles, not from prose.
-    const fromProse = HOUSE_RULE_KINDS.filter((k) => k !== 'reference' && k !== 'professions' && k !== 'gathering')
+    const fromProse = HOUSE_RULE_KINDS.filter((k) => k !== 'reference')
     expect([...running].sort()).toEqual(fromProse.sort())
     // One rule per kind: the combat schedule and the magic exception, three materials, two term items.
     for (const k of running) expect(rules.filter((r) => r.kind === k)).toHaveLength(1)
@@ -265,6 +274,31 @@ describe('rules document recognizer', () => {
     expect(bleed).toMatchObject({ dice: '1d6', rounds: 5, damageTypes: ['slashing'], costGp: 1200, id: 'bleeding-edge' })
     expect(thunder).toMatchObject({ dice: '3d6', within: 2, damageTypes: ['bludgeoning'] })
     expect(razor).toMatchObject({ bonus: 5, damageTypes: ['piercing'] })
+  })
+
+  it('reads profession, gathering and crafting tables and lines in one section', () => {
+    const prof = byKind(rules, 'professions')
+    expect(prof.title).toBe('Professions')
+    expect(prof.params.ranks).toEqual([
+      { title: 'Novice', xp: 0, bonus: 1, gate: false },
+      { title: 'Adept', xp: 150, bonus: 2, gate: false },
+      { title: 'Master', xp: 900, bonus: 4, gate: false }
+    ])
+    const gat = byKind(rules, 'gathering')
+    expect(gat.params.tiers.map((t) => [t.id, t.name, t.dc])).toEqual([
+      ['plain', 'Plain', 11],
+      ['fine', 'Fine', 15]
+    ])
+    const craft = byKind(rules, 'crafting')
+    expect(craft.title).toBe('Crafting')
+    expect(craft.params).toMatchObject({ blockMinutes: 30, workDayHours: 6, salvage: { mundane: [40, 60], magic: [20, 20] } })
+    expect(craft.params.tierBlocks).toEqual([
+      { tier: 'plain', multiplier: 1 },
+      { tier: 'fine', multiplier: 1.5 }
+    ])
+    // The table is in both rules' text.
+    expect(ruleTextBlocks(craft.text).some((b) => b.kind === 'table')).toBe(true)
+    expect(ruleTextBlocks(gat.text)[0]).toMatchObject({ kind: 'table', header: ['Tier', 'Search DC', 'Work ×'] })
   })
 
   it('merges the material rules', () => {

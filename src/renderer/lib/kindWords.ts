@@ -2,7 +2,7 @@
  * Words that name a kind of entry: folder names in a notes vault ("NPCs", "Magic Items"), front matter types and
  * group headings in a document ("Bestiary", "Locations"). Pure, shared by the notes and document importers.
  */
-export type HomebrewKind = 'spell' | 'class' | 'subclass' | 'species' | 'feat'
+export type HomebrewKind = 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'recipe'
 export type NoteKind = 'location' | 'faction' | 'lore' | 'deity' | 'shop' | 'item' | 'npc' | 'monster' | 'quest' | 'rules' | HomebrewKind
 
 const KIND_WORDS: [RegExp, NoteKind][] = [
@@ -23,6 +23,7 @@ const KIND_WORDS: [RegExp, NoteKind][] = [
   [/^((?:homebrew |custom )?(?:class(?:es)?))$/, 'class'],
   [/^((?:homebrew |custom )?(?:species|races?|ancestr(?:y|ies)|lineages?|heritages?|peoples))$/, 'species'],
   [/^((?:homebrew |custom )?(?:feats?))$/, 'feat'],
+  [/^((?:crafting )?(?:recipes?|schematics?|blueprints?|formulae|formulas?|patterns?)|crafting)$/, 'recipe'],
   [/^(rules?|house ?rules?|homebrew( rules?)?|mechanics|variant rules?|table rules?|custom rules?)$/, 'rules']
 ]
 

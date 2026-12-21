@@ -40,6 +40,7 @@ export const REVIEW_KINDS = [
   'subclass',
   'species',
   'feat',
+  'recipe',
   'npc',
   'monster',
   'quest',
@@ -69,6 +70,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   subclass: 'Subclass',
   species: 'Species',
   feat: 'Feat',
+  recipe: 'Recipe',
   npc: 'NPC',
   monster: 'Monster',
   quest: 'Quest',
@@ -251,7 +253,8 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'class':
       case 'subclass':
       case 'species':
-      case 'feat': {
+      case 'feat':
+      case 'recipe': {
         const type: WikiType = it.kind
         out.wiki.push({
           title,
@@ -393,6 +396,8 @@ export function reviewSummary(it: ReviewItem): string {
     return [it.kind === 'subclass' && f.className && `${f.className} subclass`, f.hitDie && `hit die ${f.hitDie}`, caster && caster !== 'None' && caster].filter(Boolean).join(' · ') || firstLine(it.text)
   }
   if (it.kind === 'species' && f && (f.size || f.speed)) return [f.size, f.speed && `speed ${f.speed}`, f.darkvision && `darkvision ${f.darkvision}`].filter(Boolean).join(' · ')
+  if (it.kind === 'recipe' && f && (f.materials || f.profession))
+    return [f.profession, f.materials && `needs ${f.materials}`, f.blocks && `${f.blocks}${/^[\d\s.–-]+$/.test(f.blocks) ? ' blocks' : ''}`, f.dc && `DC ${f.dc}`].filter(Boolean).join(' · ')
   if (it.kind === 'feat' && f && (f.category || f.prerequisite)) return [f.category, f.prerequisite && `needs ${f.prerequisite}`, isOn(f.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
   const lead = !f ? '' : it.kind === 'location' || it.kind === 'faction' ? f.kind : it.kind === 'lore' ? f.category : it.kind === 'deity' ? f.epithet || f.domains || f.rank : ''
   return [lead, firstLine(it.text)].filter(Boolean).join(' · ')

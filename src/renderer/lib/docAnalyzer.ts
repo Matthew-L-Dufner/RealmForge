@@ -24,6 +24,7 @@ import { recognizeHomebrew, type HomebrewGuess } from './homebrewImport'
 import { fieldsOfWord, kindOfWord, type NoteKind } from './kindWords'
 import { cleanStatText, entryStart, findStatBlockStarts, parseStatBlock, SCORE_ROW_RE, type TextLine } from './statblockText'
 import { houseRulesFromBlocks, splitHouseRuleSections } from './rulesImport'
+import { splitRecipes } from './craftingImport'
 import { calendarFromBlocks, calendarPageText, isCalendarDocument, splitCalendarSections } from './calendarText'
 import { isTimelineDocument, splitTimelineSections, timelineDocument } from './historyText'
 import type { CalendarRead } from '@shared/calendarImport'
@@ -47,7 +48,7 @@ interface Section {
   container?: boolean
 }
 
-export type GuessKind = 'location' | 'faction' | 'lore' | 'deity' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule' | 'calendar'
+export type GuessKind = 'location' | 'faction' | 'lore' | 'deity' | 'shop' | 'item' | 'spell' | 'class' | 'subclass' | 'species' | 'feat' | 'recipe' | 'npc' | 'monster' | 'quest' | 'table' | 'encounter' | 'houseRule' | 'calendar'
 
 export interface AnalysisNote {
   /** Bundle entry name this note is about. */
@@ -532,7 +533,7 @@ interface Classified {
 
 const GROUP_GUESS: Partial<Record<NoteKind, GuessKind>> = {
   npc: 'npc', monster: 'monster', quest: 'quest', location: 'location', faction: 'faction', shop: 'shop', item: 'item', lore: 'lore', deity: 'deity',
-  spell: 'spell', class: 'class', subclass: 'subclass', species: 'species', feat: 'feat'
+  spell: 'spell', class: 'class', subclass: 'subclass', species: 'species', feat: 'feat', recipe: 'recipe'
 }
 
 function classify(sec: Section, body: string): Classified {
@@ -844,7 +845,9 @@ export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOpti
   if (asRules.isRulesDocument) {
     const bundle = emptyBundle(name)
     bundle.houseRules = asRules.rules
-    return { bundle, notes: asRules.notes.map((n) => ({ ...n, kind: 'houseRule' as const })) }
+    const result: AnalysisResult = { bundle, notes: asRules.notes.map((n) => ({ ...n, kind: 'houseRule' as const })) }
+    addRecipes(result, asRules.recipes)
+    return result
   }
   if (isCalendarDocument(blocks, name)) {
     const cal = calendarFromBlocks(blocks, { name: name.replace(/\.[a-z0-9]+$/i, '') })
@@ -865,6 +868,9 @@ export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOpti
   }
   const { sections, rest: withoutRules } = splitHouseRuleSections(blocks)
   let rest = sections.length ? withoutRules : blocks
+  // Recipe tables: one recipe page per row (recipes written as labelled lines are classified with the other sections).
+  const recipeTables = splitRecipes(rest)
+  if (recipeTables.recipes.length) rest = recipeTables.rest
   const calendarPart = splitCalendarSections(rest)
   if (calendarPart.calendar) rest = calendarPart.rest
   // Timeline sections ("Timeline", "Chronology", "World History") become World History entries.
@@ -874,12 +880,24 @@ export function analyzeDocument(blocks: DocBlock[], name = '', opts: AnalyzeOpti
   if (calendarPart.calendar) addCalendar(result, calendarPart.calendar, calendarPart.sections)
   result.bundle.history.push(...timeline.history)
   for (const intro of timeline.intros) addTimelineIntro(result, intro.title, intro.text)
+  addRecipes(result, recipeTables.recipes)
   for (const section of sections) {
     const found = houseRulesFromBlocks(section)
     result.bundle.houseRules.push(...found.rules)
     result.notes.push(...found.notes.map((n) => ({ ...n, kind: 'houseRule' as const })))
+    addRecipes(result, found.recipes)
   }
   return result
+}
+
+/** Recipe pages read from tables or labelled sections (a name already taken keeps the first). */
+function addRecipes(result: AnalysisResult, recipes: BundleWikiPage[]) {
+  for (const r of recipes) {
+    if (result.bundle.wiki.some((w) => w.type === 'recipe' && w.title.toLowerCase() === r.title.toLowerCase())) continue
+    result.bundle.wiki.push(r)
+    const read = ['materials', r.fields.blocks && 'work', r.fields.dc && 'DC', r.fields.profession && 'profession'].filter(Boolean).join(', ')
+    result.notes.push({ name: r.title, kind: 'recipe', confidence: r.fields.materials ? 'high' : 'medium', reason: `${r.content ? 'Labelled recipe lines' : 'A row of a recipe table'} (${read})` })
+  }
 }
 
 const STAT_PARTS: Record<string, 'traits' | 'actions' | 'bonusActions' | 'reactions' | 'legendaryActions'> = {

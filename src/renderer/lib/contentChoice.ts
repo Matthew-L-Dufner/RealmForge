@@ -38,7 +38,7 @@ export const CONTENT_CHOICE_GROUPS: ContentChoiceGroup[] = [
     label: 'People, creatures and things',
     choices: [one('npc', 'NPCs'), one('monster', 'Monsters'), one('item', 'Magic items'), one('shop', 'Shops'), one('quest', 'Quests')]
   },
-  { label: 'Homebrew', choices: [one('spell', 'Spells'), one('class', 'Classes'), one('subclass', 'Subclasses'), one('species', 'Species'), one('feat', 'Feats')] }
+  { label: 'Homebrew', choices: [one('spell', 'Spells'), one('class', 'Classes'), one('subclass', 'Subclasses'), one('species', 'Species'), one('feat', 'Feats'), one('recipe', 'Recipes')] }
 ]
 
 const ALL = new Map(CONTENT_CHOICE_GROUPS.flatMap((g) => g.choices.map((c) => [c.id, c] as const)))
