@@ -419,7 +419,14 @@ export interface IpcContract {
 export type PortraitOwner = 'creature' | 'character'
 
 export type ImportFile =
-  | { kind: 'bundle'; fileName: string; bundle: ImportBundle; warnings: string[] }
+  | {
+      kind: 'bundle'
+      fileName: string
+      bundle: ImportBundle
+      warnings: string[]
+      /** Map image files the bundle named and that were read into it (relative to its folder, or to a folder import's folder). */
+      files?: string[]
+    }
   | { kind: 'document'; fileName: string; blocks: DocBlock[] }
   /** PDF bytes: text is extracted in the renderer with pdf.js. */
   | { kind: 'pdf'; fileName: string; data: Uint8Array }

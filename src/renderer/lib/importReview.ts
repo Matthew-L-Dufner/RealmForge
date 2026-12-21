@@ -27,6 +27,7 @@ import {
 import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
 import type { AnalysisNote } from './docAnalyzer'
 import { ATTITUDE_LABELS, TRIGGER_LABELS } from './lore'
+import { LAYER_LABEL } from './mapLayers'
 
 export const REVIEW_KINDS = [
   'location',
@@ -95,7 +96,7 @@ const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 /** An image-only map (no pins, zones or grid) can become a handout, a non-GIF image handout a map. */
 function imageSwitchable(source: ReviewItem['source']): boolean {
   const { map, handout } = source
-  if (map) return 'dataUrl' in map.image && !map.pins.length && !map.zones.length && !map.grid && !isGif(map.image.dataUrl)
+  if (map) return !!map.image && 'dataUrl' in map.image && !placesMap(map) && !isGif(map.image.dataUrl)
   return !!handout && handout.kind === 'image' && !!handout.image && !isGif(handout.image.dataUrl)
 }
 
@@ -185,6 +186,24 @@ export function houseRuleUpdates(rule: { kind: HouseRuleKind; title: string }, e
 
 const norm = (s: string) => s.trim().toLowerCase()
 
+/** A bundle map entry that says where the map sits or what is on it (more than a bare image). */
+const placesMap = (m: BundleMap) => !!(m.parent || m.layer || m.footprint || m.layerZoom || m.grid || m.pins.length || m.zones.length)
+
+/**
+ * How a map row imports, by its name. An entry without an image updates the world's map of that
+ * name (`updates`), and so does one with an image that also says where the map sits or what is on
+ * it (a bundle imported again): the map keeps its image and the DM's markers. A bare image with a
+ * name the world already has adds a second map (`exists`).
+ */
+export function mapRowState(map: BundleMap, name: string, maps: Set<string>): { exists: boolean; updates: string | null } {
+  const there = maps.has(norm(name))
+  if (there && (!map.image || placesMap(map))) return { exists: false, updates: name.trim() }
+  return { exists: there, updates: null }
+}
+
+/** An image-less map row whose name matches no map in the world: importing it does nothing. */
+export const mapUpdatesNothing = (it: Pick<ReviewItem, 'kind' | 'source' | 'updates'>) => it.kind === 'map' && !!it.source.map && !it.source.map.image && !it.updates
+
 export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: ExistingNames): ReviewItem[] {
   let n = 0
   const uid = () => `r${++n}`
@@ -198,7 +217,11 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     ...bundle.quests.map((q) => row('quest', q.title, q.notes, existing.quest.has(norm(q.title)), { quest: q })),
     ...bundle.wiki.map((w) => row(w.type, w.title, w.content, existing.wiki.has(norm(w.title)), { wiki: w })),
     ...bundle.tables.map((t) => row('table', t.name, t.description, existing.table.has(norm(t.name)), { table: t })),
-    ...bundle.maps.map((m) => row('map', m.name, '', existing.map.has(norm(m.name)), { map: m })),
+    ...bundle.maps.map((m) => {
+      const { exists, updates } = mapRowState(m, m.name, existing.map)
+      const it = row('map', m.name, '', exists, { map: m })
+      return updates ? { ...it, include: true, updates } : m.image ? it : { ...it, include: false }
+    }),
     ...bundle.characters.map((c) => row('pc', c.name, c.notes, !!existing.character?.has(norm(c.name)), { character: c })),
     ...bundle.encounters.map((e) => row('encounter', e.name, e.notes, !!existing.encounter?.has(norm(e.name)), { encounter: e })),
     ...bundle.events.map((e) => row('event', e.title, e.notes, false, { event: e })),
@@ -296,7 +319,8 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
         if (table) out.tables.push({ ...table, name: title, description: it.text })
         break
       case 'map':
-        if (map) out.maps.push({ ...map, name: title })
+        // Updating a world map keeps its image, so the bundle's copy is not sent.
+        if (map) out.maps.push({ ...map, name: title, image: it.updates && norm(it.updates) === norm(title) ? null : map.image })
         else if (handout?.image && !isGif(handout.image.dataUrl)) out.maps.push(mapFromImage(title, handout.image.dataUrl))
         break
       case 'pc':
@@ -310,7 +334,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
         break
       case 'handout':
         if (handout) out.handouts.push({ ...handout, title, text: it.text })
-        else if (map && 'dataUrl' in map.image) out.handouts.push({ ...handoutFromImage(title, map.image.dataUrl), text: it.text })
+        else if (map?.image && 'dataUrl' in map.image) out.handouts.push({ ...handoutFromImage(title, map.image.dataUrl), text: it.text })
         break
       case 'reaction':
         if (reaction) out.reactions.push({ ...reaction, source: renamed.get(title.toLowerCase()) ?? title, reaction: it.text })
@@ -354,7 +378,18 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'npc' && creature?.roleplay.role) return creature.roleplay.role
   if (it.kind === 'quest' && quest) return [quest.giver && `from ${quest.giver}`, quest.stages.length && `${quest.stages.length} stage${quest.stages.length === 1 ? '' : 's'}`, quest.xp && `${quest.xp} XP`].filter(Boolean).join(' · ')
   if (it.kind === 'table' && table) return `${table.dice || 'd' + table.entries.reduce((s, e) => s + e.weight, 0)} · ${table.entries.length} entries`
-  if (it.kind === 'map' && map) return `${map.pins.length} pins · ${map.zones.length} zones`
+  if (it.kind === 'map' && map) {
+    return [
+      !map.image && (it.updates ? 'updates the map' : 'no image'),
+      map.parent && `in ${map.parent}`,
+      map.layer && `${LAYER_LABEL[map.layer]} layer`,
+      map.footprint && 'placed',
+      `${map.pins.length} pin${map.pins.length === 1 ? '' : 's'}`,
+      map.zones.length > 0 && `${map.zones.length} zone${map.zones.length === 1 ? '' : 's'}`
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   const { character, encounter, event, handout } = it.source
   if (it.kind === 'pc' && character) {
     return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.spells.length > 0 && `${character.spells.length} spell${character.spells.length === 1 ? '' : 's'}`, character.player && `played by ${character.player}`, character.overlay && `overlay ${character.overlay.overlayId}`]

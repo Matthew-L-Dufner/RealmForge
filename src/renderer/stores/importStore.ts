@@ -5,7 +5,7 @@ import { notesToBundle } from '../lib/notesImport'
 import { characterFromFormFields } from '../lib/characterSheet'
 import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
-import { fromReview, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
+import { fromReview, mapRowState, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { claudeHint, contentChoice, nextChoices, withChoices } from '../lib/contentChoice'
 import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
@@ -187,6 +187,8 @@ export const useImport = create<ImportState>((set, get) => {
       warnings.push(...res.warnings)
     }
     let pcs = 0
+    /** Image files the folder's bundles read as map images. */
+    const bundleImages = new Set<string>()
     for (let i = 0; i < total; i++) {
       if (token !== loadToken) return
       if (stopRequested) {
@@ -203,12 +205,13 @@ export const useImport = create<ImportState>((set, get) => {
           let bundle = f.bundle.encounters.length ? fillEncounterStats(f.bundle, await creatures()) : f.bundle
           bundle = await withCompendiumSpells(bundle)
           parts.push({ file: entry.path, items: toReview(bundle, [], existing) })
+          for (const used of f.files ?? []) bundleImages.add(used)
           warnings.push(...f.warnings.map((w) => `${entry.path}: ${w}`))
         } else if (f.kind === 'image') {
           const img: FolderImage = { path: entry.path, format: f.format, width: f.width, height: f.height, dataUrl: await toDataUrl(f.data, f.format) }
           const items = imageReview(img, existing)
           const shown = isEmbedded(entry.path, embedded)
-          parts.push({ file: entry.path, items: shown ? items.map((it) => ({ ...it, include: false, reason: 'Shown in a note: tick it to import the image on its own too.' })) : items })
+          parts.push({ file: entry.path, image: true, items: shown ? items.map((it) => ({ ...it, include: false, reason: 'Shown in a note: tick it to import the image on its own too.' })) : items })
         } else if (f.kind === 'pdf' || f.kind === 'document') {
           let blocks: DocBlock[]
           if (f.kind === 'pdf') {
@@ -236,7 +239,7 @@ export const useImport = create<ImportState>((set, get) => {
       }
     }
     if (token !== loadToken) return
-    const items = combineParts(parts)
+    const items = combineParts(parts, bundleImages)
     if (pcs && !hasCampaign) warnings.unshift(NO_CAMPAIGN)
     if (items.length === 0) warnings.unshift('Nothing recognisable was found in this folder.')
     set({
@@ -342,7 +345,18 @@ export const useImport = create<ImportState>((set, get) => {
     },
     askClaude: (ask) => set({ claudeAsk: ask }),
 
-    update: (uid, patch) => set((s) => ({ items: s.items.map((it) => (it.uid === uid ? { ...it, ...patch } : it)) })),
+    update: (uid, patch) =>
+      set((s) => ({
+        items: s.items.map((it) => {
+          if (it.uid !== uid) return it
+          const next = { ...it, ...patch }
+          // A renamed map row updates the world's map of its new name, or none.
+          if (patch.name === undefined || next.kind !== 'map' || !next.source.map) return next
+          const { exists, updates } = mapRowState(next.source.map, next.name, existingNames().map)
+          const { updates: _old, ...rest } = next
+          return { ...rest, exists, ...(updates ? { updates } : {}) }
+        })
+      })),
     setAll: (include, filter) => set((s) => ({ items: s.items.map((it) => (!filter || filter(it) ? { ...it, include } : it)) })),
     chooseContent: (scope, id) =>
       set((s) => {
@@ -443,7 +457,9 @@ export const useImport = create<ImportState>((set, get) => {
         await applyImportedCalendar(result)
         set({ stage: 'done', result })
         const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0) + (result.counts.calendar ?? 0) + (result.counts.history ?? 0)
-        useUi.getState().toast(`Imported ${total} entr${total === 1 ? 'y' : 'ies'}`, 'success')
+        const updated = result.counts.mapUpdates ?? 0
+        const text = [total || !updated ? `Imported ${total} entr${total === 1 ? 'y' : 'ies'}` : '', updated ? `updated ${updated} map${updated === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')
+        useUi.getState().toast(text.charAt(0).toUpperCase() + text.slice(1), 'success')
       } catch (err) {
         set({ stage: 'review', error: errorText(err) })
       }

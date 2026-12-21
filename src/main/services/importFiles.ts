@@ -11,6 +11,7 @@ import { CALENDAR_SOURCE_LABEL, isCalendarFile, isFantasyCalendar, isSimpleCalen
 import { markdownToDocBlocks } from '../../shared/docText'
 import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
 import { OVERLAY_SCHEMA, isOverlayPack } from '../../shared/speciesOverlay'
+import { resolveBundleImages } from './bundleImages'
 import { extractDocx } from './docxText'
 import { readImageInfo } from './imageInfo'
 
@@ -40,8 +41,11 @@ function readImage(file: string, data: Buffer): ImportFile {
   return { kind: 'image', fileName, format: info.format, width: info.width, height: info.height, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
 }
 
-/** Reads a file chosen for import. Throws user-facing errors. */
-export function readImportFile(file: string): ImportFile {
+/**
+ * Reads a file chosen for import. Throws user-facing errors. A bundle's map images named by file
+ * are read from the bundle's folder, or from `root` (a folder import's folder) when given.
+ */
+export function readImportFile(file: string, root?: string): ImportFile {
   const fileName = path.basename(file)
   const ext = path.extname(file).slice(1).toLowerCase()
   const size = fs.statSync(file).size
@@ -79,9 +83,10 @@ export function readImportFile(file: string): ImportFile {
       if (foreign.bundle.creatures.length === 0) throw new Error(`${fileName} looks like a ${MONSTER_FORMAT_LABEL[foreign.format]} file, but no creatures could be read from it.`)
       return { kind: 'bundle', fileName, bundle: foreign.bundle, warnings: [`Read as a ${MONSTER_FORMAT_LABEL[foreign.format]} file.`, ...foreign.warnings] }
     }
-    const { bundle, warnings } = normalizeBundle(raw)
-    if (!bundle.name) bundle.name = name
-    return { kind: 'bundle', fileName, bundle, warnings }
+    const read = normalizeBundle(raw)
+    if (!read.bundle.name) read.bundle.name = name
+    const { bundle, warnings, files } = resolveBundleImages(read.bundle, file, root)
+    return { kind: 'bundle', fileName, bundle, warnings: [...read.warnings, ...warnings], ...(files.length ? { files } : {}) }
   }
   if (ext === 'pdf') {
     if (data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error(`${fileName} is not a PDF file.`)
@@ -235,5 +240,5 @@ export function readFolderFile(dir: string, file: FolderFile): ImportFile {
   if (!real || real.startsWith('..') || path.isAbsolute(real)) throw new Error('Invalid file path.')
   const ext = path.extname(full).slice(1).toLowerCase()
   if (FILE_TYPES[ext] !== file.type) throw new Error('Invalid file type.')
-  return readImportFile(full)
+  return readImportFile(full, dir)
 }

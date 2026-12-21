@@ -121,10 +121,34 @@ export interface BundleZone {
   resources: ZoneResource[]
 }
 
+/** A bundle map's image. `file` is a path inside the bundle's folder (or the imported folder), with `/`. */
+export type BundleMapImage = { svg: string } | { dataUrl: string } | { file: string }
+
+/** Longest image file reference a bundle may give. */
+const MAX_IMAGE_FILE_REF = 400
+
+/**
+ * Cleans a bundle's image file reference: a file name or a relative path inside the bundle's folder
+ * (backslashes read as `/`, a leading `./` dropped). Absolute paths, drive letters, `..`, hidden names
+ * and web addresses give null.
+ */
+export function bundleImageFile(ref: string): string | null {
+  const t = ref.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')
+  if (!t || t.length > MAX_IMAGE_FILE_REF || t.includes('\0')) return null
+  if (t.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(t)) return null
+  const parts = t.split('/')
+  if (parts.some((p) => !p || p === '.' || p === '..' || p.startsWith('.'))) return null
+  return parts.join('/')
+}
+
 export interface BundleMap {
   name: string
-  /** Exactly one image source: inline SVG markup or a PNG/JPEG/WebP data URL. */
-  image: { svg: string } | { dataUrl: string }
+  /**
+   * The image: inline SVG markup, a PNG/JPEG/WebP data URL, or an image file next to the bundle
+   * (`file`, read when the bundle is opened). null = no image: the entry updates the world's map
+   * of the same name (its parent, layer, footprint and markers).
+   */
+  image: BundleMapImage | null
   /** Name of the parent map (for sub-maps). */
   parent: string | null
   /** Layer of the map (world, region, local, place, site); null = one closer in than its parent, if that has one. */
@@ -327,6 +351,8 @@ export interface BundleApplyResult {
     quests: number
     tables: number
     maps: number
+    /** Maps already in the world that bundle entries updated (parent, layer, footprint, markers). */
+    mapUpdates: number
     pins: number
     zones: number
     characters: number
@@ -733,15 +759,22 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     if (!isObj(m)) continue
     const name = str(m.name, 200) || 'Imported map'
     const img = isObj(m.image) ? m.image : {}
-    const svg = typeof img.svg === 'string' ? img.svg : typeof m.svg === 'string' ? m.svg : ''
-    const dataUrl = typeof img.dataUrl === 'string' ? img.dataUrl : typeof m.dataUrl === 'string' ? m.dataUrl : ''
-    let image: BundleMap['image'] | null = null
+    // `image` may also be a plain string: SVG markup, a data URL or a file name.
+    const given = typeof m.image === 'string' ? m.image.trim() : ''
+    const textOf = (...vs: unknown[]) => vs.find((v): v is string => typeof v === 'string' && v.trim() !== '') ?? ''
+    const svg = textOf(img.svg, m.svg, given.startsWith('<') ? given : '')
+    const dataUrl = textOf(img.dataUrl, m.dataUrl, /^data:/i.test(given) ? given : '')
+    const fileRef = textOf(img.file, img.path, img.src, m.imageFile, m.file, given && !given.startsWith('<') && !/^data:/i.test(given) ? given : '')
+    let image: BundleMapImage | null = null
     if (svg.trim().startsWith('<') && /<svg[\s>]/i.test(svg)) image = { svg }
     else if (/^data:image\/(png|jpeg|webp);base64,/i.test(dataUrl)) image = { dataUrl }
-    if (!image) {
-      warnings.push(`Skipped map "${name}": it needs image.svg (SVG markup) or image.dataUrl (PNG/JPEG/WebP).`)
-      continue
-    }
+    else if (fileRef) {
+      const file = bundleImageFile(fileRef)
+      if (file) image = { file }
+      else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(fileRef.trim()))
+        warnings.push(`Map "${name}": "${fileRef.trim().slice(0, 80)}" is a web address; RealmForge works offline, so save the image next to the bundle and give its file name.`)
+      else warnings.push(`Map "${name}": "${fileRef.trim().slice(0, 80)}" must be a file name or a path inside the bundle's folder (no drive letters or "..").`)
+    } else if (svg || dataUrl) warnings.push(`Map "${name}": its image must be SVG markup or a PNG, JPEG or WebP data URL.`)
     const g = isObj(m.grid) ? m.grid : null
     bundle.maps.push({
       name,

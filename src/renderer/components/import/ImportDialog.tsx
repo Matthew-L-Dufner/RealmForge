@@ -38,7 +38,7 @@ import type { BundleCalendar } from '@shared/calendarImport'
 import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
 import { CATEGORY_LABELS } from '../../lib/speciesOverlays'
 import { approxTokens } from '../../lib/folderImport'
-import { kindOptions, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, rowFields, type ReviewItem, type ReviewKind } from '../../lib/importReview'
+import { kindOptions, mapUpdatesNothing, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, rowFields, type ReviewItem, type ReviewKind } from '../../lib/importReview'
 import { choiceReach, CONTENT_CHOICE_GROUPS, contentChoice, inScope, scopeFolders } from '../../lib/contentChoice'
 import { cn } from '../../lib/utils'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
@@ -504,8 +504,10 @@ function Detail({ it }: { it: ReviewItem }) {
   const options = kindOptions(it.kind, it.source)
   const mapPreview = useMemo(() => {
     if (!map) return handout?.image?.dataUrl ?? null
+    // An update keeps the world map's image: the bundle's is not shown.
+    if (!map.image || 'file' in map.image || it.updates) return null
     return 'svg' in map.image ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(map.image.svg)}` : map.image.dataUrl
-  }, [map, handout])
+  }, [map, handout, it.updates])
   const imageOnly = !!mapPreview && (it.kind === 'map' || it.kind === 'handout')
   return (
     <div className="flex flex-col gap-4">
@@ -529,7 +531,7 @@ function Detail({ it }: { it: ReviewItem }) {
           Set by “Everything in … is”; the analysis read it as {REVIEW_KIND_LABEL[it.autoKind].toLowerCase()}.
         </p>
       )}
-      {(it.reason || it.exists || it.duplicateOf || it.updates) && (
+      {(it.reason || it.exists || it.duplicateOf || it.updates || mapUpdatesNothing(it)) && (
         <p className="text-xs text-muted-foreground">
           {it.confidence && <span className={cn(it.confidence === 'low' && 'text-amber-300')}>{CONFIDENCE_TEXT[it.confidence]}: </span>}
           {it.reason}
@@ -545,16 +547,33 @@ function Detail({ it }: { it: ReviewItem }) {
                 : `Importing replaces the world calendar “${it.updates}” (every campaign that follows it). Today gets the file's date; no time passes.`}
             </span>
           )}
-          {it.updates && it.kind !== 'overlay' && it.kind !== 'calendar' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
+          {it.updates && it.kind === 'map' && (
+            <span className="ml-1 text-amber-300" data-testid="import-map-updates">
+              Importing updates the world's map “{it.updates}”: where it sits (parent, layer, box) and its markers. New markers are added; markers with the same title keep their
+              place. Its image stays{map?.image ? ' (the image in the bundle is not used)' : ''}.
+            </span>
+          )}
+          {mapUpdatesNothing(it) && (
+            <span className="ml-1 text-amber-300" data-testid="import-map-nothing">
+              This entry has no image, and the world has no map with this name to update: it will be skipped. Give it an image, or rename it to the map it belongs to.
+            </span>
+          )}
+          {it.updates && it.kind !== 'overlay' && it.kind !== 'calendar' && it.kind !== 'map' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
         </p>
       )}
 
+      {map && !mapPreview && (
+        <p className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-muted-foreground" data-testid="import-map-summary">
+          {reviewSummary(it)}
+        </p>
+      )}
       {imageOnly && (
         <div className="overflow-hidden rounded-lg border border-border bg-background">
           <img src={mapPreview} alt={`Preview of ${it.name}`} className="max-h-80 w-full object-contain" />
           {map && (
             <p className="border-t border-border px-3 py-1.5 text-xs text-muted-foreground">
-              {map.pins.length} pins · {map.zones.length} encounter zones{map.grid ? ` · ${map.grid.type} grid` : ''}
+              {map.pins.length} pin{map.pins.length === 1 ? '' : 's'} · {map.zones.length} encounter zone{map.zones.length === 1 ? '' : 's'}
+              {map.grid ? ` · ${map.grid.type} grid` : ''}
             </p>
           )}
         </div>
@@ -709,6 +728,7 @@ function DoneStage() {
     [c.quests, 'quest'],
     [c.tables, 'random table'],
     [c.maps, 'map'],
+    [c.mapUpdates ?? 0, 'map updated', 'maps updated'],
     [c.pins, 'pin'],
     [c.zones, 'zone'],
     [c.characters, 'player character'],

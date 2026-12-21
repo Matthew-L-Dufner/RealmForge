@@ -377,8 +377,12 @@ describe('bundle validation', () => {
     expect(bundle.creatures[0]!.stats!.actions).toEqual([{ name: 'Longsword', desc: 'Melee attack.' }])
     expect(bundle.quests[0]).toMatchObject({ status: 'active', xp: 1000, stages: [{ text: 'Ask around', hidden: false }, { text: 'Secret', hidden: true }] })
     expect(bundle.tables).toEqual([expect.objectContaining({ name: 'Loot', entries: [{ text: 'Gold', weight: 3 }, { text: 'Gem', weight: 1 }] })])
-    expect(bundle.maps.map((m) => m.name)).toEqual(['Town'])
-    expect(bundle.maps[0]!.zones[0]!.points).toEqual([0, 0, 10, 0, 10, 10])
+    // A map whose image can't be used keeps no image: it can only update a world map of its name.
+    expect(bundle.maps.map((m) => [m.name, !!m.image])).toEqual([
+      ['Bad', false],
+      ['Town', true]
+    ])
+    expect(bundle.maps[1]!.zones[0]!.points).toEqual([0, 0, 10, 0, 10, 10])
     expect(warnings.join(' ')).toMatch(/creature without a name.*Empty.*Bad/)
     expect(() => normalizeBundle('nope')).toThrow()
   })
@@ -437,7 +441,7 @@ describe('applying a bundle', () => {
     repo.createCreature(db, { kind: 'npc', name: 'Old Friend' })
     const { bundle } = normalizeBundle(BUNDLE)
     const res = applyBundle(db, dir, campaign, bundle)
-    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 })
+    expect(res.counts).toEqual({ wiki: 2, creatures: 1, quests: 1, tables: 1, maps: 1, mapUpdates: 0, pins: 2, zones: 1, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 })
     expect(res.warnings).toEqual([])
 
     const coast = repo.listWikiPages(db).find((w) => w.title === 'Sword Coast')!
