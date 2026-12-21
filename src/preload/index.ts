@@ -85,7 +85,8 @@ const api: RealmForgeApi = {
     list: (mapId) => invoke('pins:list', mapId),
     create: (input) => invoke('pins:create', input),
     update: (id, patch) => invoke('pins:update', id, patch),
-    delete: (id) => invoke('pins:delete', id)
+    delete: (id) => invoke('pins:delete', id),
+    linkingTo: (mapId) => invoke('pins:linkingTo', mapId)
   },
   zones: {
     list: (mapId) => invoke('zones:list', mapId),

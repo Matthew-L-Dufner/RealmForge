@@ -62,9 +62,14 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
   'calendarEvents:list': (s) => s.calendarEvents,
   'trackers:list': (s) => s.trackers,
   'operations:list': (s) => s.operations,
+  // Snapshots from before map layers have no pin layer.
   'pins:list': (s, [mapId]) => [
     ...repo.listPins(connection.db, String(mapId), null),
-    ...s.pins.filter((p) => p.mapId === mapId)
+    ...s.pins.filter((p) => p.mapId === mapId).map((p) => ({ ...p, layer: p.layer ?? null }))
+  ].sort((a, b) => a.createdAt - b.createdAt),
+  'pins:linkingTo': (s, [mapId]) => [
+    ...repo.listPinsLinkingTo(connection.db, String(mapId), null),
+    ...s.pins.filter((p) => p.linkedMapId === mapId).map((p) => ({ ...p, layer: p.layer ?? null }))
   ].sort((a, b) => a.createdAt - b.createdAt),
   // Snapshots from before Phase 18 have no zone resources or finds.
   'zones:list': (s, [mapId]) => [

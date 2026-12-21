@@ -220,6 +220,8 @@ export interface IpcContract {
   'pins:create': (input: PinCreate) => PinRecord
   'pins:update': (id: string, patch: PinPatch) => PinRecord
   'pins:delete': (id: string) => void
+  /** Pins that open this map (its ways in from other maps). */
+  'pins:linkingTo': (mapId: string) => PinRecord[]
 
   'zones:list': (mapId: string) => ZoneRecord[]
   'zones:create': (input: ZoneCreate) => ZoneRecord
@@ -535,6 +537,7 @@ export interface RealmForgeApi {
     create(input: PinCreate): Promise<PinRecord>
     update(id: string, patch: PinPatch): Promise<PinRecord>
     delete(id: string): Promise<void>
+    linkingTo(mapId: string): Promise<PinRecord[]>
   }
   zones: {
     list(mapId: string): Promise<ZoneRecord[]>

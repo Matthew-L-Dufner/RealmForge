@@ -3,10 +3,12 @@ import { Loader2, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
-import type { FogShape, MapRecord, PinRecord, TrackerRecord, ZoneRecord } from '@shared/domain'
+import type { FogShape, MapFootprint, MapLayer, MapRecord, PinRecord, TrackerRecord, ZoneRecord } from '@shared/domain'
 import { TRACKER_COLORS, normalizeRoutine } from '@shared/tracker'
 import { rectFromCorners, thinPath } from '../../lib/fog'
 import {
+  MAX_ZOOM,
+  MIN_ZOOM,
   fitToView,
   formatDistance,
   formatDuration,
@@ -38,8 +40,27 @@ import { translatePolygon } from '../../lib/zones'
 import { useHtmlImage } from './useHtmlImage'
 import { VttOverlay } from './VttOverlay'
 import { ZoneLayer } from './ZoneLayer'
+import { LayersPanel } from './LayersPanel'
+import { MoveMapDialog } from './MoveMapDialog'
+import { PlacementLayer, RegionLayer } from './RegionLayer'
+import {
+  LAYER_LABEL,
+  defaultFootprint,
+  newPinLayer,
+  pinShownAt,
+  pinsLeadingIn,
+  placedChildren,
+  viewForLayer,
+  viewLayer,
+  zoomCeiling,
+  zoomInJump,
+  zoomOutJump
+} from '../../lib/mapLayers'
 
 const WHEEL_STEP = 1.12
+/** After moving to another layer's map, the wheel waits a moment so one flick doesn't carry on through several maps. */
+const CROSS_PAUSE_MS = 350
+let crossPauseUntil = 0
 
 function isTypingTarget(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false
@@ -72,6 +93,12 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const createPin = useMaps((s) => s.createPin)
   const updatePin = useMaps((s) => s.updatePin)
   const selectMap = useMaps((s) => s.selectMap)
+  const maps = useMaps((s) => s.maps)
+  const zoomThrough = useMaps((s) => s.zoomThrough)
+  const showRegions = useMaps((s) => s.showRegions)
+  const placing = useMaps((s) => s.placing)
+  const enterMap = useMaps((s) => s.enterMap)
+  const finishPlacing = useMaps((s) => s.finishPlacing)
   const drawer = useUi((s) => s.drawer)
   const openDrawer = useUi((s) => s.openDrawer)
   const mapState = useMapState((s) => s.states[map.id])
@@ -100,6 +127,24 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   viewRef.current = view
 
   const [gridOpen, setGridOpen] = useState(false)
+  const layersOpen = useMaps((s) => s.layersOpen)
+  const setLayersOpen = useMaps((s) => s.setLayersOpen)
+  const [moving, setMoving] = useState<MapRecord | null>(null)
+  /** Pins on other maps that open this one: where scrolling out leads without a placed box. */
+  const [links, setLinks] = useState<PinRecord[]>([])
+  useEffect(() => {
+    let live = true
+    window.api.pins
+      .linkingTo(map.id)
+      .then((l) => live && setLinks(l))
+      .catch(() => live && setLinks([]))
+    return () => {
+      live = false
+    }
+  }, [map.id, maps])
+  /** The sub-map being placed on this map, and its box so far. */
+  const placingChild = placing ? maps.find((m) => m.id === placing.childId && m.parentMapId === map.id) : undefined
+  const [placeBox, setPlaceBox] = useState<MapFootprint | null>(null)
   const [ruler, setRuler] = useState<{ points: Vec[]; done: boolean }>({ points: [], done: false })
   const [calStart, setCalStart] = useState<Vec | null>(null)
   const [calLine, setCalLine] = useState<[Vec, Vec] | null>(null)
@@ -133,6 +178,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (!viewRef.current && size.width > 0) fit()
   }, [fit, size.width])
 
+  /** The layer the zoom shows (null on a map without layers). */
+  const zoomLayer: MapLayer | null = view && size.width > 0 ? viewLayer(map, view.scale, size) : (map.layer ?? null)
+
   // Tell the Player View which part of the map the DM is looking at ("match my zoom and pan").
   useEffect(() => {
     if (!view || size.width === 0) return
@@ -141,11 +189,25 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         x: -view.position.x / view.scale,
         y: -view.position.y / view.scale,
         width: size.width / view.scale,
-        height: size.height / view.scale
+        height: size.height / view.scale,
+        layer: zoomLayer
       })
     }, 120)
     return () => clearTimeout(t)
-  }, [view, size.width, size.height, map.id])
+  }, [view, size.width, size.height, map.id, zoomLayer])
+
+  // A sub-map placed for the first time starts in the middle of what's in view.
+  useEffect(() => {
+    if (!placingChild) {
+      setPlaceBox(null)
+      return
+    }
+    const v = viewRef.current
+    const center = v && size.width > 0 ? screenToWorld({ x: size.width / 2, y: size.height / 2 }, v.scale, v.position) : undefined
+    setPlaceBox(placingChild.footprint ?? defaultFootprint(placingChild, map, center))
+    // Only when placing starts or moves to another sub-map.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placingChild?.id])
 
   // Remember zoom/pan per map when leaving it.
   useEffect(
@@ -193,6 +255,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
+        if (placingChild) {
+          e.stopImmediatePropagation()
+          void finishPlacing(null)
+          return
+        }
         if (tool === 'path') {
           e.stopImmediatePropagation()
           finishPath()
@@ -241,6 +308,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       else if (k === 't' && inCampaign) setTool(tool === 'party' ? 'select' : 'party')
       else if (k === 'a' && inCampaign) setTool(tool === 'tracker' ? 'select' : 'tracker')
       else if (k === 'g') setGridOpen((o) => !o)
+      else if (k === 'l') setLayersOpen(!layersOpen)
       else if (k === 'w' && map.vtt) toggleWalls()
       else if (k === 'f') fit()
       else if (k === '+' || k === '=') zoomBy(1.25)
@@ -260,10 +328,33 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     return screenToWorld(p, v.scale, v.position)
   }
 
+  /** Drawing something or placing a sub-map: the wheel only zooms this map. */
+  const busy = () =>
+    !!placingChild || tool === 'path' || ruler.points.length > 0 || !!calStart || zoneDraft.length > 0 || !!fogDraft
+
   const onWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault()
-    const pointer = stageRef.current?.getPointerPosition() ?? undefined
-    zoomBy(e.evt.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP, pointer)
+    const pointer = stageRef.current?.getPointerPosition()
+    const v = viewRef.current
+    if (!pointer || !v || size.width === 0) return
+    if (Date.now() < crossPauseUntil) return
+    const factor = e.evt.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP
+    const cross = zoomThrough && !busy()
+    // Inside a small sub-map's box the zoom may go past the usual limit, far enough to go in.
+    const ceiling = Math.max(MAX_ZOOM, v.scale, cross ? zoomCeiling(map, maps, screenToWorld(pointer, v.scale, v.position), size) : MAX_ZOOM)
+    const next = zoomAt(v.scale, v.position, pointer, factor, MIN_ZOOM, ceiling)
+    if (cross) {
+      const jump =
+        factor > 1
+          ? zoomInJump(map, maps, pinsLeadingIn(pins, map, zoomLayer), next, pointer, size)
+          : zoomOutJump(map, maps, links, next, pointer, size)
+      if (jump) {
+        crossPauseUntil = Date.now() + CROSS_PAUSE_MS
+        void enterMap(jump.mapId, jump.view)
+        return
+      }
+    }
+    setView(next)
   }
 
   const syncDrag = (e: Konva.KonvaEventObject<DragEvent>) => {
@@ -278,7 +369,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (!w) return
     if (tool === 'pin') {
       if (w.x < 0 || w.y < 0 || w.x > map.width || w.y > map.height) return
-      const pin = await createPin(w.x, w.y)
+      const pin = await createPin(w.x, w.y, newPinLayer(map, zoomLayer))
       if (pin) openDrawer({ kind: 'pin', pinId: pin.id })
     } else if (tool === 'ruler') {
       setRuler((r) => (r.done ? { points: [w], done: false } : { points: [...r.points, w], done: false }))
@@ -544,6 +635,18 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const selectedPinId = drawer?.kind === 'pin' ? drawer.pinId : null
   const selectedZoneId = drawer?.kind === 'zone' ? drawer.zoneId : null
   const selectedTrackerId = drawer?.kind === 'tracker' ? drawer.trackerId : null
+  // Markers of other layers stay hidden; the one open in the drawer always shows.
+  const shownPins = useMemo(
+    () => pins.filter((p) => p.id === selectedPinId || pinShownAt(p, map, zoomLayer)),
+    [pins, selectedPinId, map, zoomLayer]
+  )
+  const regions = useMemo(() => placedChildren(map, maps).filter((m) => m.id !== placingChild?.id), [map, maps, placingChild?.id])
+  const openRegion = useCallback(
+    (child: MapRecord) => {
+      if (size.width > 0) void enterMap(child.id, fitToView(child.width, child.height, size.width, size.height))
+    },
+    [enterMap, size.width, size.height]
+  )
   const crosshair = tool !== 'select'
 
   const hint =
@@ -607,6 +710,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             <FogLayer width={map.width} height={map.height} shapes={mapState.fog} draft={tool === 'fog' ? fogDraft : null} opacity={0.5} />
           )}
 
+          {regions.length > 0 && (
+            <RegionLayer regions={regions} scale={scale} visible={showRegions} listening={tool === 'select' && !placingChild} onOpen={openRegion} />
+          )}
+
           <ZoneLayer
             zones={zones}
             scale={scale}
@@ -620,7 +727,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           />
 
           <PinLayer
-            pins={pins}
+            pins={shownPins}
             scale={scale}
             selectedId={selectedPinId}
             draggable={editable}
@@ -655,6 +762,8 @@ export function MapCanvas({ map }: { map: MapRecord }) {
               />
             </Layer>
           )}
+
+          {placingChild && placeBox && <PlacementLayer child={placingChild} box={placeBox} scale={scale} onChange={setPlaceBox} />}
 
           <Layer listening={false}>
             {tool === 'fog' && <FogDraftOutline draft={fogDraft} scale={scale} />}
@@ -729,14 +838,40 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         </div>
       )}
 
-      <div className="pointer-events-none absolute bottom-3 right-3 z-10 rounded-md bg-card/80 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+      <div
+        className="pointer-events-none absolute bottom-3 right-3 z-10 rounded-md bg-card/80 px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+        data-testid="zoom-readout"
+      >
+        {zoomLayer && <span className="mr-1.5 font-sans font-semibold text-primary">{LAYER_LABEL[zoomLayer]}</span>}
         {Math.round(scale * 100)}%
       </div>
+
+      {placingChild && placeBox && (
+        <div
+          className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-primary/50 bg-card/95 px-3 py-2 text-sm shadow-xl"
+          data-testid="placing-bar"
+        >
+          <span>
+            Drag <span className="font-semibold">{placingChild.name}</span> to where it sits on this map and pull a corner to size it.
+          </span>
+          <button
+            className="cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground"
+            onClick={() => void finishPlacing(placeBox)}
+          >
+            Save
+          </button>
+          <button className="cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => void finishPlacing(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
 
       <MapToolbar
         hasVtt={!!map.vtt}
         gridOpen={gridOpen}
         onToggleGrid={() => setGridOpen((o) => !o)}
+        layersOpen={layersOpen}
+        onToggleLayers={() => setLayersOpen(!layersOpen)}
         onFit={fit}
         onZoom={(f) => zoomBy(f)}
       />
@@ -751,6 +886,20 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           }}
         />
       )}
+      {layersOpen && !placingChild && (
+        <LayersPanel
+          map={map}
+          layer={zoomLayer}
+          pins={pins}
+          onGoToLayer={(l) => {
+            const v = viewRef.current
+            if (v && size.width > 0) setView(viewForLayer(map, l, v, size))
+          }}
+          onMove={setMoving}
+          onClose={() => setLayersOpen(false)}
+        />
+      )}
+      <MoveMapDialog map={moving} onClose={() => setMoving(null)} />
       <CalibrateDialog
         map={map}
         line={calLine}

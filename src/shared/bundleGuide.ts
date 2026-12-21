@@ -100,10 +100,13 @@ const ENTRY_SHAPES = `{
   } ],
   "maps": [ {
     "name": "Phandalin", "parent": "<name of a larger map> or null",
+    "layer": "world" | "region" | "local" | "place" | "site" or null,   // how close in the map is (site = building, dungeon, room); null = one closer in than its parent
+    "footprint": { "x": 1200, "y": 640, "width": 180, "height": 135 } or null,   // where it sits on its parent map, in the parent's pixels: scrolling in there opens it
     "image": { "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"1600\\" height=\\"1200\\" viewBox=\\"0 0 1600 1200\\">…</svg>" },
     "grid": { "type": "square" | "hex" | "none", "size": 50, "visible": true, "distancePerCell": 5, "unit": "ft" } or null,
     "pins": [ { "x": 640, "y": 410, "title": "Stonehill Inn", "category": "location|quest|encounter|npc|shop|trap",
-                "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>" } ],
+                "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>",
+                "layer": "<layer the marker shows at, e.g. region> or null (every zoom)" } ],
     "zones": [ { "name": "Wolf Woods", "points": [100,100, 400,80, 420,300, 90,320], "color": "#f59e0b",
                  "notes": "", "playerVisible": false, "table": "<name of a random table>",
                  "resources": [ { "name": "Silverleaf", "profession": "Herbalism", "tier": "<tier id or name of the gathering rule>", "respawnDays": null } ] } ]

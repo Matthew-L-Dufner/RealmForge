@@ -103,6 +103,7 @@ import { homebrewCasters } from '../../shared/homebrew'
 import { normalizeSheet } from '../../shared/pcSheet'
 import { normalizeHistoryDates, type HistoryEventCreate, type HistoryEventPatch, type HistoryEventRecord } from '../../shared/history'
 import { defaultCrafting, newCharacterProfession, normalizeZoneResources, type CraftingParams } from '../../shared/professions'
+import { layerAfter, normalizeFootprint, normalizeLayerZoom, readMapLayer } from '../../shared/mapLayers'
 import {
   clockEventText,
   normalizeOverlayState,
@@ -318,9 +319,10 @@ export function deleteCampaign(db: WorldDb, id: string): void {
 
 /* -------------------------------- maps ------------------------------- */
 
-export type MapInsert = Omit<MapRecord, 'id' | 'createdAt' | 'updatedAt' | 'sortOrder' | 'worldId'> & {
-  id?: string
-}
+export type MapInsert = Omit<MapRecord, 'id' | 'createdAt' | 'updatedAt' | 'sortOrder' | 'worldId' | 'layer' | 'footprint' | 'layerZoom'> &
+  Partial<Pick<MapRecord, 'layer' | 'footprint' | 'layerZoom'>> & {
+    id?: string
+  }
 
 export function listMaps(db: WorldDb): MapRecord[] {
   return db.select().from(maps).orderBy(asc(maps.sortOrder), asc(maps.createdAt)).all() as MapRecord[]
@@ -335,10 +337,16 @@ export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
   if (!world) throw new Error('World row missing')
   const now = Date.now()
   const count = db.$count(maps)
+  // A sub-map is one layer closer in than its parent, unless it says otherwise.
+  const parent = input.parentMapId ? getMap(db, input.parentMapId) : undefined
+  const layer = input.layer !== undefined ? readMapLayer(input.layer) : parent?.layer ? layerAfter(parent.layer) : null
   const row = {
     ...input,
     id: input.id ?? randomUUID(),
     worldId: world.id,
+    layer,
+    footprint: input.footprint ? normalizeFootprint(input.footprint) : null,
+    layerZoom: normalizeLayerZoom(input.layerZoom),
     sortOrder: count,
     createdAt: now,
     updatedAt: now
@@ -347,14 +355,48 @@ export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
   return getMap(db, row.id)!
 }
 
+/** The ids of a map's sub-maps, their sub-maps and so on. */
+export function mapDescendants(db: WorldDb, id: string): Set<string> {
+  const all = db.select({ id: maps.id, parentMapId: maps.parentMapId }).from(maps).all()
+  const out = new Set<string>()
+  const walk = (parent: string) => {
+    for (const m of all) {
+      if (m.parentMapId === parent && !out.has(m.id)) {
+        out.add(m.id)
+        walk(m.id)
+      }
+    }
+  }
+  walk(id)
+  return out
+}
+
 export function updateMap(db: WorldDb, id: string, patch: MapPatch): MapRecord {
+  const current = getMap(db, id)
+  if (!current) throw new Error(`Map ${id} not found`)
+  const set: MapPatch = { ...patch }
+  if ('layer' in patch) set.layer = readMapLayer(patch.layer)
+  if ('footprint' in patch) set.footprint = patch.footprint ? normalizeFootprint(patch.footprint) : null
+  if ('layerZoom' in patch) set.layerZoom = normalizeLayerZoom(patch.layerZoom)
+  if ('parentMapId' in patch) {
+    const parentId = patch.parentMapId ?? null
+    if (parentId) {
+      if (parentId === id) throw new Error('A map cannot sit inside itself')
+      const parent = getMap(db, parentId)
+      if (!parent) throw new Error('That map no longer exists')
+      if (mapDescendants(db, id).has(parentId)) throw new Error('A map cannot sit inside one of its own sub-maps')
+      // A map with no layer yet takes the next one down from its new parent, like a new sub-map.
+      if (!current.layer && parent.layer && !('layer' in patch) && parentId !== current.parentMapId) set.layer = layerAfter(parent.layer)
+    }
+    // Where a map sat on its old parent means nothing on the new one.
+    if (parentId !== current.parentMapId && !('footprint' in patch)) set.footprint = null
+    set.parentMapId = parentId
+  }
   db.update(maps)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...set, updatedAt: Date.now() })
     .where(eq(maps.id, id))
     .run()
-  const row = getMap(db, id)
-  if (!row) throw new Error(`Map ${id} not found`)
-  return row
+  return getMap(db, id)!
 }
 
 /** Deletes a map; pins/zones cascade. Child sub-maps are re-parented to this map's parent. */
@@ -362,7 +404,8 @@ export function deleteMap(db: WorldDb, id: string): MapRecord | undefined {
   const row = getMap(db, id)
   if (!row) return undefined
   db.transaction((tx) => {
-    tx.update(maps).set({ parentMapId: row.parentMapId }).where(eq(maps.parentMapId, id)).run()
+    // Sub-maps move up to this map's parent; where they sat on this map no longer applies.
+    tx.update(maps).set({ parentMapId: row.parentMapId, footprint: null }).where(eq(maps.parentMapId, id)).run()
     tx.delete(maps).where(eq(maps.id, id)).run()
   })
   return row
@@ -383,6 +426,19 @@ export function listPins(db: WorldDb, mapId: string, campaignId: string | null):
     .all()
 }
 
+/** Pins (world ones plus the campaign's) that open the given map: the ways into it from other maps. */
+export function listPinsLinkingTo(db: WorldDb, mapId: string, campaignId: string | null): PinRecord[] {
+  const scope = campaignId
+    ? or(isNull(mapPins.campaignId), eq(mapPins.campaignId, campaignId))
+    : isNull(mapPins.campaignId)
+  return db
+    .select()
+    .from(mapPins)
+    .where(and(eq(mapPins.linkedMapId, mapId), scope))
+    .orderBy(asc(mapPins.createdAt))
+    .all()
+}
+
 export function getPin(db: WorldDb, id: string): PinRecord | undefined {
   return db.select().from(mapPins).where(eq(mapPins.id, id)).get()
 }
@@ -399,6 +455,7 @@ export function createPin(db: WorldDb, input: PinCreate): PinRecord {
     description: input.description ?? '',
     playerVisible: input.playerVisible ?? false,
     linkedMapId: input.linkedMapId ?? null,
+    layer: readMapLayer(input.layer),
     campaignId: input.campaignId ?? null,
     entityKind: input.entityKind ?? null,
     entityId: input.entityId ?? null,
@@ -410,8 +467,9 @@ export function createPin(db: WorldDb, input: PinCreate): PinRecord {
 }
 
 export function updatePin(db: WorldDb, id: string, patch: PinPatch): PinRecord {
+  const set: PinPatch = 'layer' in patch ? { ...patch, layer: readMapLayer(patch.layer) } : patch
   db.update(mapPins)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...set, updatedAt: Date.now() })
     .where(eq(mapPins.id, id))
     .run()
   const row = getPin(db, id)

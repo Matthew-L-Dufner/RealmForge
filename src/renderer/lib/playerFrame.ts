@@ -10,6 +10,7 @@ import type {
   EncounterRecord,
   HandoutRecord,
   KnowledgeRecord,
+  MapLayer,
   MapRecord,
   MapStateRecord,
   PinRecord,
@@ -33,6 +34,7 @@ import {
 } from '@shared/playerView'
 import { isFogged } from './fog'
 import { sortByInitiative } from './encounter'
+import { pinShownAt } from './mapLayers'
 
 export type PlayerSceneMode = 'map' | 'board' | 'handout' | 'blank'
 
@@ -82,6 +84,8 @@ export interface ViewRect {
   y: number
   width: number
   height: number
+  /** Map layer the DM's zoom shows (markers of other layers stay off the Player View while it follows the DM). */
+  layer?: MapLayer | null
 }
 
 export interface FrameInputs {
@@ -115,8 +119,12 @@ function mapScene(inp: FrameInputs): PlayerScene {
   const state = inp.mapStates[map.id]
   const fogOn = !!state?.fogEnabled
   const fog = fogOn ? state!.fog : []
+  const dmView = inp.dmViews[map.id]
+  const view = inp.settings.followView ? (dmView ?? null) : null
+  // Markers show at the layer the players see: the DM's while following them, else the map's own.
+  const layer = view?.layer ?? map.layer ?? null
   const pins = inp.pins
-    .filter((p) => p.mapId === map.id && p.playerVisible && !(fogOn && isFogged(fog, p)))
+    .filter((p) => p.mapId === map.id && p.playerVisible && !(fogOn && isFogged(fog, p)) && pinShownAt(p, map, layer))
     .map((p) => ({ id: p.id, x: p.x, y: p.y, title: p.title, category: p.category }))
   const tokens = (inp.trackers ?? [])
     .filter((t) => t.mapId === map.id && t.playerVisible && !(fogOn && isFogged(fog, t)))
@@ -144,7 +152,7 @@ function mapScene(inp: FrameInputs): PlayerScene {
     showPinLabels: inp.settings.showPinLabels,
     party,
     tokens,
-    view: inp.settings.followView ? (inp.dmViews[map.id] ?? null) : null
+    view: view ? { x: view.x, y: view.y, width: view.width, height: view.height } : null
   }
 }
 

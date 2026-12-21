@@ -510,7 +510,7 @@ describe('migration 0018', () => {
     runMigrations(old, all.slice(0, 18))
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
-    expect(runMigrations(old, all)).toEqual(['0018_phase20_crafting'])
+    expect(runMigrations(old, all)).toEqual(['0018_phase20_crafting', '0019_map_layers'])
     const db = drizzle(old, { schema })
     expect(repo.listCraftingProjects(db, 'c')).toEqual([])
   })

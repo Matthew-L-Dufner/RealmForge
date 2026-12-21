@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { MapPatch, MapRecord, PinCategory, PinPatch, PinRecord, ZonePatch, ZoneRecord } from '@shared/domain'
+import type { MapLayer, MapPatch, MapRecord, PinCategory, PinPatch, PinRecord, ZonePatch, ZoneRecord } from '@shared/domain'
 import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
@@ -16,6 +16,22 @@ export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' 
 export interface ViewState {
   scale: number
   position: Vec
+}
+
+const readFlag = (key: string, fallback: boolean): boolean => {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? fallback : v === '1'
+  } catch {
+    return fallback
+  }
+}
+const writeFlag = (key: string, on: boolean) => {
+  try {
+    localStorage.setItem(key, on ? '1' : '0')
+  } catch {
+    // Storage unavailable: the switch lasts for this session only.
+  }
 }
 
 const reportError = (err: unknown) => useUi.getState().toast(`Auto-save failed: ${errorMessage(err)}`, 'error')
@@ -42,6 +58,14 @@ interface MapState {
   fogMode: 'reveal' | 'hide'
   fogBrush: FogBrush
   fogRadius: number
+  /** Scrolling in on a sub-map (or out past the whole map) carries on into it (or onto the parent). */
+  zoomThrough: boolean
+  /** Outline the boxes of sub-maps placed on the map. */
+  showRegions: boolean
+  /** Sub-map being placed on its parent (the parent is the active map meanwhile). */
+  placing: { childId: string; returnTo: string | null } | null
+  /** The Layers panel stays open while moving from map to map. */
+  layersOpen: boolean
 
   load(): Promise<void>
   reset(): void
@@ -58,8 +82,20 @@ interface MapState {
   toggleWalls(): void
   setView(mapId: string, view: ViewState): void
   setFogOptions(patch: Partial<Pick<MapState, 'fogMode' | 'fogBrush' | 'fogRadius'>>): void
+  setZoomThrough(on: boolean): void
+  setShowRegions(on: boolean): void
+  setLayersOpen(open: boolean): void
+  /** Opens a map at the given zoom and pan (moving between layers). */
+  enterMap(id: string, view: ViewState): Promise<void>
+  /** Opens a sub-map's parent to drag and size the sub-map's box on it. */
+  startPlacing(childId: string): Promise<void>
+  /** Ends placing; with `save`, stores the box. */
+  finishPlacing(footprint: MapRecord['footprint'] | null): Promise<void>
+  /** Moves a map under another (null = top level); refused by Main for loops. */
+  moveMap(id: string, parentMapId: string | null): Promise<boolean>
 
-  createPin(x: number, y: number): Promise<PinRecord | null>
+  /** `layer` = the map layer the new marker shows at (null = every zoom). */
+  createPin(x: number, y: number, layer?: MapLayer | null): Promise<PinRecord | null>
   /** Optimistic update; `immediate` bypasses the debounce (e.g. drag end). */
   updatePin(id: string, patch: PinPatch, immediate?: boolean): void
   deletePin(id: string): Promise<void>
@@ -93,6 +129,10 @@ export const useMaps = create<MapState>((set, get) => {
     fogMode: 'reveal',
     fogBrush: 'rect',
     fogRadius: 40,
+    zoomThrough: readFlag('rf.zoomThrough', true),
+    showRegions: readFlag('rf.showRegions', true),
+    placing: null,
+    layersOpen: false,
 
     load: async () => {
       const maps = await window.api.maps.list()
@@ -102,7 +142,7 @@ export const useMaps = create<MapState>((set, get) => {
       if (first) await get().selectMap(first.id)
     },
 
-    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', pathTrackerId: null, views: {} }),
+    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', pathTrackerId: null, views: {}, placing: null, layersOpen: false }),
 
     flushAll: async () => {
       await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
@@ -118,7 +158,10 @@ export const useMaps = create<MapState>((set, get) => {
       localStorage.setItem('rf.lastMap', id)
       const drawer = useUi.getState().drawer
       if (drawer?.kind === 'pin' || drawer?.kind === 'zone') useUi.getState().closeDrawer()
-      set({ activeMapId: id, pins, zones })
+      // Placing a sub-map ends when its parent is left.
+      const placing = get().placing
+      const keepPlacing = placing && get().maps.find((m) => m.id === placing.childId)?.parentMapId === id
+      set({ activeMapId: id, pins, zones, ...(keepPlacing ? {} : { placing: null }) })
     },
 
     importDialog: async (parentMapId = null) => {
@@ -149,7 +192,7 @@ export const useMaps = create<MapState>((set, get) => {
         const target = get().maps.find((m) => m.id === id)
         const maps = get()
           .maps.filter((m) => m.id !== id)
-          .map((m) => (m.parentMapId === id ? { ...m, parentMapId: target?.parentMapId ?? null } : m))
+          .map((m) => (m.parentMapId === id ? { ...m, parentMapId: target?.parentMapId ?? null, footprint: null } : m))
         set({ maps })
         if (get().activeMapId === id) await get().selectMap(target?.parentMapId ?? maps[0]?.id ?? null)
         else set({ pins: get().pins.map((p) => (p.linkedMapId === id ? { ...p, linkedMapId: null } : p)) })
@@ -164,8 +207,53 @@ export const useMaps = create<MapState>((set, get) => {
     toggleWalls: () => set({ showWalls: !get().showWalls }),
     setView: (mapId, view) => set({ views: { ...get().views, [mapId]: view } }),
     setFogOptions: (patch) => set(patch),
+    setZoomThrough: (zoomThrough) => {
+      writeFlag('rf.zoomThrough', zoomThrough)
+      set({ zoomThrough })
+    },
+    setShowRegions: (showRegions) => {
+      writeFlag('rf.showRegions', showRegions)
+      set({ showRegions })
+    },
+    setLayersOpen: (layersOpen) => set({ layersOpen }),
 
-    createPin: async (x, y) => {
+    enterMap: async (id, view) => {
+      if (!get().maps.some((m) => m.id === id)) return
+      set({ views: { ...get().views, [id]: view } })
+      await get().selectMap(id)
+    },
+
+    startPlacing: async (childId) => {
+      const child = get().maps.find((m) => m.id === childId)
+      if (!child?.parentMapId) return
+      set({ placing: { childId, returnTo: get().activeMapId }, tool: 'select' })
+      if (get().activeMapId !== child.parentMapId) await get().selectMap(child.parentMapId)
+    },
+
+    finishPlacing: async (footprint) => {
+      const placing = get().placing
+      set({ placing: null })
+      if (!placing || footprint === null) return
+      const child = get().maps.find((m) => m.id === placing.childId)
+      if (!child) return
+      get().updateMap(child.id, { footprint })
+      await mapSaver.flush(child.id)
+      useUi.getState().toast(`${child.name} placed: scroll in on it to go in`, 'success')
+    },
+
+    moveMap: async (id, parentMapId) => {
+      try {
+        await mapSaver.flush(id)
+        const rec = await window.api.maps.update(id, { parentMapId })
+        set({ maps: get().maps.map((m) => (m.id === id ? rec : m)) })
+        return true
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+        return false
+      }
+    },
+
+    createPin: async (x, y, layer = null) => {
       const mapId = get().activeMapId
       if (!mapId || blockedInPast()) return null
       try {
@@ -173,7 +261,7 @@ export const useMaps = create<MapState>((set, get) => {
         // World-building pins (places, shops, NPCs) are shared by every campaign in the world;
         // quests, encounters and traps belong to the campaign being played. Editable in the drawer.
         const campaignId = isWorldCategory(category) ? null : (useWorld.getState().session?.activeCampaignId ?? null)
-        const pin = await window.api.pins.create({ mapId, x, y, category, campaignId })
+        const pin = await window.api.pins.create({ mapId, x, y, category, campaignId, layer })
         set({ pins: [...get().pins, pin] })
         return pin
       } catch (err) {

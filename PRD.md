@@ -9,6 +9,7 @@ Offline-first Windows desktop app for D&D 5e / 2024 Dungeon Masters.
    - Import static images (`.png`, `.jpg`, `.webp`, `.svg`) and Universal VTT maps (`.dd2vtt` / `.uvtt`: embedded image, grid size, walls, doors, lights).
    - Pan/zoom, square/hex grid overlay, scale calibration, multi-waypoint distance/travel-time ruler, Fog of War, draggable Party Token.
    - Categorized Map Pins (Location, Quest, Encounter, NPC, Shop, Trap/Secret) with DM-only / player-visible toggles; hierarchical sub-maps with breadcrumbs.
+   - Map layers: each map is World, Region, Local, Place / City or Building / Dungeon scale; markers show only at their layer's zoom; sub-maps are placed as boxes on their parent and the mouse wheel carries on into them (or into a map a pin opens) and back out; maps can be moved under another map. Done outside the numbered phases.
    - Polygon Encounter Zones linked to random encounter tables.
 2. **World Building Wiki:** Locations, Factions, Lore, Shops, Magic Items; `[[Wiki-Link]]` autocomplete, backlinks, read-aloud boxes, DM-secret callouts.
 3. **Quest & Plotline Tracker:** statuses, checklists, hidden DM stages, quest givers, linked pins, rewards.

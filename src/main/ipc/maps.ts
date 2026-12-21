@@ -44,6 +44,7 @@ export function registerMapIpc(ctx: MainContext): void {
   handle('pins:create', (_e, input) => repo.createPin(connection.db, input))
   handle('pins:update', (_e, id, patch) => repo.updatePin(connection.db, id, patch))
   handle('pins:delete', (_e, id) => repo.deletePin(connection.db, id))
+  handle('pins:linkingTo', (_e, mapId) => repo.listPinsLinkingTo(connection.db, mapId, worlds.activeCampaignId))
 
   handle('zones:list', (_e, mapId) => repo.listZones(connection.db, mapId, worlds.activeCampaignId))
   handle('zones:create', (_e, input) => repo.createZone(connection.db, input))
