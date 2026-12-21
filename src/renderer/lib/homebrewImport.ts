@@ -1,11 +1,12 @@
 /**
  * Offline recognizer for homebrew rules content in documents: spells (Casting Time / Range / Components / Duration),
  * classes (a hit die line), subclasses ("(Fighter Subclass)"), species (creature type, size and speed lines) and
- * feats (a prerequisite or "Origin Feat" line). Each becomes a homebrew wiki entry with structured fields; the
+ * feats (a prerequisite or "Origin Feat" line) and recipes (labelled materials and work lines). Each becomes a homebrew wiki entry with structured fields; the
  * lines read into fields are left out of the page text. Pure (no DOM).
  */
 import { SPELL_SCHOOLS } from '@shared/compendium'
 import type { HomebrewType } from '@shared/homebrew'
+import { recognizeRecipe } from './craftingImport'
 import { DAMAGE_TYPES } from './lore'
 
 export interface HomebrewGuess {
@@ -198,11 +199,16 @@ function recognizeFeat(lines: string[]): Omit<HomebrewGuess, 'title'> | null {
 /** Homebrew rules content in a document section, or null. Spells first: their lines are the most specific. */
 export function recognizeHomebrew(title: string, lines: string[]): HomebrewGuess | null {
   const clean = lines.map((l) => l.trim()).filter(Boolean)
-  const hit = recognizeSpell(clean) ?? recognizeClass(clean) ?? recognizeSpecies(clean) ?? recognizeFeat(clean) ?? recognizeSubclass(title, clean)
+  const recipe = (): Omit<HomebrewGuess, 'title'> | null => {
+    const r = recognizeRecipe(clean)
+    return r && { type: 'recipe', ...r }
+  }
+  const hit = recognizeSpell(clean) ?? recognizeClass(clean) ?? recipe() ?? recognizeSpecies(clean) ?? recognizeFeat(clean) ?? recognizeSubclass(title, clean)
   if (!hit) return null
   let name = title.replace(/\s+/g, ' ').trim()
   if (hit.type === 'class') name = name.replace(/^core\s+/i, '').replace(/\s+(?:class\s+)?traits$/i, '').trim()
   if (hit.type === 'subclass') name = name.replace(/\s*\(([^)]*\bsubclass)\)\s*$/i, '').replace(/:\s*[A-Z][\w'-]*(?: [A-Z][\w'-]*)?\s+subclass$/i, '').trim()
   if (hit.type === 'feat') name = name.replace(/\s*\(feat\)\s*$/i, '').trim()
+  if (hit.type === 'recipe') name = name.replace(/\s*\((?:recipe|schematic|formula|pattern)\)\s*$/i, '').replace(/^(?:recipe|schematic|formula|pattern)\s*[:—–-]\s*/i, '').trim()
   return { ...hit, title: name || title }
 }

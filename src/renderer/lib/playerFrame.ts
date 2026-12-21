@@ -195,7 +195,7 @@ export function playerParty(party: CharacterRecord[], opts: { deathSaves?: boole
 }
 
 const QUEST_ORDER: Record<QuestStatus, number> = { active: 0, rumor: 1, 'on-hold': 2, completed: 3, failed: 4 }
-const WIKI_LABEL: Record<WikiType, string> = { location: 'Location', shop: 'Shop', faction: 'Faction', lore: 'Lore', deity: 'Deity', item: 'Item', spell: 'Spell', class: 'Class', subclass: 'Subclass', species: 'Species', feat: 'Feat' }
+const WIKI_LABEL: Record<WikiType, string> = { location: 'Location', shop: 'Shop', faction: 'Faction', lore: 'Lore', deity: 'Deity', item: 'Item', spell: 'Spell', class: 'Class', subclass: 'Subclass', species: 'Species', feat: 'Feat', recipe: 'Recipe' }
 const PLACE_TYPES: ReadonlySet<WikiType> = new Set(['location', 'shop'])
 
 /**

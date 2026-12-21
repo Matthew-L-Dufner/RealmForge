@@ -1,6 +1,7 @@
 /**
- * Professions and gathering: the settings of the `professions` and `gathering` house rules
- * (mastery ranks, gear, study, resource tiers, yields, criticals), their defaults and validation,
+ * Professions, gathering and crafting: the settings of the `professions`, `gathering` and
+ * `crafting` house rules (mastery ranks, gear, study, resource tiers, yields, criticals, work
+ * blocks, complexity, salvage), their defaults and validation,
  * a character's professions and rank math. Pure: used by Main, the renderer and bundle import.
  *
  * The defaults are a small neutral example. A setting's own tables come from the House Rules page
@@ -134,6 +135,66 @@ export interface GatheringParams {
   crits: GatheringCrits
 }
 
+/** How hard a recipe is to make: adds to the crafting check's DC. */
+export interface ComplexityLevel {
+  id: string
+  name: string
+  dc: number
+}
+
+/** Work blocks are multiplied for materials of a gathering tier. */
+export interface TierBlocks {
+  /** A tier id of the gathering rule. */
+  tier: string
+  multiplier: number
+}
+
+export interface CraftingCrits {
+  /** A natural 1 fails the check. */
+  nat1Fails: boolean
+  /** A natural 1 ruins the materials: a failure gives nothing back. */
+  nat1Ruins: boolean
+  /** A natural 1 on a check of `maxDc` or lower may be re-rolled once, for `minutes` more work (null = no re-roll). */
+  reroll: { maxDc: number; minutes: number } | null
+  /** A natural 20 succeeds. */
+  nat20Succeeds: boolean
+  /** A natural 20 halves the work blocks (rounded up). */
+  nat20Halves: boolean
+}
+
+export const CRAFT_DC_FROM = ['tier', 'fixed'] as const
+export type CraftDcFrom = (typeof CRAFT_DC_FROM)[number]
+
+export interface SalvageParams {
+  /** Share of an item's materials kept when it is taken apart, as a percent range (rolled between the two). */
+  mundane: [number, number]
+  magic: [number, number]
+  /** Work blocks taking an item apart takes. */
+  blocks: number
+}
+
+export interface CraftingParams {
+  /** Length of one work block. */
+  blockMinutes: number
+  /** Hours of work in a work day (the Crafting page's *Work a day*). */
+  workDayHours: number
+  /** The check's base DC when a recipe gives none: the material tier's DC in the gathering rule, or `baseDc`. */
+  dcFrom: CraftDcFrom
+  baseDc: number
+  complexity: ComplexityLevel[]
+  /** Work blocks × this for materials of a tier (tiers not listed: × 1). */
+  tierBlocks: TierBlocks[]
+  /** Round the multiplied blocks up (otherwise to the nearest, at least 1). */
+  roundUp: boolean
+  /** Profession XP for a finished item: per block of work, and once on success. */
+  xpPerBlock: number
+  successXp: number
+  /** Share of the materials a failed check gives back (percent). */
+  failReturnPct: number
+  crits: CraftingCrits
+  salvage: SalvageParams
+}
+
 /** A resource a map zone holds. */
 export interface ZoneResource {
   name: string
@@ -235,6 +296,27 @@ export function defaultGathering(): GatheringParams {
       nat20Gather: null,
       double20: null
     }
+  }
+}
+
+export function defaultCrafting(): CraftingParams {
+  return {
+    blockMinutes: 60,
+    workDayHours: 8,
+    dcFrom: 'tier',
+    baseDc: 10,
+    complexity: [
+      { id: 'simple', name: 'Simple', dc: 0 },
+      { id: 'standard', name: 'Standard', dc: 2 },
+      { id: 'complex', name: 'Complex', dc: 5 }
+    ],
+    tierBlocks: [],
+    roundUp: true,
+    xpPerBlock: 1,
+    successXp: 10,
+    failReturnPct: 50,
+    crits: { nat1Fails: true, nat1Ruins: false, reroll: null, nat20Succeeds: true, nat20Halves: false },
+    salvage: { mundane: [50, 50], magic: [50, 50], blocks: 1 }
   }
 }
 
@@ -405,6 +487,71 @@ export function normalizeGathering(raw: unknown): GatheringParams {
       double20: d20 ? { units: int(d20.units, 1, 0, 1000), minutes: minutes(d20.minutes) } : null
     }
   }
+}
+
+/** A percent range [low, high] (one number = both ends). */
+function pctRange(v: unknown, d: [number, number]): [number, number] {
+  const pair = Array.isArray(v) ? v : typeof v === 'number' || typeof v === 'string' ? [v, v] : null
+  if (!pair || pair.length === 0) return d
+  const a = int(pair[0], d[0], 0, 100)
+  const b = int(pair[1] ?? pair[0], a, 0, 100)
+  return a <= b ? [a, b] : [b, a]
+}
+
+export function normalizeCrafting(raw: unknown): CraftingParams {
+  const d = defaultCrafting()
+  const r = obj(raw)
+  const ids: string[] = []
+  const complexity: ComplexityLevel[] = []
+  for (const x of list(r.complexity)) {
+    const o = obj(x)
+    const name = str(o.name)
+    if (!name) continue
+    complexity.push({ id: idFor(o.id, name, ids), name, dc: int(o.dc, 0, -20, 60) })
+    if (complexity.length >= 12) break
+  }
+  const tierBlocks: TierBlocks[] = []
+  for (const x of list(r.tierBlocks)) {
+    const o = obj(x)
+    const tier = str(o.tier, 60).toLowerCase()
+    if (!tier || tierBlocks.some((t) => t.tier === tier)) continue
+    tierBlocks.push({ tier, multiplier: num(o.multiplier, 1, 0.1, 100) })
+    if (tierBlocks.length >= 20) break
+  }
+  const c = obj(r.crits)
+  const dc = d.crits
+  const re = c.reroll === undefined ? dc.reroll : c.reroll === null || c.reroll === false ? null : obj(c.reroll)
+  const s = obj(r.salvage)
+  return {
+    blockMinutes: int(r.blockMinutes, d.blockMinutes, 1, 100000),
+    workDayHours: num(r.workDayHours, d.workDayHours, 0.25, 24),
+    dcFrom: r.dcFrom === 'tier' || r.dcFrom === 'fixed' ? r.dcFrom : d.dcFrom,
+    baseDc: int(r.baseDc, d.baseDc, 0, 60),
+    complexity: Array.isArray(r.complexity) ? complexity : d.complexity,
+    tierBlocks: Array.isArray(r.tierBlocks) ? tierBlocks : d.tierBlocks,
+    roundUp: bool(r.roundUp, d.roundUp),
+    xpPerBlock: num(r.xpPerBlock, d.xpPerBlock, 0, 100000),
+    successXp: num(r.successXp, d.successXp, 0, 100000),
+    failReturnPct: int(r.failReturnPct, d.failReturnPct, 0, 100),
+    crits: {
+      nat1Fails: bool(c.nat1Fails, dc.nat1Fails),
+      nat1Ruins: bool(c.nat1Ruins, dc.nat1Ruins),
+      reroll: re ? { maxDc: int(re.maxDc, 15, 0, 60), minutes: int(re.minutes, 0, 0, 100000) } : null,
+      nat20Succeeds: bool(c.nat20Succeeds, dc.nat20Succeeds),
+      nat20Halves: bool(c.nat20Halves, dc.nat20Halves)
+    },
+    salvage: {
+      mundane: pctRange(s.mundane, d.salvage.mundane),
+      magic: pctRange(s.magic, d.salvage.magic),
+      blocks: int(s.blocks, d.salvage.blocks, 0, 10000)
+    }
+  }
+}
+
+export function describeCrafting(raw: unknown): string {
+  const c = normalizeCrafting(raw)
+  const levels = c.complexity.map((x) => `${x.name} +${x.dc}`).join(', ')
+  return `${c.blockMinutes}-minute blocks; DC ${c.dcFrom === 'tier' ? 'by material tier' : c.baseDc}${levels ? ` (${levels})` : ''}; ${c.failReturnPct}% back on a failure`
 }
 
 export function describeProfessions(raw: unknown): string {

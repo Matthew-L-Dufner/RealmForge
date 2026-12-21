@@ -196,6 +196,10 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
     for (const l of s.links) add(l.toKind, l.toId)
     for (const k of s.knowledge ?? []) add(k.entityKind, k.entityId)
     for (const f of s.finds ?? []) add('map', f.mapId)
+    for (const p of s.crafting ?? []) {
+      add('wiki', p.recipeId)
+      for (const m of p.materials) add('wiki', m.item?.wikiId ?? null)
+    }
     // Factions the PCs have renown with.
     for (const c of s.characters) for (const r of normalizeSheet((c as { sheet?: unknown }).sheet).renown) add('wiki', r.factionId)
   }
@@ -464,7 +468,7 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
   }
   const snapshots = [content.snapshot, ...pkg.saves.map((s) => s.snapshot), ...pkg.checkpoints.map((c) => c.snapshot)]
   for (const s of snapshots) {
-    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones', 'knowledge', 'finds'] as const) {
+    for (const key of ['quests', 'characters', 'encounters', 'loot', 'xpAwards', 'calendarEvents', 'shopTransactions', 'trackers', 'operations', 'pins', 'zones', 'knowledge', 'finds', 'crafting'] as const) {
       for (const row of (s[key] ?? []) as { id: string }[]) fresh(row.id)
     }
   }

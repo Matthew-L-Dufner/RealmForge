@@ -24,7 +24,7 @@ import { Button } from '../ui/button'
 import { Input, Label, NativeSelect } from '../ui/input'
 import { Switch } from '../ui/switch'
 import { Choice, grid, Levels, Num, Text, Toggle } from './fields'
-import { GatheringParamsEditor, ProfessionsParamsEditor } from './ProfessionParams'
+import { CraftingParamsEditor, GatheringParamsEditor, ProfessionsParamsEditor } from './ProfessionParams'
 
 
 /* -------------------------------- lists ---------------------------------- */
@@ -508,6 +508,8 @@ export function RuleParams<K extends HouseRuleKind>({ kind, params, onChange }: 
       return <ProfessionsParamsEditor params={params as HouseRuleParamsMap['professions']} onChange={(v) => onChange(v as HouseRuleParamsMap[K])} />
     case 'gathering':
       return <GatheringParamsEditor params={params as HouseRuleParamsMap['gathering']} onChange={(v) => onChange(v as HouseRuleParamsMap[K])} />
+    case 'crafting':
+      return <CraftingParamsEditor params={params as HouseRuleParamsMap['crafting']} onChange={(v) => onChange(v as HouseRuleParamsMap[K])} />
     case 'reference': {
       const v = params as HouseRuleParamsMap['reference']
       return <Toggle label="Pending (not finalized)" checked={v.pending} onChange={(pending) => set({ pending })} />

@@ -1,6 +1,6 @@
 /**
- * The homebrew library: a world's own spells, classes, subclasses, species and feats (plus its
- * magic items). Each entry is a wiki page of that type whose `data.fields` hold the structured
+ * The homebrew library: a world's own spells, classes, subclasses, species, feats and crafting
+ * recipes (plus its magic items). Each entry is a wiki page of that type whose `data.fields` hold the structured
  * parts as text (so bundles, the import review and the editor handle them like any other page);
  * the helpers here read them. Pure; used by Main (automatic spell slots for new characters) and
  * the renderer.
@@ -9,7 +9,7 @@ import type { WikiPageRecord, WikiType } from './domain'
 import type { SrdMagicItem, SrdSpell } from './compendium'
 
 /** Wiki types listed on the Homebrew page (magic items are on the World Wiki too). */
-export const HOMEBREW_TYPES = ['spell', 'class', 'subclass', 'species', 'feat', 'item'] as const satisfies readonly WikiType[]
+export const HOMEBREW_TYPES = ['spell', 'class', 'subclass', 'species', 'feat', 'recipe', 'item'] as const satisfies readonly WikiType[]
 export type HomebrewType = (typeof HOMEBREW_TYPES)[number]
 
 /** Wiki types that are only rules entries (not places or lore of the world). */
@@ -28,7 +28,8 @@ export const HOMEBREW_FIELD_KEYS: Record<Exclude<HomebrewType, 'item'>, readonly
   class: ['hitDie', 'caster', 'spellAbility', 'primaryAbility', 'saves', 'armor', 'weapons', 'skills'],
   subclass: ['className', 'gainedAt', 'caster'],
   species: ['size', 'speed', 'creatureType', 'darkvision', 'languages', 'abilityScores'],
-  feat: ['category', 'prerequisite', 'abilityIncrease', 'repeatable']
+  feat: ['category', 'prerequisite', 'abilityIncrease', 'repeatable'],
+  recipe: ['profession', 'complexity', 'dc', 'blocks', 'materials', 'result', 'makes', 'tier', 'rank']
 }
 
 /** Other names bundles use for a field. */
@@ -63,7 +64,28 @@ const FIELD_ALIASES: Record<string, string> = {
   worshipers: 'worshippers',
   factionKind: 'kind',
   groupType: 'kind',
-  organizationType: 'kind'
+  organizationType: 'kind',
+  ingredients: 'materials',
+  inputs: 'materials',
+  input: 'materials',
+  requires: 'materials',
+  output: 'result',
+  yields: 'result',
+  produces: 'result',
+  creates: 'result',
+  workBlocks: 'blocks',
+  work: 'blocks',
+  craftingTime: 'blocks',
+  difficulty: 'complexity',
+  examples: 'makes',
+  covers: 'makes',
+  trade: 'profession',
+  craft: 'profession',
+  craftingProfession: 'profession',
+  minRank: 'rank',
+  minimumRank: 'rank',
+  mastery: 'rank',
+  materialTier: 'tier'
 }
 
 /** A field name without case, spaces, underscores or hyphens ("Casting Time", "casting_time" → "castingtime"). */
@@ -74,6 +96,19 @@ const fieldKey = (k: string) => k.toLowerCase().replace(/[\s_-]+/g, '')
  * itself (`"level": 3`, `"concentration": true`, `"casting_time": "1 action"`, front matter `hit die: d8`).
  * Names are matched without case, spaces, underscores or hyphens; other fields are kept as they are.
  */
+/** A list as text: strings, numbers, or `{ name, qty }` objects (a recipe's materials) as "2 iron ingot". */
+function listText(v: unknown[]): string {
+  const parts = v.map((x) => {
+    if (typeof x === 'string' || typeof x === 'number') return String(x).trim()
+    if (!x || typeof x !== 'object') return ''
+    const o = x as Record<string, unknown>
+    const name = typeof o.name === 'string' ? o.name.trim() : typeof o.item === 'string' ? o.item.trim() : ''
+    const qty = o.qty ?? o.quantity ?? o.count ?? o.amount
+    return name ? `${typeof qty === 'number' || (typeof qty === 'string' && qty.trim()) ? `${String(qty).trim()} ` : ''}${name}` : ''
+  })
+  return parts.every((p) => p) ? parts.join(', ') : ''
+}
+
 export function homebrewFieldsFrom(type: WikiType, entry: Record<string, unknown>, fields: Record<string, string>): Record<string, string> {
   const keys = type in HOMEBREW_FIELD_KEYS ? HOMEBREW_FIELD_KEYS[type as keyof typeof HOMEBREW_FIELD_KEYS] : WORLD_FIELD_KEYS[type]
   if (!keys) return fields
@@ -90,7 +125,7 @@ export function homebrewFieldsFrom(type: WikiType, entry: Record<string, unknown
   for (const [raw, v] of Object.entries(entry)) {
     const k = canonical(raw)
     if (!k || out[k]) continue
-    const text = typeof v === 'boolean' ? (v ? 'yes' : '') : typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.join(', ') : ''
+    const text = typeof v === 'boolean' ? (v ? 'yes' : '') : typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : Array.isArray(v) ? listText(v) : ''
     if (text) out[k] = text.slice(0, 400)
   }
   return out

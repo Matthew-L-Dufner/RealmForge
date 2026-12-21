@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useCrafting } from './craftingStore'
 import { useFinds } from './findsStore'
 import { useOverlays } from './overlayStore'
 import type {
@@ -281,7 +282,7 @@ export async function loadCodex(withCampaign = true): Promise<void> {
     ...stores.map((s) => s.getState().load()),
     useOverlays.getState().load(),
     useHistory.getState().load(),
-    ...(withCampaign ? [useXpLog.getState().load(), useFinds.getState().load()] : [])
+    ...(withCampaign ? [useXpLog.getState().load(), useFinds.getState().load(), useCrafting.getState().load()] : [])
   ])
 }
 
@@ -290,6 +291,7 @@ export function resetCodex(): void {
   useXpLog.getState().reset()
   useOverlays.getState().reset()
   useFinds.getState().reset()
+  useCrafting.getState().reset()
   useHistory.getState().reset()
 }
 

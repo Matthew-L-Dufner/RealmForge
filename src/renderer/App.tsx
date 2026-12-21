@@ -1,4 +1,5 @@
 import { TrackerPage } from './pages/TrackerPage'
+import { CraftingPage } from './pages/CraftingPage'
 import { GatheringPage } from './pages/GatheringPage'
 import { TrackerDrawer } from './components/tracker/TrackerDrawer'
 import { ShopCounterDrawer } from './components/shops/ShopCounterDrawer'
@@ -125,6 +126,7 @@ function Shell() {
               {page === 'sessions' && <SessionsPage />}
               {page === 'tracker' && <TrackerPage />}
               {page === 'gathering' && <GatheringPage />}
+              {page === 'crafting' && <CraftingPage />}
               {page === 'saves' && <SavesPage />}
             </>
           )}

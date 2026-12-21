@@ -124,7 +124,7 @@ describe('migration 0017', () => {
     insertCampaign(db, 'default', null, '5.5e', 100, 2)
     insertCampaign(db, 'same', custom, '3.5e', null, 3)
     insertCampaign(db, 'other', testCalendar('Other Reckoning'), '5.5e', 50, 4)
-    expect(runMigrations(db, all)).toEqual(['0017_phase19_world_calendar'])
+    expect(runMigrations(db, all)).toEqual(['0017_phase19_world_calendar', '0018_phase20_crafting'])
     const w = drizzle(db, { schema }) as unknown as WorldDb
     const world = repo.worldFields(w)
     expect(world.calendar.name).toBe('Test Reckoning')

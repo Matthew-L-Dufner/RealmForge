@@ -258,7 +258,7 @@ describe('migration 0008', () => {
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO campaign_saves (id, campaign_id, name, data, size) VALUES ('s', 'c', 'Old save', x'00', 1)`).run()
-    expect(runMigrations(old, all)).toEqual(['0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar'])
+    expect(runMigrations(old, all)).toEqual(['0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting'])
     expect(old.prepare(`SELECT kind FROM campaign_saves`).get()).toEqual({ kind: 'manual' })
     old.close()
   })

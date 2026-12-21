@@ -18,6 +18,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Switch } from '../ui/switch'
 import { AddHomebrewSpell, HomebrewUsers } from '../homebrew/HomebrewExtras'
+import { CraftThis } from '../crafting/CraftThis'
 
 /** Every page id nested below `id` (to stop a page being moved inside its own subtree). */
 function descendants(pages: WikiPageRecord[], id: string): Set<string> {
@@ -124,6 +125,7 @@ export function WikiEditor({ page, compact = false }: { page: WikiPageRecord; co
       {homebrew && (
         <div className="flex flex-wrap items-center gap-3">
           {page.type === 'spell' && <AddHomebrewSpell page={page} />}
+          {page.type === 'recipe' && <CraftThis page={page} />}
           <HomebrewUsers page={page} />
         </div>
       )}

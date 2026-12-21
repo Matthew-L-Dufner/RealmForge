@@ -12,6 +12,7 @@ import {
   BookMarked,
   ChevronDown,
   ChevronsLeft,
+  Hammer,
   Hourglass,
   Play,
   ChevronsRight,
@@ -57,6 +58,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'sessions', label: 'Sessions', icon: NotebookPen, group: 'campaign' },
   { id: 'tracker', label: 'NPC Tracker', icon: Footprints, group: 'campaign' },
   { id: 'gathering', label: 'Gathering', icon: Pickaxe, group: 'campaign' },
+  { id: 'crafting', label: 'Crafting', icon: Hammer, group: 'campaign' },
   { id: 'saves', label: 'Saves', icon: Archive, group: 'campaign' }
 ]
 

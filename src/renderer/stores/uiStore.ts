@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { EntityRef } from '@shared/richtext'
 import type { QuickRefEdition } from '../lib/rulesReference'
 
-export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'history' | 'party' | 'loot' | 'tables' | 'compendium' | 'homebrew' | 'calendar' | 'sessions' | 'tracker' | 'gathering' | 'rules' | 'species' | 'saves' | 'settings'
+export type PageId = 'maps' | 'wiki' | 'quests' | 'combat' | 'npcs' | 'history' | 'party' | 'loot' | 'tables' | 'compendium' | 'homebrew' | 'calendar' | 'sessions' | 'tracker' | 'gathering' | 'crafting' | 'rules' | 'species' | 'saves' | 'settings'
 
 export type DrawerState =
   | { kind: 'pin'; pinId: string }

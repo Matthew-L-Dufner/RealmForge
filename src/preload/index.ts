@@ -252,6 +252,15 @@ const api: RealmForgeApi = {
     undo: (id) => invoke('gathering:undo', id),
     gain: (gains) => invoke('gathering:gain', gains)
   },
+  crafting: {
+    list: () => invoke('crafting:list'),
+    start: (input) => invoke('crafting:start', input),
+    work: (work) => invoke('crafting:work', work),
+    finish: (id, success) => invoke('crafting:finish', id, success),
+    update: (id, patch) => invoke('crafting:update', id, patch),
+    undo: (id) => invoke('crafting:undo', id),
+    salvage: (input) => invoke('crafting:salvage', input)
+  },
   xp: {
     list: () => invoke('xp:list'),
     award: (input) => invoke('xp:award', input),

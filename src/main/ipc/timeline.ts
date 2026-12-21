@@ -32,7 +32,8 @@ const CAMPAIGN_DOMAINS = new Set([
   'zones',
   'portrait',
   'knowledge',
-  'gathering'
+  'gathering',
+  'crafting'
 ])
 
 /** Other channels that change campaign content. */
@@ -71,6 +72,8 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
     ...s.zones.filter((z) => z.mapId === mapId).map((z) => ({ ...z, resources: z.resources ?? [] }))
   ],
   'gathering:list': (s) => [...s.finds].sort((a, b) => b.foundAt - a.foundAt || b.createdAt - a.createdAt),
+  // Snapshots from before Phase 20 have no crafting projects.
+  'crafting:list': (s) => [...(s.crafting ?? [])].sort((a, b) => b.startedAt - a.startedAt || b.createdAt - a.createdAt),
   'mapState:get': (s, [mapId]): MapStateRecord =>
     s.mapStates.find((m) => m.mapId === mapId) ?? {
       campaignId: '',

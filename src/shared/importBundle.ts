@@ -380,7 +380,8 @@ const WIKI_TYPE_ALIASES: Record<string, WikiType> = {
   god: 'deity', goddess: 'deity', deities: 'deity', gods: 'deity', divinity: 'deity', 'patron deity': 'deity',
   group: 'faction', organization: 'faction', organisation: 'faction', guild: 'faction', religion: 'faction', church: 'faction', order: 'faction',
   place: 'location', region: 'location', city: 'location', town: 'location', village: 'location', dungeon: 'location',
-  'magic item': 'item', 'magic-item': 'item', race: 'species', history: 'lore', legend: 'lore'
+  'magic item': 'item', 'magic-item': 'item', race: 'species', history: 'lore', legend: 'lore',
+  recipes: 'recipe', schematic: 'recipe', formula: 'recipe', blueprint: 'recipe', pattern: 'recipe', 'crafting recipe': 'recipe'
 }
 /** The field a type alias also names ("guild" → a faction of kind Guild, "city" → a location of kind City). */
 const TYPE_ALIAS_FIELDS: Record<string, Record<string, string>> = {
@@ -615,7 +616,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     ...arr(raw.classes).map((x) => (isObj(x) ? { ...x, type: 'class' } : x)),
     ...arr(raw.subclasses).map((x) => (isObj(x) ? { ...x, type: 'subclass' } : x)),
     ...arr(raw.species).map((x) => (isObj(x) ? { ...x, creatureType: x.creatureType ?? x.type, type: 'species' } : x)),
-    ...arr(raw.feats).map((x) => (isObj(x) ? { ...x, type: 'feat' } : x))
+    ...arr(raw.feats).map((x) => (isObj(x) ? { ...x, type: 'feat' } : x)),
+    ...arr(raw.recipes).map((x) => (isObj(x) ? { ...x, type: 'recipe' } : x))
   ]
   for (const w of wikiSources) {
     if (!isObj(w)) continue
@@ -931,6 +933,7 @@ const HOUSE_RULE_ALIASES: Record<string, HouseRuleKind> = {
   shoprates: 'shopRates', selling: 'shopRates', sellingrate: 'shopRates', shopselling: 'shopRates',
   professions: 'professions', profession: 'professions', mastery: 'professions', professionmastery: 'professions', masteryranks: 'professions',
   gathering: 'gathering', resourcegathering: 'gathering', foraging: 'gathering', harvesting: 'gathering', resourcetiers: 'gathering',
+  crafting: 'crafting', craft: 'crafting', crafts: 'crafting', craftingrules: 'crafting', workblocks: 'crafting', salvage: 'crafting', salvaging: 'crafting', refining: 'crafting',
   reference: 'reference', note: 'reference', other: 'reference'
 }
 

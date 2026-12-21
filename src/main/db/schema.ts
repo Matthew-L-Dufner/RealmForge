@@ -16,6 +16,11 @@ import type {
   Coins,
   LootItemRecord,
   ProfessionGain,
+  CraftCheck,
+  CraftKind,
+  CraftMaterial,
+  CraftOutput,
+  CraftStatus,
   ShopItem,
   TradeKind,
   FogShape,
@@ -780,6 +785,42 @@ export const gatheringFinds = sqliteTable(
     ...timestamps
   },
   (t) => [index('gathering_finds_campaign_idx').on(t.campaignId, t.mapId)]
+)
+
+/** Campaign content: crafting projects worked in blocks on the clock, and items taken apart (Phase 20). */
+export const craftingProjects = sqliteTable(
+  'crafting_projects',
+  {
+    id: text('id').primaryKey(),
+    campaignId: text('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<CraftKind>().notNull().default('craft'),
+    recipeId: text('recipe_id').references(() => wikiPages.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    profession: text('profession').notNull().default(''),
+    characterId: text('character_id').references(() => characters.id, { onDelete: 'set null' }),
+    tier: text('tier').notNull().default(''),
+    complexity: text('complexity').notNull().default(''),
+    dc: integer('dc').notNull().default(0),
+    blocksTotal: integer('blocks_total').notNull().default(1),
+    blocksDone: integer('blocks_done').notNull().default(0),
+    crew: integer('crew').notNull().default(1),
+    materials: text('materials', { mode: 'json' }).$type<CraftMaterial[]>().notNull(),
+    resultName: text('result_name').notNull().default(''),
+    resultQty: integer('result_qty').notNull().default(1),
+    carry: integer('carry', { mode: 'boolean' }).notNull().default(true),
+    status: text('status').$type<CraftStatus>().notNull().default('active'),
+    check: text('check_roll', { mode: 'json' }).$type<CraftCheck | null>(),
+    outputs: text('outputs', { mode: 'json' }).$type<CraftOutput[]>().notNull(),
+    gains: text('gains', { mode: 'json' }).$type<ProfessionGain[]>().notNull(),
+    salvagePct: integer('salvage_pct'),
+    startedAt: integer('started_at').notNull(),
+    finishedAt: integer('finished_at'),
+    note: text('note').notNull().default(''),
+    ...timestamps
+  },
+  (t) => [index('crafting_projects_campaign_idx').on(t.campaignId, t.status)]
 )
 
 /** World content: World History, the dated events, eras and yearly holidays every campaign shares (Phase 19). */

@@ -18,6 +18,7 @@ import { analyzeDocument } from './docAnalyzer'
 import { recognizeHomebrew } from './homebrewImport'
 import { fieldsOfWord, kindOfWord, type NoteKind } from './kindWords'
 import { houseRulesFromBlocks, markdownToBlocks } from './rulesImport'
+import { splitRecipes } from './craftingImport'
 import { calendarFromBlocks } from './calendarText'
 import { historyFromBlocks, historyNoteEntry } from './historyText'
 import type { BundleCalendar } from '@shared/calendarImport'
@@ -29,7 +30,7 @@ export interface NoteFile {
   text: string
 }
 
-const HOMEBREW_KINDS: readonly NoteKind[] = ['spell', 'class', 'subclass', 'species', 'feat']
+const HOMEBREW_KINDS: readonly NoteKind[] = ['spell', 'class', 'subclass', 'species', 'feat', 'recipe']
 
 /** Simple YAML front matter: `key: value`, `key: [a, b]` and `key:` followed by `- item` lines. */
 export function parseFrontMatter(text: string): { data: Record<string, string | string[]>; body: string } {
@@ -218,6 +219,14 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
     const filled = lines.map((l, i) => ({ l: l.replace(/^#{1,6}\s+/, '').trim(), i })).filter((x) => x.l)
     const guess = recognizeHomebrew(t, filled.map((x) => x.l))
     const hbKind: NoteKind | null = HOMEBREW_KINDS.includes(kind) ? kind : guess && (kind === 'lore' || kind === 'rules') ? guess.type : null
+    // A recipes note holding a recipe table: one recipe per row.
+    if (hbKind === 'recipe' && !(guess && guess.type === 'recipe')) {
+      const fromTable = splitRecipes(markdownToBlocks(content))
+      if (fromTable.recipes.length) {
+        raw.wiki!.push(...fromTable.recipes.map((r) => ({ ...r, parent, tags: [...tags, ...r.tags] })))
+        continue
+      }
+    }
     if (hbKind) {
       const own = guess && guess.type === hbKind ? guess : null
       const drop = new Set((own?.used ?? []).map((k) => filled[k]!.i))
@@ -234,7 +243,8 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
     if (kind === 'rules' || kind === 'lore') {
       const found = houseRulesFromBlocks(markdownToBlocks(`# ${t}\n\n${content}`), { fileName: t })
       if (kind === 'rules' || found.isRulesDocument) {
-        raw.houseRules!.push(...(found.rules.length ? found.rules : [{ kind: 'reference', title: t, text: content }]))
+        raw.houseRules!.push(...(found.rules.length || found.recipes.length ? found.rules : [{ kind: 'reference', title: t, text: content }]))
+        raw.wiki!.push(...found.recipes)
         continue
       }
     }

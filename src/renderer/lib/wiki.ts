@@ -1,4 +1,4 @@
-import { Award, BookMarked, Castle, Footprints, Gem, GitBranch, Landmark, Store, Sun, Swords, WandSparkles, type LucideIcon } from 'lucide-react'
+import { Award, BookMarked, Castle, Footprints, Gem, GitBranch, Hammer, Landmark, Store, Sun, Swords, WandSparkles, type LucideIcon } from 'lucide-react'
 import { SPELL_SCHOOLS } from '@shared/compendium'
 import type { WikiType } from '@shared/domain'
 import { CASTER_LABELS, homebrewSpell, isOn } from '@shared/homebrew'
@@ -217,12 +217,30 @@ export const WIKI_META: Record<WikiType, WikiTypeMeta> = {
       { key: 'abilityIncrease', label: 'Ability increase', placeholder: '+1 WIS or CON' },
       { key: 'repeatable', label: 'Repeatable', kind: 'toggle' }
     ]
+  },
+  recipe: {
+    label: 'Recipe',
+    plural: 'Recipes',
+    icon: Hammer,
+    color: '#fb923c',
+    group: 'homebrew',
+    fields: [
+      { key: 'profession', label: 'Profession', placeholder: 'Smithing' },
+      { key: 'complexity', label: 'Complexity', options: ['Simple', 'Standard', 'Complex'], placeholder: 'A complexity of the crafting rule' },
+      { key: 'dc', label: 'DC', placeholder: 'Empty: by material tier and complexity' },
+      { key: 'blocks', label: 'Work blocks', placeholder: '6, 12–18, or Common 1, Rare 2' },
+      { key: 'materials', label: 'Materials', placeholder: '2 Iron ingot, 1 Leather strip', wide: true },
+      { key: 'result', label: 'Result', placeholder: '10 Arrows (empty: one of the page title)' },
+      { key: 'makes', label: 'Items it covers', placeholder: 'Longsword, Scimitar, Rapier' },
+      { key: 'tier', label: 'Material tier', placeholder: 'Empty: chosen when crafting' },
+      { key: 'rank', label: 'Minimum rank', placeholder: '0' }
+    ]
   }
 }
 
 /** World Wiki types and Homebrew types, in list order (magic items are in both). */
 export const WORLD_WIKI_TYPES: WikiType[] = ['location', 'faction', 'lore', 'deity', 'shop', 'item']
-export const HOMEBREW_WIKI_TYPES: WikiType[] = ['spell', 'class', 'subclass', 'species', 'feat', 'item']
+export const HOMEBREW_WIKI_TYPES: WikiType[] = ['spell', 'class', 'subclass', 'species', 'feat', 'recipe', 'item']
 
 /** One-line subtitle for lists, built from the most telling field. */
 export function wikiSubtitle(type: WikiType, fields: Record<string, string>): string {
@@ -256,5 +274,7 @@ export function wikiSubtitle(type: WikiType, fields: Record<string, string>): st
       return pick('size', 'speed')
     case 'feat':
       return [fields.category?.trim(), fields.prerequisite?.trim() && `needs ${fields.prerequisite.trim()}`, isOn(fields.repeatable) && 'repeatable'].filter(Boolean).join(' · ')
+    case 'recipe':
+      return [pick('profession', 'complexity'), fields.blocks?.trim() && `${fields.blocks.trim()} blocks`].filter(Boolean).join(' · ')
   }
 }

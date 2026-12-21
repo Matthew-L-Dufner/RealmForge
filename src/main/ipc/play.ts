@@ -50,6 +50,13 @@ export function registerPlayIpc(ctx: MainContext): void {
   handle('gathering:record', (_e, input) => repo.recordGather(connection.db, requireCampaign(), input))
   handle('gathering:undo', (_e, id) => repo.undoGather(connection.db, requireCampaign(), id))
   handle('gathering:gain', (_e, gains) => repo.addProfessionGains(connection.db, requireCampaign(), gains))
+  handle('crafting:list', () => repo.listCraftingProjects(connection.db, requireCampaign()))
+  handle('crafting:start', (_e, input) => repo.startCraft(connection.db, requireCampaign(), input))
+  handle('crafting:work', (_e, work) => repo.workCraft(connection.db, requireCampaign(), work))
+  handle('crafting:finish', (_e, id, success) => repo.finishCraft(connection.db, requireCampaign(), id, success))
+  handle('crafting:update', (_e, id, patch) => repo.updateCraft(connection.db, requireCampaign(), id, patch))
+  handle('crafting:undo', (_e, id) => repo.undoCraft(connection.db, requireCampaign(), id))
+  handle('crafting:salvage', (_e, input) => repo.recordSalvage(connection.db, requireCampaign(), input))
 
   handle('trackers:list', () => repo.listTrackers(connection.db, requireCampaign()))
   handle('trackers:create', (_e, input) => repo.createTracker(connection.db, requireCampaign(), input))
