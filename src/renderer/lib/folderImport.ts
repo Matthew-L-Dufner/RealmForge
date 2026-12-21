@@ -78,7 +78,12 @@ export interface FolderPart {
   items: ReviewItem[]
   /** Rows read from document text (PDF, Word, text): "Analyze with Claude" can replace these. */
   fromDocument?: boolean
+  /** An image file's rows (a map or a handout). */
+  image?: boolean
 }
+
+/** Why an image a folder's bundle uses as a map image starts unticked. */
+export const USED_BY_BUNDLE = 'A bundle in this folder uses it as a map image: tick it to import the image on its own too.'
 
 /** Bundle entries that share one name space when imported (wiki pages, creatures, …). */
 function nameSpace(kind: ReviewKind): string {
@@ -90,13 +95,21 @@ function nameSpace(kind: ReviewKind): string {
 /**
  * Combines files' rows into one list with unique uids. A row whose kind and name repeat an earlier
  * row's is unticked (the first one found is kept) and names the file it repeats (`duplicateOf`).
+ * Images a bundle of the folder reads as map images (`bundleImages`: their paths, any case) start
+ * unticked and leave their name to the bundle's map.
  */
-export function combineParts(parts: FolderPart[]): ReviewItem[] {
+export function combineParts(parts: FolderPart[], bundleImages: Set<string> = new Set()): ReviewItem[] {
   const out: ReviewItem[] = []
   const seen = new Map<string, string>()
+  const used = new Set([...bundleImages].map((p) => p.toLowerCase()))
   let n = 0
   for (const part of parts) {
+    const byBundle = !!part.image && used.has(part.file.toLowerCase())
     for (const it of part.items) {
+      if (byBundle) {
+        out.push({ ...it, uid: `r${++n}`, file: it.file ?? part.file, include: false, reason: USED_BY_BUNDLE })
+        continue
+      }
       // Reactions repeat only with the same source, trigger and target.
       const r = it.kind === 'reaction' ? it.source.reaction : undefined
       const key = `${nameSpace(it.kind)}:${it.name.trim().toLowerCase()}${r ? `|${r.trigger}|${r.target.trim().toLowerCase()}` : ''}`

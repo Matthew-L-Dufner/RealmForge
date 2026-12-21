@@ -90,6 +90,7 @@ node node_modules/electron/install.js
 
   Names you already have are unticked, and names in the text become `[[links]]`. Analysis runs offline. For loosely written notes, an optional **Analyze with Claude** button uses your own Anthropic API key, which is stored encrypted and used only when you click.
 - **Build with Claude chat**: copy the RealmForge prompt into a Claude conversation and ask for a town, a dungeon, a cast of NPCs or a quest line. Claude answers with a `.rforge.json` bundle: an SVG map with linked pins and encounter zones, plus the wiki pages, NPCs, quests and tables it refers to. Import the bundle in one step. See [docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md).
+- **Map images by file name**: a bundle can name its map images (`"image": { "file": "Maps/Brindle Vale.png" }`) instead of embedding them. Keep the images next to the bundle, or anywhere in a folder you import. One bundle can lay out a world map and its region and local maps (parents, layers, boxes, markers). A map entry with no image updates the map of that name already in your world, and importing the same bundle again updates its maps instead of copying them. Markers you have moved stay where you put them.
 
 ## Licenses
 

@@ -609,8 +609,17 @@ plain text.
 
 ## Maps
 
-- `image` is either `{ "svg": "<svg …>" }` or `{ "dataUrl": "data:image/png;base64,…" }` (PNG, JPEG or WebP).
-- Images are limited to 40 MB.
+- `image` is one of:
+  - `{ "file": "Maps/Brindle Vale.png" }`: an image file next to the bundle (PNG, JPEG, WebP or SVG).
+    See *Image files* below.
+  - `{ "svg": "<svg …>" }`: SVG markup.
+  - `{ "dataUrl": "data:image/png;base64,…" }`: an embedded PNG, JPEG or WebP.
+  - A plain string is read as whichever of the three it is: `"image": "Brindle Vale.png"`.
+    `imageFile` (or `file`) on the map is read as `{ "file": … }`, and `svg` or `dataUrl` on the map
+    as the same object.
+- A map with no `image` updates the world's map of the same name. See *Updating maps already in the
+  world* below.
+- Images are limited to 40 MB each.
 - SVGs need an explicit `width`/`height` or a `viewBox`.
 - `<script>` elements and `on…=` event attributes are removed. The app also displays SVGs only as
   images, so they can never run code.
@@ -621,6 +630,64 @@ plain text.
 - A zone's `resources` list what can be gathered in it: `{ "name", "profession", "tier", "respawnDays" }`
   (`tier` is a tier id or name of the gathering rule; `respawnDays` overrides the rule's, `null` =
   the rule's). `gathering` is read as the same list.
+
+### Image files
+
+A bundle can name its map images instead of embedding them, so it stays small and readable:
+
+```json
+"maps": [
+  { "name": "Valdorn Map", "image": { "file": "Maps/Valdorn Map.png" }, "layer": "world" },
+  { "name": "Brindle Vale Map", "image": "Brindle Vale Map.png", "parent": "Valdorn Map" }
+]
+```
+
+- `file` is a file name or a path relative to the bundle's folder, with `/` or `\`. Drive letters,
+  paths that start with `/`, `..` and hidden folders (names that start with a dot) are refused with a
+  warning.
+- Web addresses are refused with a warning: RealmForge works offline. Save the image next to the
+  bundle and give its file name.
+- RealmForge looks for the file in this order:
+  1. At that path from the bundle's folder.
+  2. At that path from the imported folder (folder import), if the bundle sits deeper inside it.
+  3. By its file name anywhere in that folder and the folders inside it, ignoring upper or lower case.
+  4. By its name with another image extension (`Coast.jpg` finds `Coast.png`).
+- When several files match, the one whose folders match the path wins, then the one closest to the
+  top. The import notes name the file used.
+- The search skips hidden folders, `node_modules` and links (shortcuts), and looks 6 folders deep at
+  most. Only files inside the folder are read, never through a link.
+- PNG, JPEG, WebP and SVG files are read. Each image may be up to 40 MB, and one bundle's images up to
+  300 MB together. GIFs and files that aren't images are refused.
+- A file that can't be found or read leaves the map without an image, with a note in the review that
+  names it. That map then updates a world map of the same name, or is unticked.
+- In a folder import, the image files a bundle uses also show up as image rows of their own. They
+  start unticked ("A bundle in this folder uses it as a map image"), so the map isn't imported twice.
+  Tick one to import the picture on its own as well.
+
+### Updating maps already in the world
+
+A map entry with no `image` (or whose image file wasn't found) updates the world's map of the same
+name (case doesn't matter) instead of adding a new one. Its image stays as it is.
+
+- `parent`, `footprint`, `layer`, `layerZoom` and `grid` are applied when the entry gives them. A
+  `parent` that would put the map inside itself is refused with a warning.
+- New `pins` are added. A pin with the same title as one already on the map keeps its place: only an
+  empty description, a missing layer or a missing link is filled in.
+- New `zones` are added. A zone with the same name as one already on the map is skipped.
+- An entry with no image and no world map of that name is skipped with a warning.
+- Importing the same bundle again (with its images) works the same way. When a map's name is already
+  in the world, the review marks the row "updates" and the map is updated, not copied. Only a map that
+  says where it sits (`parent`, `layer`, `footprint`, `layerZoom`, `grid`, `pins` or `zones`) is
+  treated this way. A bare picture with a taken name is a new map, unticked. Rename the row to update
+  another map, or to add a copy.
+
+```json
+"maps": [
+  { "name": "Brindle Vale Map", "parent": "Valdorn Map",
+    "footprint": { "x": 300, "y": 200, "width": 400, "height": 250 },
+    "pins": [{ "title": "Mill Ford", "x": 180, "y": 300, "layer": "local" }] }
+]
+```
 
 ### Map layers
 
@@ -657,6 +724,6 @@ World content goes to the world: wiki pages, creatures, tables, maps, house rule
 `campaignOnly`) handouts and reactions on wiki pages and creatures. Quests, characters, encounters,
 the calendar, calendar events and reactions on quests or PCs go to the **active campaign**. If no campaign is open (the World Hub), they are skipped with a warning.
 
-A map whose image can't be read (wrong type, too big, no size) is skipped with a warning. The
+A map whose embedded image can't be read (wrong type, too big, no size) is skipped with a warning. The
 rest of the import runs in one database transaction: if anything fails, nothing is added and the
 map images already written are deleted.

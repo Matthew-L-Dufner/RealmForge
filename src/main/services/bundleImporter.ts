@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, dateToMinutes, redateCalendar, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
 import { emptySheet } from '../../shared/pcSheet'
-import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type PinCategory, type ReactionSourceKind } from '../../shared/domain'
+import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type MapPatch, type MapRecord, type PinCategory, type PinPatch, type ReactionSourceKind } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
   type BundleApplyResult,
@@ -30,8 +30,11 @@ export type { BundleApplyResult }
 /** Pins of these categories default to the shared world layer; the rest belong to the campaign. */
 const WORLD_PIN_CATEGORIES: PinCategory[] = ['location', 'shop', 'npc']
 
+/** A map image carried inside the bundle (files named by a bundle are read into one of these when it is opened). */
+type EmbeddedMapImage = { svg: string } | { dataUrl: string }
+
 /** Turns an embedded map image into file bytes. Throws with a user-facing message. */
-export function decodeMapImage(image: BundleMap['image']): { data: Buffer; ext: string; width: number; height: number } {
+export function decodeMapImage(image: EmbeddedMapImage): { data: Buffer; ext: string; width: number; height: number } {
   let data: Buffer
   if ('svg' in image) {
     // Map images are only ever shown through <img>/canvas, where scripts never run; strip them anyway.
@@ -137,7 +140,7 @@ export function characterInput(c: BundleCharacter) {
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
+    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, mapUpdates: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
     created: [],
     warnings: []
   }
@@ -145,7 +148,11 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
   // Images first: file writes can't be rolled back by SQLite, so they're tracked and removed on failure.
   const written: string[] = []
   const images = new Map<BundleMap, { path: string; width: number; height: number }>()
+  /** Maps whose embedded image failed: skipped, not turned into updates of a world map. */
+  const badImages = new Set<BundleMap>()
   for (const m of bundle.maps) {
+    // No image (or a file that was never read): the entry updates the world's map of that name.
+    if (!m.image || 'file' in m.image) continue
     try {
       const img = decodeMapImage(m.image)
       const path = writeAssetBuffer(worldDir, img.data, 'maps', img.ext)
@@ -153,6 +160,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       images.set(m, { path, width: img.width, height: img.height })
     } catch (err) {
       result.warnings.push(`Map "${m.name}" was skipped: ${err instanceof Error ? err.message : String(err)}.`)
+      badImages.add(m)
     }
   }
   const handoutImages = new Map<BundleHandout, string>()
@@ -371,9 +379,23 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         })
         result.counts.handouts++
       }
-      const maps = bundle.maps.flatMap((m) => {
+      // The world's maps by name (before this bundle's), for entries that update one and for parents.
+      const worldMaps = new Map<string, MapRecord>()
+      for (const rec of repo.listMaps(db)) if (!worldMaps.has(key(rec.name))) worldMaps.set(key(rec.name), rec)
+      const maps: { src: BundleMap; rec: MapRecord; update: boolean }[] = []
+      for (const m of bundle.maps) {
+        if (badImages.has(m)) continue
         const img = images.get(m)
-        if (!img) return []
+        if (!img) {
+          const existing = worldMaps.get(key(m.name))
+          if (!existing) {
+            result.warnings.push(`Map "${m.name}" was skipped: it has no image, and the world has no map of that name to update.`)
+            continue
+          }
+          maps.push({ src: m, rec: existing, update: true })
+          result.counts.mapUpdates++
+          continue
+        }
         const rec = repo.insertMap(db, {
           name: m.name,
           parentMapId: null,
@@ -396,8 +418,10 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         })
         add('map', rec.id, rec.name)
         result.counts.maps++
-        return [{ src: m, rec }]
-      })
+        maps.push({ src: m, rec, update: false })
+      }
+      /** A map by name: this bundle's first, then the world's (even when a page of that name hides it in the index). */
+      const mapNamed = (name: string | null) => (name ? (find(name, 'map')?.id ?? worldMaps.get(key(name))?.id ?? null) : null)
 
       /* ---- pass 2: text with [[links]], parents, givers, pins and zones ---- */
       bundle.wiki.forEach((w, i) => {
@@ -436,30 +460,70 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         })
         repo.updateEncounter(db, rec.id, { combatants, ...(e.notes ? { notes: markdownToDoc(e.notes, resolve) } : {}) })
       })
-      for (const { src, rec } of maps) {
-        const parent = find(src.parent, 'map')
-        if (parent && parent.id !== rec.id) {
-          const parentRec = repo.getMap(db, parent.id)
-          try {
-            repo.updateMap(db, rec.id, {
-              parentMapId: parent.id,
-              // Where it sits on its parent; one layer closer in than the parent unless the bundle says.
-              ...(src.footprint ? { footprint: src.footprint } : {}),
-              ...(!src.layer && parentRec?.layer ? { layer: layerAfter(parentRec.layer) } : {})
+      for (const entry of maps) {
+        const { src, update } = entry
+        // An update reads the map fresh: an earlier entry of this bundle may have changed it.
+        let rec = update ? (repo.getMap(db, entry.rec.id) ?? entry.rec) : entry.rec
+        const parentId = mapNamed(src.parent)
+        if (src.parent && !parentId) result.warnings.push(`Map "${src.name}": parent map "${src.parent}" was not found${update ? '' : '; it stays a top-level map'}.`)
+        const patch: MapPatch = {}
+        if (parentId && parentId !== rec.id && parentId !== rec.parentMapId) {
+          patch.parentMapId = parentId
+          // One layer closer in than the parent unless the bundle says (an update: repo.updateMap does it).
+          const parentLayer = repo.getMap(db, parentId)?.layer
+          if (!update && !src.layer && parentLayer) patch.layer = layerAfter(parentLayer)
+        }
+        if (update) {
+          // Only what the entry gives changes; the image, name and anything left out stay as they are.
+          if (src.layer) patch.layer = src.layer
+          if (src.layerZoom) patch.layerZoom = src.layerZoom
+          if (src.grid)
+            Object.assign(patch, {
+              gridType: src.grid.type,
+              gridVisible: src.grid.visible,
+              gridSize: src.grid.size,
+              distancePerCell: src.grid.distancePerCell,
+              distanceUnit: src.grid.unit
             })
+        }
+        if (src.footprint) {
+          if (patch.parentMapId ?? rec.parentMapId) patch.footprint = src.footprint
+          else result.warnings.push(`Map "${src.name}": its footprint was skipped because it has no parent map.`)
+        }
+        if (Object.keys(patch).length) {
+          try {
+            rec = repo.updateMap(db, rec.id, patch)
           } catch (err) {
-            result.warnings.push(`Map "${src.name}": ${err instanceof Error ? err.message : String(err)}; it stays a top-level map.`)
+            result.warnings.push(`Map "${src.name}": ${err instanceof Error ? err.message : String(err)}; ${update ? 'it keeps its place' : 'it stays a top-level map'}.`)
+            // An update still takes its layer, zoom and grid.
+            const { parentMapId: _parent, footprint: _footprint, ...rest } = patch
+            if (update && Object.keys(rest).length) rec = repo.updateMap(db, rec.id, rest)
           }
-        } else if (src.footprint) {
-          result.warnings.push(`Map "${src.name}": its footprint was skipped because it has no parent map.`)
         }
         const clampX = (x: number) => Math.max(0, Math.min(rec.width, x))
         const clampY = (y: number) => Math.max(0, Math.min(rec.height, y))
+        // On a map that is already there, markers with the same title stay where the DM put them.
+        const pinsThere = new Map(update ? repo.listPins(db, rec.id, campaignId).map((p) => [key(p.title), p]) : [])
         for (const p of src.pins) {
           const target = find(p.link)
           if (p.link && !target) result.warnings.push(`Pin "${p.title}" on "${src.name}": "${p.link}" was not found.`)
+          const link = {
+            linkedMapId: target?.kind === 'map' && target.id !== rec.id ? target.id : null,
+            entityKind: target && target.kind !== 'map' ? target.kind : null,
+            entityId: target && target.kind !== 'map' ? target.id : null
+          }
+          const same = p.title ? pinsThere.get(key(p.title)) : undefined
+          if (same) {
+            // Fill in only what the marker is missing.
+            const fill: PinPatch = {}
+            if (!same.layer && p.layer) fill.layer = p.layer
+            if (!same.linkedMapId && !same.entityId && target) Object.assign(fill, link)
+            if (!same.description.trim() && p.description) fill.description = p.description
+            if (Object.keys(fill).length) repo.updatePin(db, same.id, fill)
+            continue
+          }
           const campaignOnly = p.campaignOnly ?? !WORLD_PIN_CATEGORIES.includes(p.category)
-          repo.createPin(db, {
+          const pin = repo.createPin(db, {
             mapId: rec.id,
             x: clampX(p.x),
             y: clampY(p.y),
@@ -468,14 +532,15 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
             description: p.description,
             playerVisible: p.playerVisible,
             campaignId: campaignOnly ? campaignId : null,
-            linkedMapId: target?.kind === 'map' && target.id !== rec.id ? target.id : null,
             layer: p.layer ?? null,
-            entityKind: target && target.kind !== 'map' ? target.kind : null,
-            entityId: target && target.kind !== 'map' ? target.id : null
+            ...link
           })
+          if (update) pinsThere.set(key(pin.title), pin)
           result.counts.pins++
         }
+        const zonesThere = new Set(update ? repo.listZones(db, rec.id, campaignId).map((z) => key(z.name)) : [])
         src.zones.forEach((z, zi) => {
+          if (z.name && zonesThere.has(key(z.name))) return
           const table = find(z.table, 'table')
           if (z.table && !table) result.warnings.push(`Zone "${z.name}" on "${src.name}": table "${z.table}" was not found.`)
           repo.createZone(db, {
@@ -501,7 +566,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         ...creatures.map((c) => ({ kind: 'creature' as const, id: c.id })),
         ...quests.map((q) => ({ kind: 'quest' as const, id: q.id })),
         ...tables.map((t) => ({ kind: 'table' as const, id: t.id })),
-        ...maps.map((m) => ({ kind: 'map' as const, id: m.rec.id })),
+        ...maps.filter((m) => !m.update).map((m) => ({ kind: 'map' as const, id: m.rec.id })),
         ...characters.map((c) => ({ kind: 'character' as const, id: c.id })),
         ...encounters.map((e) => ({ kind: 'encounter' as const, id: e.id }))
       ]
