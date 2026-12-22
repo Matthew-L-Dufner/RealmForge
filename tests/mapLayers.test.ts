@@ -75,6 +75,11 @@ const pinRec = (over: Partial<PinRecord> & { id: string; mapId: string }): PinRe
   campaignId: null,
   entityKind: null,
   entityId: null,
+  baseId: null,
+  validFrom: null,
+  validUntil: null,
+  eraId: null,
+  removed: false,
   createdAt: 0,
   updatedAt: 0,
   ...over
@@ -460,7 +465,7 @@ describe('migration 0019', () => {
       `INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Old map', 'image', 'maps/m.png', 100, 80)`
     ).run()
     old.prepare(`INSERT INTO map_pins (id, map_id, x, y) VALUES ('p', 'm', 1, 2)`).run()
-    expect(runMigrations(old, all)).toEqual(['0019_map_layers'])
+    expect(runMigrations(old, all)).toEqual(['0019_map_layers', '0020_marker_versions'])
     const db = drizzle(old, { schema })
     expect(repo.getMap(db, 'm')).toMatchObject({ layer: null, footprint: null, layerZoom: 2 })
     expect(repo.getPin(db, 'p')).toMatchObject({ layer: null })

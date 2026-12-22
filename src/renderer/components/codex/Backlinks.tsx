@@ -5,6 +5,7 @@ import type { EntityRef } from '@shared/richtext'
 import { PIN_META } from '../../lib/pins'
 import { findEntity, openEntity, useEntities } from '../../stores/entityIndex'
 import { useMaps } from '../../stores/mapStore'
+import { markerAt } from '../../stores/markerTime'
 import { useUi } from '../../stores/uiStore'
 
 /** Jumps to the map page, opens the pin's map and its drawer. */
@@ -23,7 +24,7 @@ export function Backlinks({ entity, refreshKey }: { entity: EntityRef; refreshKe
 
   useEffect(() => {
     let alive = true
-    void Promise.all([window.api.links.backlinks(entity), window.api.links.pinsFor(entity)]).then(([b, p]) => {
+    void Promise.all([window.api.links.backlinks(entity), window.api.links.pinsFor(entity, markerAt())]).then(([b, p]) => {
       if (!alive) return
       setRefs(b)
       setPins(p)

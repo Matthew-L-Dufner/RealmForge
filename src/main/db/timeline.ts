@@ -17,7 +17,8 @@ import { normalizeSheet, sheetWithoutMissingFactions } from '../../shared/pcShee
 import { normalizeOverlayState, stepOverlayClock, validateOverlay } from '../../shared/speciesOverlay'
 import { poolTimeStep } from '../../renderer/lib/speciesOverlays'
 import type { WorldDb } from './client'
-import { getCampaign } from './repo'
+import { campaignDay, eraSpans, getCampaign } from './repo'
+import { routineZones, withVersionDefaults } from '../../shared/markerVersions'
 import {
   calendarEvents,
   campaignCheckpoints,
@@ -205,7 +206,7 @@ export function snapshotAt(db: WorldDb, campaignId: string, time: number): Snaps
     clamped = true
   }
   const at = clamped ? row.gameTime : Math.round(time)
-  const snapshot = simulate(db, { ...decodeSnapshot(row.data), gameTime: at }, row.gameTime, at)
+  const snapshot = simulate(db, campaignId, { ...decodeSnapshot(row.data), gameTime: at }, row.gameTime, at)
   return { snapshot, recordedAt: row.gameTime, clamped }
 }
 
@@ -221,16 +222,17 @@ function bloodiedIn(list: EncounterRecord[]): Set<string> {
 }
 
 /** Moves the snapshot's trackers from `from` to `to` and fires operation steps due in between. */
-function simulate(db: WorldDb, snap: CampaignSnapshot, from: number, to: number): CampaignSnapshot {
+function simulate(db: WorldDb, campaignId: string, snap: CampaignSnapshot, from: number, to: number): CampaignSnapshot {
   if (!(to > from)) return snap
   const mapRows = new Map(db.select().from(maps).all().map((m) => [m.id, m]))
-  const zonesByMap = new Map<string, Record<string, number[]>>()
+  // Routines follow the version of a zone in effect at `to` (snapshots from before Phase 23 have plain zones).
   const worldZones = db.select().from(mapZones).where(isNull(mapZones.campaignId)).all()
-  for (const z of [...worldZones, ...snap.zones]) {
-    const rec = zonesByMap.get(z.mapId) ?? {}
-    rec[z.id] = z.points
-    zonesByMap.set(z.mapId, rec)
-  }
+  const zonesByMap = routineZones(
+    [...worldZones, ...snap.zones].map(withVersionDefaults),
+    campaignId,
+    campaignDay(db, campaignId, to),
+    eraSpans(db)
+  )
   const states = new Map(snap.mapStates.map((s) => [s.mapId, s]))
   const bloodied = bloodiedIn(snap.encounters)
   const movedTrackers = snap.trackers.map((t) => {
@@ -292,6 +294,10 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
   const encIds = new Set(snap.encounters.map((e) => e.id))
   const lootIds = new Set(snap.loot.map((l) => l.id))
   const keep = <T>(id: T | null, ok: Set<T>) => (id !== null && ok.has(id) ? id : null)
+  const worldPinIds = new Set(db.select({ id: mapPins.id }).from(mapPins).where(isNull(mapPins.campaignId)).all().map((r) => r.id))
+  const worldZoneIds = new Set(db.select({ id: mapZones.id }).from(mapZones).where(isNull(mapZones.campaignId)).all().map((r) => r.id))
+  const ofSeries = <T extends { baseId: string | null; removed: boolean }>(r: T, world: Set<string>): T | null =>
+    !r.baseId || world.has(r.baseId) ? r : r.removed ? null : { ...r, baseId: null }
 
   const rows: Record<SnapshotKey, unknown[]> = {
     // Older snapshots have no sheet or overlay; renown loses links to faction pages deleted since.
@@ -321,8 +327,17 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
       .filter((t) => mapIds.has(t.mapId))
       .map((t) => ({ ...t, campaignId, creatureId: keep(t.creatureId, creatureIds) })),
     operations: snap.operations.map((o) => ({ ...o, campaignId })),
-    pins: snap.pins.filter((p) => mapIds.has(p.mapId)).map((p) => ({ ...p, campaignId, linkedMapId: keep(p.linkedMapId, mapIds) })),
-    zones: snap.zones.filter((z) => mapIds.has(z.mapId)).map((z) => ({ ...z, campaignId, resources: z.resources ?? [] })),
+    // Campaign versions of world pins and zones deleted since become the campaign's own (removals go).
+    pins: snap.pins
+      .filter((p) => mapIds.has(p.mapId))
+      .map((p) => ofSeries(withVersionDefaults(p), worldPinIds))
+      .filter((p) => p !== null)
+      .map((p) => ({ ...p, campaignId, linkedMapId: keep(p.linkedMapId, mapIds) })),
+    zones: snap.zones
+      .filter((z) => mapIds.has(z.mapId))
+      .map((z) => ofSeries(withVersionDefaults(z), worldZoneIds))
+      .filter((z) => z !== null)
+      .map((z) => ({ ...z, campaignId, resources: z.resources ?? [] })),
     links: snap.links.map((l) => ({ ...l, campaignId })),
     knowledge: snap.knowledge
       .filter((k) => (k.entityKind === 'wiki' ? wikiIds : creatureIds).has(k.entityId))

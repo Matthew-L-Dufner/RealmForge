@@ -99,17 +99,25 @@ const api: RealmForgeApi = {
     delete: (id) => invoke('maps:delete', id)
   },
   pins: {
-    list: (mapId) => invoke('pins:list', mapId),
+    list: (mapId, at) => invoke('pins:list', mapId, at ?? null),
+    rows: (mapId) => invoke('pins:rows', mapId),
     create: (input) => invoke('pins:create', input),
     update: (id, patch) => invoke('pins:update', id, patch),
     delete: (id) => invoke('pins:delete', id),
-    linkingTo: (mapId) => invoke('pins:linkingTo', mapId)
+    linkingTo: (mapId, at) => invoke('pins:linkingTo', mapId, at ?? null),
+    addVersion: (id, at) => invoke('pins:addVersion', id, at),
+    forCampaign: (id, removed) => invoke('pins:forCampaign', id, removed),
+    backToWorld: (id) => invoke('pins:backToWorld', id)
   },
   zones: {
-    list: (mapId) => invoke('zones:list', mapId),
+    list: (mapId, at) => invoke('zones:list', mapId, at ?? null),
+    rows: (mapId) => invoke('zones:rows', mapId),
     create: (input) => invoke('zones:create', input),
     update: (id, patch) => invoke('zones:update', id, patch),
-    delete: (id) => invoke('zones:delete', id)
+    delete: (id) => invoke('zones:delete', id),
+    addVersion: (id, at) => invoke('zones:addVersion', id, at),
+    forCampaign: (id, removed) => invoke('zones:forCampaign', id, removed),
+    backToWorld: (id) => invoke('zones:backToWorld', id)
   },
   playerView: {
     open: () => invoke('playerView:open'),
@@ -325,7 +333,7 @@ const api: RealmForgeApi = {
   },
   links: {
     backlinks: (ref) => invoke('links:backlinks', ref),
-    pinsFor: (ref) => invoke('pins:forEntity', ref)
+    pinsFor: (ref, at) => invoke('pins:forEntity', ref, at ?? null)
   },
   portrait: {
     choose: (kind, id) => invoke('portrait:choose', kind, id),

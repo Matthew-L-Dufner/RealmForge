@@ -15,6 +15,7 @@ import { useMaps } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
+import { MarkerTimeSection } from './MarkerTime'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
@@ -48,7 +49,9 @@ const CREATE_LABEL: Record<PinCategory, string> = {
 }
 
 export function PinDetailDrawer({ pinId }: { pinId: string }) {
-  const pin = useMaps((s) => s.pins.find((p) => p.id === pinId))
+  // A version not in effect on the day isn't on the map, but its drawer still opens (from its versions list).
+  const pin = useMaps((s) => s.pins.find((p) => p.id === pinId) ?? s.pinRows.find((p) => p.id === pinId))
+  const inSeries = useMaps((s) => !!pin && (!!pin.baseId || s.pinRows.some((p) => p.baseId === pin.id)))
   const maps = useMaps((s) => s.maps)
   const updatePin = useMaps((s) => s.updatePin)
   const deletePin = useMaps((s) => s.deletePin)
@@ -83,12 +86,17 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
                 Cancel
               </Button>
               <Button variant="destructive" size="sm" onClick={() => void deletePin(pin.id)}>
-                Delete pin
+                {inSeries ? 'Delete this version' : 'Delete pin'}
               </Button>
             </>
           ) : (
-            <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(true)}>
-              <Trash2 /> Delete
+            <Button
+              variant="ghost"
+              size="sm"
+              title={inSeries ? 'Its neighbour’s dates close the gap; deleting the first version makes the next one first' : undefined}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 /> {inSeries ? 'Delete version' : 'Delete'}
             </Button>
           )}
         </div>
@@ -117,8 +125,8 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
                     entityKind: ref?.kind ?? null,
                     entityId: ref?.id ?? null,
                     ...(ref && untitled && entry ? { title: entry.title } : {}),
-                    // Quests and encounters are campaign content, so a pin marking one is too.
-                    ...(ref?.kind === 'quest' || ref?.kind === 'encounter' ? { campaignId: campaign?.id ?? null } : {})
+                    // Quests and encounters are campaign content, so a pin marking one is too (unless it has versions).
+                    ...((ref?.kind === 'quest' || ref?.kind === 'encounter') && !inSeries ? { campaignId: campaign?.id ?? null } : {})
                   })
                 }}
               />
@@ -188,12 +196,14 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
           </div>
           <Switch
             checked={pin.campaignId === null}
-            disabled={!campaign}
-            title={campaign ? undefined : 'Open a campaign to keep a pin to it'}
+            disabled={!campaign || inSeries}
+            title={inSeries ? 'This pin has versions over time, so it keeps its scope' : campaign ? undefined : 'Open a campaign to keep a pin to it'}
             onCheckedChange={(shared) => set({ campaignId: shared ? null : (campaign?.id ?? null) })}
             aria-label="Shared with all campaigns"
           />
         </div>
+
+        <MarkerTimeSection kind="pin" row={pin} />
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="pin-desc">Notes</Label>

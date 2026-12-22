@@ -106,10 +106,14 @@ const ENTRY_SHAPES = `{
     "grid": { "type": "square" | "hex" | "none", "size": 50, "visible": true, "distancePerCell": 5, "unit": "ft" } or null,
     "pins": [ { "x": 640, "y": 410, "title": "Stonehill Inn", "category": "location|quest|encounter|npc|shop|trap",
                 "description": "", "playerVisible": true, "link": "<exact name of a wiki page, NPC, quest or map>",
-                "layer": "<layer the marker shows at, e.g. region> or null (every zoom)" } ],
+                "layer": "<layer the marker shows at, e.g. region> or null (every zoom)",
+                "from": "<first date it is there, e.g. 1352 or \"3 Highsun 1352\"> (optional)", "until": "<first date it is gone> (optional)",
+                "era": "<name of a World History era it lasts for> (optional)",
+                "versions": [ { "from": "<date>", "title": "<only the fields that change>", "removed": false } ] (optional) } ],
     "zones": [ { "name": "Wolf Woods", "points": [100,100, 400,80, 420,300, 90,320], "color": "#f59e0b",
                  "notes": "", "playerVisible": false, "table": "<name of a random table>",
-                 "resources": [ { "name": "Silverleaf", "profession": "Herbalism", "tier": "<tier id or name of the gathering rule>", "respawnDays": null } ] } ]
+                 "resources": [ { "name": "Silverleaf", "profession": "Herbalism", "tier": "<tier id or name of the gathering rule>", "respawnDays": null } ],
+                 "from", "until", "era", "versions": as for pins (optional; versions may change "name", "points", "notes", "table"…) } ]
   } ],
   "encounters": [ {                                // prepared fights for the open campaign
     "name": "Goblin Ambush", "notes": "<markdown: tactics, terrain, treasure>",
@@ -167,6 +171,7 @@ Rules for the bundle:
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - When I already have the map images (I tell you their file names), don't draw them: give each map "image": { "file": "<file name>" } and I keep the images next to the bundle. A map entry without "image" updates my map of that name (its parent, layer, footprint and pins). Pin coordinates are pixels of that image.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
+- When a place changes over the years (a village burns, a fort is built, a forest is cut down), give its pin or zone "from"/"until" dates in my world calendar, or "versions" from the date it changes, with only the fields that change; "removed": true ends it. Leave dates out for things that are always there.
 - When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.
 - Homebrew spells, classes, subclasses, species and feats are wiki entries of those types with the fields below; a homebrew class's caster type and hit die give characters spell slots and level-up hit points.
 - Crafting recipes are wiki entries of type "recipe" (or a "recipes" array) with their profession, materials, work blocks, DC, complexity and result; the crafting rule (a "crafting" house rule) sets the block length, complexity levels, criticals and salvage, and the "professions" and "gathering" rules the mastery ranks, gear, study and resource tiers.

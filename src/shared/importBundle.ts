@@ -105,6 +105,68 @@ export interface BundlePin {
   campaignOnly: boolean | null
   /** Layer the marker shows at (world, region, local, place, site); null = at every zoom. */
   layer?: MapLayer | null
+  /** When it is on the map (Phase 23): dates in the world calendar, an era, later versions. */
+  from?: BundleMarkerDate | null
+  until?: BundleMarkerDate | null
+  era?: string | null
+  versions?: BundlePinVersion[]
+}
+
+/**
+ * A date of a bundle pin or zone, read in the world calendar when imported: a year, then optionally a month
+ * (its name, or its number from 1; '' = the whole year) and a day.
+ */
+export interface BundleMarkerDate {
+  year: number
+  month: string
+  day: number | null
+}
+
+/** A later version of a pin: from a date, the fields that change (or `removed`: the pin is gone from then). */
+export type BundlePinVersion = { from: BundleMarkerDate; removed: boolean } & Partial<
+  Pick<BundlePin, 'x' | 'y' | 'title' | 'category' | 'description' | 'playerVisible' | 'link' | 'layer'>
+>
+export type BundleZoneVersion = { from: BundleMarkerDate; removed: boolean } & Partial<
+  Pick<BundleZone, 'name' | 'points' | 'color' | 'notes' | 'playerVisible' | 'table' | 'resources'>
+>
+
+/** Most later versions a bundle pin or zone may have. */
+export const MAX_BUNDLE_VERSIONS = 50
+
+/**
+ * Reads a bundle date: a year (number or text, "1352", "1352 DR"), "Highsun 1352", "3 Highsun 1352",
+ * "Highsun 3, 1352", "1352-03" / "1352-03-07", or `{ year, month, day }` with a month name or number from 1.
+ */
+export function readBundleMarkerDate(v: unknown): BundleMarkerDate | null {
+  const year = (y: unknown) => {
+    const n = typeof y === 'number' ? y : typeof y === 'string' && /^-?\d{1,7}$/.test(y.trim()) ? Number(y.trim()) : NaN
+    return Number.isInteger(n) && Math.abs(n) <= 1_000_000 ? n : null
+  }
+  const dayOf = (d: unknown) => {
+    const n = typeof d === 'number' ? d : typeof d === 'string' && /^\d{1,4}$/.test(d.trim()) ? Number(d.trim()) : NaN
+    return Number.isInteger(n) && n >= 1 && n <= 1000 ? n : null
+  }
+  if (typeof v === 'number') {
+    const y = year(v)
+    return y === null ? null : { year: y, month: '', day: null }
+  }
+  if (isObj(v)) {
+    const y = year(v.year)
+    if (y === null) return null
+    const m = typeof v.month === 'number' ? (Number.isInteger(v.month) && v.month >= 1 && v.month <= 100 ? String(v.month) : '') : str(v.month, 60)
+    return { year: y, month: m, day: m ? dayOf(v.day) : null }
+  }
+  if (typeof v !== 'string') return null
+  // A year suffix ("DR", "AD", "C.E.") after the year is dropped.
+  const t = v.trim().replace(/\s+/g, ' ').replace(/(-?\d)\s*[A-Za-z][A-Za-z.]{0,4}$/, '$1').slice(0, 80)
+  if (!t) return null
+  let m: RegExpMatchArray | null
+  if ((m = t.match(/^(-?\d{1,7})$/))) return { year: Number(m[1]), month: '', day: null }
+  if ((m = t.match(/^(-?\d{1,7})-(\d{1,2})(?:-(\d{1,4}))?$/))) return { year: Number(m[1]), month: String(Number(m[2])), day: m[3] ? dayOf(m[3]) : null }
+  if ((m = t.match(/^(\d{1,4})(?:st|nd|rd|th)?(?: of)? ([^\d,]+?),? (-?\d{1,7})$/i))) return { year: Number(m[3]), month: m[2]!.trim(), day: dayOf(m[1]) }
+  if ((m = t.match(/^([^\d,]+?) (\d{1,4})(?:st|nd|rd|th)?, (-?\d{1,7})$/i))) return { year: Number(m[3]), month: m[1]!.trim(), day: dayOf(m[2]) }
+  if ((m = t.match(/^([^\d,]+?),? (-?\d{1,7})$/))) return { year: Number(m[2]), month: m[1]!.trim(), day: null }
+  return null
 }
 
 export interface BundleZone {
@@ -116,9 +178,14 @@ export interface BundleZone {
   playerVisible: boolean
   /** Name of the random table rolled in this zone. */
   table: string | null
+  /** Default false: a world zone (Phase 23); true keeps it to the campaign being played. */
   campaignOnly: boolean
   /** Gathering resources found in the zone (profession, tier of the gathering house rule). */
   resources: ZoneResource[]
+  from?: BundleMarkerDate | null
+  until?: BundleMarkerDate | null
+  era?: string | null
+  versions?: BundleZoneVersion[]
 }
 
 /** A bundle map's image. `file` is a path inside the bundle's folder (or the imported folder), with `/`. */
@@ -595,6 +662,71 @@ export function yearOf(v: unknown): number | null {
   return m ? Number(m[2]) : null
 }
 
+/** A pin's or zone's dates, era and later versions (Phase 23); fields left out when the entry has none. */
+function markerTime<V extends { from: BundleMarkerDate }>(
+  o: Obj,
+  version: (v: Obj) => Omit<V, 'from'>,
+  warnings: string[],
+  label: string
+): { from?: BundleMarkerDate | null; until?: BundleMarkerDate | null; era?: string | null; versions?: V[] } {
+  const out: { from?: BundleMarkerDate | null; until?: BundleMarkerDate | null; era?: string | null; versions?: V[] } = {}
+  const date = (v: unknown, what: string) => {
+    if (v === undefined || v === null || v === '') return null
+    const d = readBundleMarkerDate(v)
+    if (!d) warnings.push(`${label}: "${String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 60)}" isn't a date ${what}; it was left out.`)
+    return d
+  }
+  const from = date(o.from ?? o.validFrom ?? o.since ?? o.start, 'it starts')
+  const until = date(o.until ?? o.validUntil ?? o.end ?? o.ends, 'it ends')
+  const era = nameOrNull(o.era ?? o.during)
+  if (from) out.from = from
+  if (until) out.until = until
+  if (era) out.era = era
+  const list = arr(o.versions ?? o.changes).filter(isObj)
+  const versions: V[] = []
+  for (const v of list.slice(0, MAX_BUNDLE_VERSIONS)) {
+    const at = date(v.from ?? v.validFrom ?? v.since ?? v.date ?? v.at, 'a version starts')
+    if (!at) {
+      if (v.from === undefined && v.validFrom === undefined && v.since === undefined && v.date === undefined && v.at === undefined)
+        warnings.push(`${label}: a version without "from" was left out.`)
+      continue
+    }
+    versions.push({ ...version(v), from: at } as V)
+  }
+  if (list.length > MAX_BUNDLE_VERSIONS) warnings.push(`${label}: only the first ${MAX_BUNDLE_VERSIONS} versions were kept.`)
+  if (versions.length) out.versions = versions
+  return out
+}
+
+/** Only the fields a version names: the rest stay as the version before had them. */
+function pinVersion(v: Obj): Omit<BundlePinVersion, 'from'> {
+  const out: Omit<BundlePinVersion, 'from'> = { removed: v.removed === true || v.gone === true }
+  if (v.x !== undefined && Number.isFinite(Number(v.x))) out.x = Number(v.x)
+  if (v.y !== undefined && Number.isFinite(Number(v.y))) out.y = Number(v.y)
+  if (v.title !== undefined || v.name !== undefined) out.title = str(v.title ?? v.name, 200)
+  if (v.category !== undefined) out.category = oneOf(v.category, PIN_CATEGORIES, 'location')
+  if (v.description !== undefined) out.description = str(v.description, 4000)
+  if (typeof v.playerVisible === 'boolean') out.playerVisible = v.playerVisible
+  if (v.link !== undefined) out.link = nameOrNull(v.link)
+  if (v.layer !== undefined || v.scale !== undefined || v.level !== undefined) out.layer = readMapLayer(v.layer ?? v.scale ?? v.level)
+  return out
+}
+
+function zoneVersion(v: Obj): Omit<BundleZoneVersion, 'from'> {
+  const out: Omit<BundleZoneVersion, 'from'> = { removed: v.removed === true || v.gone === true }
+  if (v.name !== undefined) out.name = str(v.name, 200)
+  if (v.points !== undefined) {
+    const p = points(v.points)
+    if (p.length >= 6) out.points = p
+  }
+  if (v.color !== undefined && HEX.test(str(v.color))) out.color = str(v.color).toLowerCase()
+  if (v.notes !== undefined) out.notes = str(v.notes, 4000)
+  if (typeof v.playerVisible === 'boolean') out.playerVisible = v.playerVisible
+  if (v.table !== undefined) out.table = nameOrNull(v.table)
+  if (v.resources !== undefined || v.gathering !== undefined) out.resources = normalizeZoneResources(v.resources ?? v.gathering)
+  return out
+}
+
 /** One World History entry from a bundle, or the reason it was skipped. */
 function historyEntry(h: unknown): BundleHistoryEntry | string {
   if (!isObj(h)) return 'Skipped a history entry that is not an object.'
@@ -803,7 +935,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
           playerVisible: bool(p.playerVisible, false),
           link: nameOrNull(p.link),
           campaignOnly: typeof p.campaignOnly === 'boolean' ? p.campaignOnly : null,
-          layer: readMapLayer(p.layer ?? p.scale ?? p.level)
+          layer: readMapLayer(p.layer ?? p.scale ?? p.level),
+          ...markerTime(p, (v) => pinVersion(v), warnings, `Pin "${str(p.title ?? p.name, 80)}"`)
         }))
         .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
         .slice(0, 2000),
@@ -816,8 +949,9 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
           notes: str(z.notes, 4000),
           playerVisible: bool(z.playerVisible, false),
           table: nameOrNull(z.table),
-          campaignOnly: bool(z.campaignOnly, true),
-          resources: normalizeZoneResources(z.resources ?? z.gathering)
+          campaignOnly: bool(z.campaignOnly, false),
+          resources: normalizeZoneResources(z.resources ?? z.gathering),
+          ...markerTime(z, (v) => zoneVersion(v), warnings, `Zone "${str(z.name, 80)}"`)
         }))
         .filter((z) => z.points.length >= 6)
         .slice(0, 500)

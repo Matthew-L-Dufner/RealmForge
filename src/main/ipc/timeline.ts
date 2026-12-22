@@ -1,4 +1,8 @@
-import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, ShopStateRecord } from '../../shared/domain'
+import { asc, isNull } from 'drizzle-orm'
+import type { CampaignPatch, CampaignSnapshot, MapStateRecord, PastView, PinRecord, ShopStateRecord, ZoneRecord } from '../../shared/domain'
+import type { EntityRef } from '../../shared/richtext'
+import { markersAt, withVersionDefaults } from '../../shared/markerVersions'
+import { mapPins, mapZones, maps } from '../db/schema'
 import { harptos, normalizeCalendar } from '../../shared/calendar'
 import { normalizeSpellcasting } from '../../shared/spellcasting'
 import { normalizeSheet } from '../../shared/pcSheet'
@@ -41,8 +45,26 @@ const CAMPAIGN_WRITES = new Set(['import:apply', 'timeline:advance', 'lore:raise
 
 export const PAST_READ_ONLY = 'You are viewing the past. Return to the present (or revert the campaign to this time) to make changes.'
 
+/** The day the past view shows. */
+const pastDay = (s: CampaignSnapshot, campaignId: string) => repo.campaignDay(connection.db, campaignId, s.gameTime)
+
+/** Every pin row of the world with the snapshot's campaign pins. */
+const pastPinRows = (s: CampaignSnapshot): PinRecord[] =>
+  [
+    ...connection.db.select().from(mapPins).where(isNull(mapPins.campaignId)).all().map(withVersionDefaults),
+    ...s.pins.map((p) => withVersionDefaults({ ...p, layer: p.layer ?? null }))
+  ].sort((a, b) => a.createdAt - b.createdAt)
+
+const pastPins = (s: CampaignSnapshot, campaignId: string): PinRecord[] =>
+  markersAt(pastPinRows(s), campaignId, pastDay(s, campaignId), repo.eraSpans(connection.db))
+
+const pastZoneRows = (s: CampaignSnapshot): ZoneRecord[] => [
+  ...connection.db.select().from(mapZones).where(isNull(mapZones.campaignId)).orderBy(asc(mapZones.createdAt)).all().map(withVersionDefaults),
+  ...s.zones.map((z) => withVersionDefaults({ ...z, resources: z.resources ?? [] }))
+]
+
 /** Answers campaign reads from a past snapshot. */
-const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> = {
+const READS: Record<string, (s: CampaignSnapshot, args: unknown[], campaignId: string) => unknown> = {
   // Snapshots from before Phase 10 have no player_visible column.
   'quests:list': (s) => s.quests.map((q) => ({ ...q, playerVisible: q.playerVisible ?? false })),
   'knowledge:list': (s) => s.knowledge,
@@ -62,20 +84,22 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[]) => unknown> =
   'calendarEvents:list': (s) => s.calendarEvents,
   'trackers:list': (s) => s.trackers,
   'operations:list': (s) => s.operations,
-  // Snapshots from before map layers have no pin layer.
-  'pins:list': (s, [mapId]) => [
-    ...repo.listPins(connection.db, String(mapId), null),
-    ...s.pins.filter((p) => p.mapId === mapId).map((p) => ({ ...p, layer: p.layer ?? null }))
-  ].sort((a, b) => a.createdAt - b.createdAt),
-  'pins:linkingTo': (s, [mapId]) => [
-    ...repo.listPinsLinkingTo(connection.db, String(mapId), null),
-    ...s.pins.filter((p) => p.linkedMapId === mapId).map((p) => ({ ...p, layer: p.layer ?? null }))
-  ].sort((a, b) => a.createdAt - b.createdAt),
-  // Snapshots from before Phase 18 have no zone resources or finds.
-  'zones:list': (s, [mapId]) => [
-    ...repo.listZones(connection.db, String(mapId), null),
-    ...s.zones.filter((z) => z.mapId === mapId).map((z) => ({ ...z, resources: z.resources ?? [] }))
-  ],
+  // Pins and zones: the world's rows with the snapshot's own, the versions in effect on the day viewed.
+  // Snapshots from before map layers have no pin layer, from before Phase 18 no zone resources, from before Phase 23 no versions.
+  'pins:list': (s, [mapId], campaignId) => pastPins(s, campaignId).filter((p) => p.mapId === mapId),
+  'pins:linkingTo': (s, [mapId], campaignId) => pastPins(s, campaignId).filter((p) => p.linkedMapId === mapId),
+  'pins:rows': (s, [mapId]) => pastPinRows(s).filter((p) => p.mapId === mapId),
+  'pins:forEntity': (s, [ref], campaignId) => {
+    const r = ref as EntityRef
+    const names = new Map(connection.db.select({ id: maps.id, name: maps.name }).from(maps).all().map((m) => [m.id, m.name]))
+    return pastPins(s, campaignId)
+      .filter((p) => p.entityKind === r.kind && p.entityId === r.id && names.has(p.mapId))
+      .map((pin) => ({ pin, mapName: names.get(pin.mapId)! }))
+      .sort((a, b) => a.mapName.localeCompare(b.mapName) || a.pin.title.localeCompare(b.pin.title))
+  },
+  'zones:list': (s, [mapId], campaignId) =>
+    markersAt(pastZoneRows(s).filter((z) => z.mapId === mapId), campaignId, pastDay(s, campaignId), repo.eraSpans(connection.db)),
+  'zones:rows': (s, [mapId]) => pastZoneRows(s).filter((z) => z.mapId === mapId),
   'gathering:list': (s) => [...s.finds].sort((a, b) => b.foundAt - a.foundAt || b.createdAt - a.createdAt),
   // Snapshots from before Phase 20 have no crafting projects.
   'crafting:list': (s) => [...(s.crafting ?? [])].sort((a, b) => b.startedAt - a.startedAt || b.createdAt - a.createdAt),
@@ -148,7 +172,7 @@ export function registerTimelineIpc(ctx: MainContext): void {
     const p = current()
     if (!p) return undefined
     const read = READS[channel]
-    if (read) return { value: read(p.snapshot, args) }
+    if (read) return { value: read(p.snapshot, args, p.campaignId) }
     const domain = channel.slice(0, channel.indexOf(':'))
     const blocked =
       CAMPAIGN_DOMAINS.has(domain) ||

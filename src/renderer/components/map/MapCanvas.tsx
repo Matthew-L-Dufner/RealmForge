@@ -49,6 +49,9 @@ import { useHtmlImage } from './useHtmlImage'
 import { VttOverlay } from './VttOverlay'
 import { ZoneLayer } from './ZoneLayer'
 import { LayersPanel } from './LayersPanel'
+import { MapTimePanel } from './MapTimePanel'
+import { dayKey } from '@shared/markerVersions'
+import { markerAt, useMarkerDay } from '../../stores/markerTime'
 import { MoveMapDialog } from './MoveMapDialog'
 import { PlacementLayer, RegionLayer } from './RegionLayer'
 import {
@@ -152,19 +155,22 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const [gridOpen, setGridOpen] = useState(false)
   const layersOpen = useMaps((s) => s.layersOpen)
   const setLayersOpen = useMaps((s) => s.setLayersOpen)
+  const timeOpen = useMaps((s) => s.timeOpen)
+  const setTimeOpen = useMaps((s) => s.setTimeOpen)
   const [moving, setMoving] = useState<MapRecord | null>(null)
   /** Pins on other maps that open this one: where scrolling out leads without a placed box. */
   const [links, setLinks] = useState<PinRecord[]>([])
+  const markerKey = dayKey(useMarkerDay())
   useEffect(() => {
     let live = true
     window.api.pins
-      .linkingTo(map.id)
+      .linkingTo(map.id, markerAt())
       .then((l) => live && setLinks(l))
       .catch(() => live && setLinks([]))
     return () => {
       live = false
     }
-  }, [map.id, maps])
+  }, [map.id, maps, markerKey])
   /** The sub-map being placed on this map, and its box so far. */
   const placingChild = placing ? maps.find((m) => m.id === placing.childId && m.parentMapId === map.id) : undefined
   const [placeBox, setPlaceBox] = useState<MapFootprint | null>(null)
@@ -338,6 +344,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       else if (k === 'a' && inCampaign) setTool(tool === 'tracker' ? 'select' : 'tracker')
       else if (k === 'g') setGridOpen((o) => !o)
       else if (k === 'l') setLayersOpen(!layersOpen)
+      else if (k === 'h') setTimeOpen(!timeOpen)
       else if (k === 'w' && map.vtt) toggleWalls()
       else if (k === 'f') fit()
       else if (k === '+' || k === '=') zoomBy(1.25)
@@ -1044,6 +1051,8 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         onToggleGrid={() => setGridOpen((o) => !o)}
         layersOpen={layersOpen}
         onToggleLayers={() => setLayersOpen(!layersOpen)}
+        timeOpen={timeOpen}
+        onToggleTime={() => setTimeOpen(!timeOpen)}
         onFit={fit}
         onZoom={(f) => zoomBy(f)}
       />
@@ -1086,6 +1095,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           onClose={() => setLayersOpen(false)}
         />
       )}
+      {timeOpen && !placingChild && <MapTimePanel onClose={() => setTimeOpen(false)} />}
       <MoveMapDialog map={moving} onClose={() => setMoving(null)} />
       <CalibrateDialog
         map={map}

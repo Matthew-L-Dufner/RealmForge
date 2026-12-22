@@ -625,11 +625,51 @@ plain text.
   images, so they can never run code.
 - Pin and zone coordinates are image pixels from the top-left. Out-of-range points are clamped.
 - Pins in the `location`, `shop` and `npc` categories are shared by the whole world. Other pins
-  belong to the active campaign. Zones are shared by the world.
+  belong to the active campaign, unless they have dates or versions (see below). Zones are shared by
+  the world.
 - Set `"campaignOnly": true` or `false` on a pin or zone to choose its scope yourself.
 - A zone's `resources` list what can be gathered in it: `{ "name", "profession", "tier", "respawnDays" }`
   (`tier` is a tier id or name of the gathering rule; `respawnDays` overrides the rule's, `null` =
   the rule's). `gathering` is read as the same list.
+
+### Pins and zones over time
+
+A world pin or zone can be on the map only for a while, or change over the years: each campaign
+sees the version for its own date (its clock, in its calendar), and the map changes as the clock
+passes those dates.
+
+```json
+"pins": [
+  { "title": "Mill Ford", "x": 180, "y": 300, "until": "3 Highsun 1352",
+    "versions": [
+      { "from": "3 Highsun 1352", "title": "Burned mill", "description": "Ash and a broken wheel." },
+      { "from": 1360, "removed": true }
+    ] },
+  { "title": "Flood camp", "x": 420, "y": 610, "era": "The Long Rain" }
+],
+"zones": [
+  { "name": "Thornwood", "points": [100,100, 400,80, 420,300, 90,320],
+    "versions": [{ "from": 1352, "name": "Ash fields", "table": "Ash Encounters" }] }
+]
+```
+
+- `from` is the first date the item is on the map; `until` is the first date it is gone. Leave both
+  out for always. `validFrom` / `since` / `start` and `validUntil` / `end` are read the same.
+- A date is a year (`1352`, `"1352"`, `"1352 DR"`), a month and a year (`"Highsun 1352"`), a day
+  (`"3 Highsun 1352"`, `"Highsun 3, 1352"`), `"1352-03"` / `"1352-03-07"` (month numbers from 1), or
+  `{ "year": 1352, "month": "Highsun" or 3, "day": 3 }`. Month names are the world calendar's; a
+  month it doesn't have leaves the year, with a warning.
+- `era` (or `during`) names a World History era, of this bundle or the world: the item is there
+  from the era's first year to the end of its last, and moves when the era's years change.
+- `versions` (or `changes`, up to 50) are later versions, in any order. Each has `from` and only
+  the fields that change: for pins `title`, `x`, `y`, `category`, `description`, `playerVisible`,
+  `link`, `layer`; for zones `name`, `points`, `color`, `notes`, `playerVisible`, `table`,
+  `resources`. The version before ends that day. `"removed": true` ends the item at that date; a
+  later version after it brings it back.
+- Dates and versions are for world pins and zones. A dated pin is a world pin unless it says
+  `"campaignOnly": true`, and then its dates are left out with a warning.
+- A campaign changes or removes a world pin or zone for itself in the app (*Change for this
+  campaign*, *Remove from this campaign*), not in bundles.
 
 ### Image files
 
@@ -672,8 +712,10 @@ name (case doesn't matter) instead of adding a new one. Its image stays as it is
 - `parent`, `footprint`, `layer`, `layerZoom` and `grid` are applied when the entry gives them. A
   `parent` that would put the map inside itself is refused with a warning.
 - New `pins` are added. A pin with the same title as one already on the map keeps its place: only an
-  empty description, a missing layer or a missing link is filled in.
-- New `zones` are added. A zone with the same name as one already on the map is skipped.
+  empty description, a missing layer or a missing link is filled in. If that pin has no dates or
+  versions yet, it takes the entry's `from`, `until`, `era` and `versions`.
+- New `zones` are added. A zone with the same name as one already on the map is skipped, except that
+  a zone with no dates or versions yet takes the entry's.
 - An entry with no image and no world map of that name is skipped with a warning.
 - Importing the same bundle again (with its images) works the same way. When a map's name is already
   in the world, the review marks the row "updates" and the map is updated, not copied. Only a map that

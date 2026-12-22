@@ -512,7 +512,7 @@ describe('migration 0015', () => {
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO characters (id, campaign_id, name, abilities, conditions) VALUES ('p', 'c', 'Mira', '{"str":10,"dex":10,"con":10,"int":10,"wis":10,"cha":10}', '[]')`).run()
     old.prepare(`INSERT INTO creatures (id, world_id, kind, name, roleplay, tags) VALUES ('n', 'w', 'npc', 'Hag', '{}', '[]')`).run()
-    expect(runMigrations(old, all)).toEqual(['0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers'])
+    expect(runMigrations(old, all)).toEqual(['0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers', '0020_marker_versions'])
     const db = drizzle(old, { schema })
     expect(repo.getCharacter(db, 'p')!.overlay).toBeNull()
     expect(repo.getCreature(db, 'n')!.overlay).toBeNull()

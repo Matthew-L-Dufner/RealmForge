@@ -711,7 +711,7 @@ describe('migration 0013', () => {
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO characters (id, campaign_id, name, abilities, conditions) VALUES ('p', 'c', 'Ari', '{"str":10,"dex":10,"con":10,"int":10,"wis":10,"cha":10}', '[]')`).run()
-    expect(runMigrations(old, all)).toEqual(['0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers'])
+    expect(runMigrations(old, all)).toEqual(['0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers', '0020_marker_versions'])
     const db = drizzle(old, { schema })
     expect(repo.getCampaign(db, 'c')!.houseRulesOff).toEqual([])
     expect(repo.getCharacter(db, 'p')!.sheet).toEqual(emptySheet())

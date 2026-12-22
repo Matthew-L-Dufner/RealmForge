@@ -5,6 +5,8 @@ import { deleteAssetFile } from '../services/assetStore'
 import { importMapFiles, MAP_FILE_EXTENSIONS } from '../services/mapImporter'
 import { handle } from './handle'
 import type { MainContext } from './context'
+import type { PinRecord, ZoneRecord } from '../../shared/domain'
+import type { MarkerDate } from '../../shared/markerVersions'
 
 export function registerMapIpc(ctx: MainContext): void {
   const { worlds } = ctx
@@ -40,16 +42,31 @@ export function registerMapIpc(ctx: MainContext): void {
     if (removed) deleteAssetFile(worlds.requireDir(), removed.imagePath)
   })
 
-  handle('pins:list', (_e, mapId) => repo.listPins(connection.db, mapId, worlds.activeCampaignId))
+  // Pins and zones are read for the open campaign's day, or the day the World pages show (Phase 23).
+  const day = (at?: MarkerDate | null) => repo.markerDay(connection.db, worlds.activeCampaignId, at)
+  const campaign = () => {
+    const id = worlds.activeCampaignId
+    if (!id) throw new Error('Open a campaign to change a pin or zone for it.')
+    return id
+  }
+  handle('pins:list', (_e, mapId, at) => repo.listPins(connection.db, mapId, worlds.activeCampaignId, day(at)))
+  handle('pins:rows', (_e, mapId) => repo.pinRows(connection.db, mapId, worlds.activeCampaignId))
   handle('pins:create', (_e, input) => repo.createPin(connection.db, input))
   handle('pins:update', (_e, id, patch) => repo.updatePin(connection.db, id, patch))
   handle('pins:delete', (_e, id) => repo.deletePin(connection.db, id))
-  handle('pins:linkingTo', (_e, mapId) => repo.listPinsLinkingTo(connection.db, mapId, worlds.activeCampaignId))
+  handle('pins:linkingTo', (_e, mapId, at) => repo.listPinsLinkingTo(connection.db, mapId, worlds.activeCampaignId, day(at)))
+  handle('pins:addVersion', (_e, id, at) => repo.addMarkerVersion(connection.db, 'pin', id, at) as { before: PinRecord; after: PinRecord })
+  handle('pins:forCampaign', (_e, id, removed) => repo.campaignMarkerVersion(connection.db, 'pin', id, campaign(), removed === true) as PinRecord)
+  handle('pins:backToWorld', (_e, id) => repo.backToWorldVersion(connection.db, 'pin', id))
 
-  handle('zones:list', (_e, mapId) => repo.listZones(connection.db, mapId, worlds.activeCampaignId))
+  handle('zones:list', (_e, mapId, at) => repo.listZones(connection.db, mapId, worlds.activeCampaignId, day(at)))
+  handle('zones:rows', (_e, mapId) => repo.zoneRows(connection.db, mapId, worlds.activeCampaignId))
   handle('zones:create', (_e, input) => repo.createZone(connection.db, input))
   handle('zones:update', (_e, id, patch) => repo.updateZone(connection.db, id, patch))
   handle('zones:delete', (_e, id) => repo.deleteZone(connection.db, id))
+  handle('zones:addVersion', (_e, id, at) => repo.addMarkerVersion(connection.db, 'zone', id, at) as { before: ZoneRecord; after: ZoneRecord })
+  handle('zones:forCampaign', (_e, id, removed) => repo.campaignMarkerVersion(connection.db, 'zone', id, campaign(), removed === true) as ZoneRecord)
+  handle('zones:backToWorld', (_e, id) => repo.backToWorldVersion(connection.db, 'zone', id))
 
   handle('playerView:open', () => ctx.openPlayerView())
   handle('playerView:close', () => ctx.closePlayerView())

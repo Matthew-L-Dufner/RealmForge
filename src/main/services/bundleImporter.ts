@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, dateToMinutes, redateCalendar, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
 import { emptySheet } from '../../shared/pcSheet'
-import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type MapPatch, type MapRecord, type PinCategory, type PinPatch, type ReactionSourceKind } from '../../shared/domain'
+import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type MapPatch, type MapRecord, type MarkerKind, type PinCategory, type PinPatch, type ReactionSourceKind, type ZonePatch } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
   type BundleApplyResult,
@@ -12,11 +12,15 @@ import {
   type BundleHandout,
   type BundleHistoryEntry,
   type BundleMap,
+  type BundleMarkerDate,
+  type BundlePinVersion,
+  type BundleZoneVersion,
   type ImportBundle,
   nameVariants
 } from '../../shared/importBundle'
 import { markdownToDoc, type LinkResolver } from '../../shared/markdown'
 import { layerAfter } from '../../shared/mapLayers'
+import { compareMarkerDates, formatMarkerDate, splitWindow, windowOf, type MarkerDate } from '../../shared/markerVersions'
 import type { StatBlock } from '../../shared/statblock'
 import { abilityMod, levelFromClasses } from '../../renderer/lib/dnd'
 import { blankCombatant, combatantFromStats, copyNames } from '../../renderer/lib/encounter'
@@ -130,6 +134,81 @@ export function characterInput(c: BundleCharacter) {
     },
     overlay: c.overlay ?? null,
     ...(c.professions?.length ? { sheet: { ...emptySheet(), professions: c.professions } } : {})
+  }
+}
+
+const hasTime = (o: { from?: unknown; until?: unknown; era?: unknown; versions?: unknown[] }) => !!(o.from || o.until || o.era || o.versions?.length)
+
+/** A bundle date in the world calendar; a month it doesn't have (or a day past the month's end) is dropped with a warning. */
+export function bundleDateIn(cal: CalendarConfig, d: BundleMarkerDate, warnings: string[], label: string): MarkerDate {
+  if (!d.month) return { year: d.year, month: null, day: null }
+  const m = resolveMonth(cal, d.month)
+  if (m === null) {
+    warnings.push(`${label}: month "${d.month}" is not in the ${cal.name} calendar, so the date is the year ${d.year}.`)
+    return { year: d.year, month: null, day: null }
+  }
+  const month = cal.months[m]!
+  const days = Math.max(1, month.days + (month.leapDays ?? 0))
+  if (d.day !== null && d.day > days) warnings.push(`${label}: ${month.name} has only ${days} day${days === 1 ? '' : 's'}, so the date is the whole month.`)
+  return { year: d.year, month: m, day: d.day !== null && d.day <= days ? d.day : null }
+}
+
+/**
+ * Gives a world pin or zone its dates or era and its later versions, in date order: each version starts at its
+ * date (the one before ends there) with the fields it names; `removed` ends the item then, and a later version
+ * after it starts it again. Versions outside the item's time are skipped with a warning.
+ */
+function applyMarkerTime<V extends BundlePinVersion | BundleZoneVersion>(
+  db: WorldDb,
+  kind: MarkerKind,
+  id: string,
+  src: { from?: BundleMarkerDate | null; until?: BundleMarkerDate | null; era?: string | null; versions?: V[] },
+  label: string,
+  ctx: { cal: CalendarConfig; eras: Map<string, string>; warnings: string[] },
+  patchOf: (v: V) => PinPatch | ZonePatch
+): void {
+  const update = (rowId: string, patch: PinPatch | ZonePatch) =>
+    kind === 'pin' ? repo.updatePin(db, rowId, patch as PinPatch) : repo.updateZone(db, rowId, patch as ZonePatch)
+  const at = (d: BundleMarkerDate) => bundleDateIn(ctx.cal, d, ctx.warnings, label)
+  const fmt = (d: MarkerDate) => formatMarkerDate(d, ctx.cal)
+  const window: { validFrom?: MarkerDate; validUntil?: MarkerDate; eraId?: string } = {}
+  if (src.era) {
+    const eraId = ctx.eras.get(src.era.trim().toLowerCase())
+    if (eraId) window.eraId = eraId
+    else ctx.warnings.push(`${label}: the era "${src.era}" was not found${src.from || src.until ? ', so its dates are used' : ''}.`)
+  }
+  if (!window.eraId) {
+    if (src.from) window.validFrom = at(src.from)
+    if (src.until) window.validUntil = at(src.until)
+    if (window.validFrom && window.validUntil && compareMarkerDates(window.validFrom, window.validUntil) >= 0) {
+      ctx.warnings.push(`${label}: it ends (${fmt(window.validUntil)}) before it starts (${fmt(window.validFrom)}), so it has no end.`)
+      delete window.validUntil
+    }
+  }
+  if (Object.keys(window).length) update(id, window)
+
+  let current = repo.getMarker(db, kind, id)!
+  const versions = (src.versions ?? []).map((v) => ({ v, d: at(v.from) })).sort((a, b) => compareMarkerDates(a.d, b.d))
+  for (const { v, d } of versions) {
+    const eras = repo.eraSpans(db)
+    const split = splitWindow(current, d, eras)
+    if (v.removed) {
+      if (split) update(current.id, split.before)
+      else ctx.warnings.push(`${label}: "removed" from ${fmt(d)} is outside its time, so it was left out.`)
+      current = repo.getMarker(db, kind, current.id)!
+      continue
+    }
+    const ended = windowOf(current, eras).until
+    let next
+    if (split) next = repo.addMarkerVersion(db, kind, current.id, d).after
+    else if (ended && compareMarkerDates(d, ended) >= 0) next = repo.appendMarkerVersion(db, kind, current.id, d)
+    else {
+      ctx.warnings.push(`${label}: the version from ${fmt(d)} starts before the one it follows, so it was left out.`)
+      continue
+    }
+    const patch = patchOf(v)
+    if (Object.keys(patch).length) update(next.id, patch)
+    current = repo.getMarker(db, kind, next.id)!
   }
 }
 
@@ -285,6 +364,8 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       // bundle says it is only the open campaign's; the open campaign's today is renamed to its today.
       let campaignCalendar = campaign?.calendar ?? null
       const worldCalendar = () => normalizeCalendar(repo.getWorldRow(db)?.calendar ?? null)
+      /** The world's eras by name (after this bundle's history is written). */
+      const eraNames = () => new Map(repo.listHistory(db).filter((e) => e.kind === 'era').map((e) => [key(e.title), e.id]))
       const calendarScope = bundle.calendar?.scope ?? 'world'
       if (bundle.calendar && calendarScope === 'campaign' && !campaign) result.warnings.push('The calendar was skipped: it is for a campaign, so open one first.')
       else if (bundle.calendar) {
@@ -503,7 +584,52 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         const clampX = (x: number) => Math.max(0, Math.min(rec.width, x))
         const clampY = (y: number) => Math.max(0, Math.min(rec.height, y))
         // On a map that is already there, markers with the same title stay where the DM put them.
-        const pinsThere = new Map(update ? repo.listPins(db, rec.id, campaignId).map((p) => [key(p.title), p]) : [])
+        // Every version counts (a pin whose version isn't in effect today is still there).
+        // Every version counts (a pin whose version isn't in effect today is still there); a series' first wins.
+        const firstsBy = <T extends { baseId: string | null }>(rows: T[], name: (r: T) => string) => {
+          const out = new Map<string, T>()
+          for (const r of rows) if (!out.has(name(r)) || (out.get(name(r))!.baseId && !r.baseId)) out.set(name(r), r)
+          return out
+        }
+        const pinRowsHere = update ? repo.pinRows(db, rec.id, campaignId) : []
+        const pinsThere = firstsBy(pinRowsHere, (p) => key(p.title))
+        // A marker on its own (no dates, no versions) that a bundle gives dates or versions to takes them.
+        const plainWorld = (r: { id: string; campaignId: string | null; baseId: string | null; validFrom: unknown; validUntil: unknown; eraId: string | null }, rows: { baseId: string | null }[]) =>
+          r.campaignId === null && !r.baseId && !r.validFrom && !r.validUntil && !r.eraId && !rows.some((x) => x.baseId === r.id)
+        const timeCtx = { cal: worldCalendar(), eras: eraNames(), warnings: result.warnings }
+        const pinPatch = (v: BundlePinVersion): PinPatch => {
+          const out: PinPatch = {}
+          if (v.x !== undefined) out.x = clampX(v.x)
+          if (v.y !== undefined) out.y = clampY(v.y)
+          if (v.title !== undefined && v.title) out.title = v.title
+          if (v.category !== undefined) out.category = v.category
+          if (v.description !== undefined) out.description = v.description
+          if (v.playerVisible !== undefined) out.playerVisible = v.playerVisible
+          if (v.layer !== undefined) out.layer = v.layer
+          if (v.link !== undefined) {
+            const t = find(v.link)
+            if (v.link && !t) result.warnings.push(`A version of a pin on "${src.name}": "${v.link}" was not found.`)
+            out.linkedMapId = t?.kind === 'map' && t.id !== rec.id ? t.id : null
+            out.entityKind = t && t.kind !== 'map' ? t.kind : null
+            out.entityId = t && t.kind !== 'map' ? t.id : null
+          }
+          return out
+        }
+        const zonePatch = (v: BundleZoneVersion): ZonePatch => {
+          const out: ZonePatch = {}
+          if (v.name !== undefined && v.name) out.name = v.name
+          if (v.points !== undefined) out.points = v.points.map((n, k) => (k % 2 === 0 ? clampX(n) : clampY(n)))
+          if (v.color !== undefined) out.color = v.color
+          if (v.notes !== undefined) out.notes = v.notes
+          if (v.playerVisible !== undefined) out.playerVisible = v.playerVisible
+          if (v.resources !== undefined) out.resources = v.resources
+          if (v.table !== undefined) {
+            const t = find(v.table, 'table')
+            if (v.table && !t) result.warnings.push(`A version of a zone on "${src.name}": table "${v.table}" was not found.`)
+            out.randomTableId = t?.id ?? null
+          }
+          return out
+        }
         for (const p of src.pins) {
           const target = find(p.link)
           if (p.link && !target) result.warnings.push(`Pin "${p.title}" on "${src.name}": "${p.link}" was not found.`)
@@ -520,9 +646,11 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
             if (!same.linkedMapId && !same.entityId && target) Object.assign(fill, link)
             if (!same.description.trim() && p.description) fill.description = p.description
             if (Object.keys(fill).length) repo.updatePin(db, same.id, fill)
+            if (hasTime(p) && plainWorld(same, pinRowsHere)) applyMarkerTime(db, 'pin', same.id, p, `Pin "${p.title}"`, timeCtx, pinPatch)
             continue
           }
-          const campaignOnly = p.campaignOnly ?? !WORLD_PIN_CATEGORIES.includes(p.category)
+          // Dates and versions are the world's, so a dated pin is a world pin unless the bundle says otherwise.
+          const campaignOnly = p.campaignOnly ?? (hasTime(p) ? false : !WORLD_PIN_CATEGORIES.includes(p.category))
           const pin = repo.createPin(db, {
             mapId: rec.id,
             x: clampX(p.x),
@@ -537,13 +665,22 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           })
           if (update) pinsThere.set(key(pin.title), pin)
           result.counts.pins++
+          if (hasTime(p)) {
+            if (pin.campaignId) result.warnings.push(`Pin "${pin.title}" belongs to the campaign, so its dates and versions were left out (they are for world pins).`)
+            else applyMarkerTime(db, 'pin', pin.id, p, `Pin "${pin.title}"`, timeCtx, pinPatch)
+          }
         }
-        const zonesThere = new Set(update ? repo.listZones(db, rec.id, campaignId).map((z) => key(z.name)) : [])
+        const zoneRowsHere = update ? repo.zoneRows(db, rec.id, campaignId) : []
+        const zonesThere = firstsBy(zoneRowsHere, (z) => key(z.name))
         src.zones.forEach((z, zi) => {
-          if (z.name && zonesThere.has(key(z.name))) return
+          const sameZone = z.name ? zonesThere.get(key(z.name)) : undefined
+          if (sameZone) {
+            if (hasTime(z) && plainWorld(sameZone, zoneRowsHere)) applyMarkerTime(db, 'zone', sameZone.id, z, `Zone "${z.name}"`, timeCtx, zonePatch)
+            return
+          }
           const table = find(z.table, 'table')
           if (z.table && !table) result.warnings.push(`Zone "${z.name}" on "${src.name}": table "${z.table}" was not found.`)
-          repo.createZone(db, {
+          const zone = repo.createZone(db, {
             mapId: rec.id,
             points: z.points.map((v, k) => (k % 2 === 0 ? clampX(v) : clampY(v))),
             name: z.name || `Zone ${zi + 1}`,
@@ -555,6 +692,10 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
             resources: z.resources ?? []
           })
           result.counts.zones++
+          if (hasTime(z)) {
+            if (zone.campaignId) result.warnings.push(`Zone "${zone.name}" belongs to the campaign, so its dates and versions were left out (they are for world zones).`)
+            else applyMarkerTime(db, 'zone', zone.id, z, `Zone "${zone.name}"`, timeCtx, zonePatch)
+          }
         })
       }
 
