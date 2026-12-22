@@ -14,6 +14,7 @@ import {
   type BundleEncounter,
   type BundleEvent,
   type BundleHandout,
+  type BundlePicture,
   type BundleHistoryEntry,
   type BundleHouseRule,
   type BundleCreature,
@@ -97,8 +98,36 @@ const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
 function imageSwitchable(source: ReviewItem['source']): boolean {
   const { map, handout } = source
   if (map) return !!map.image && 'dataUrl' in map.image && !placesMap(map) && !isGif(map.image.dataUrl)
-  return !!handout && handout.kind === 'image' && !!handout.image && !isGif(handout.image.dataUrl)
+  return !!handout && handout.kind === 'image' && !!handout.image && 'dataUrl' in handout.image && !isGif(handout.image.dataUrl)
 }
+
+/** A portrait or handout image as a data URL (files are read when the bundle is opened), else null. */
+export const pictureUrl = (p: BundlePicture | null | undefined): string | null => (p && 'dataUrl' in p ? p.dataUrl : null)
+
+/** The portrait an NPC, monster or player character row brings, if any. */
+export function rowPortrait(it: Pick<ReviewItem, 'kind' | 'source'>): string | null {
+  if (it.kind === 'npc' || it.kind === 'monster') return pictureUrl(it.source.creature?.portrait)
+  if (it.kind === 'pc') return pictureUrl(it.source.character?.portrait)
+  return null
+}
+
+/**
+ * An NPC, monster or character row whose name the world (or campaign) already has: with a
+ * portrait it gives that entry its portrait (`updates`), unless the entry has one already
+ * (`withPortrait`); otherwise it would add a second entry (`exists`).
+ */
+export function portraitRowState(
+  name: string,
+  hasPortrait: boolean,
+  names: Set<string> | undefined,
+  withPortrait?: Set<string>
+): { exists: boolean; updates: string | null } {
+  if (!names?.has(norm(name))) return { exists: false, updates: null }
+  return hasPortrait && !withPortrait?.has(norm(name)) ? { exists: false, updates: name.trim() } : { exists: true, updates: null }
+}
+
+/** The row only gives an NPC, monster or character already here its portrait. */
+export const givesPortrait = (it: Pick<ReviewItem, 'kind' | 'source' | 'updates'>) => !!it.updates && !!rowPortrait(it)
 
 /** Kinds a row can be switched to. */
 export function kindOptions(kind: ReviewKind, source: ReviewItem['source'] = {}): ReviewKind[] {
@@ -164,6 +193,9 @@ export interface ExistingNames {
   map: Set<string>
   /** Optional: older callers don't know characters and encounters. */
   character?: Set<string>
+  /** Names of the world's NPCs/monsters and the campaign's characters that have a portrait (lower case). */
+  creaturePortrait?: Set<string>
+  characterPortrait?: Set<string>
   encounter?: Set<string>
   /** The world's house rules (kind and title), so an import can say which rule it updates. */
   houseRule?: { kind: HouseRuleKind; title: string }[]
@@ -213,7 +245,10 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
     return { uid: uid(), kind, name, include: !exists, text, confidence: hint?.confidence ?? null, reason: hint?.reason ?? '', exists, source }
   }
   return [
-    ...bundle.creatures.map((c) => row(c.kind, c.name, c.notes, existing.creature.has(norm(c.name)), { creature: c })),
+    ...bundle.creatures.map((c) => {
+      const { exists, updates } = portraitRowState(c.name, !!pictureUrl(c.portrait), existing.creature, existing.creaturePortrait)
+      return { ...row(c.kind, c.name, c.notes, exists, { creature: c }), ...(updates ? { updates } : {}) }
+    }),
     ...bundle.quests.map((q) => row('quest', q.title, q.notes, existing.quest.has(norm(q.title)), { quest: q })),
     ...bundle.wiki.map((w) => row(w.type, w.title, w.content, existing.wiki.has(norm(w.title)), { wiki: w })),
     ...bundle.tables.map((t) => row('table', t.name, t.description, existing.table.has(norm(t.name)), { table: t })),
@@ -222,7 +257,10 @@ export function toReview(bundle: ImportBundle, notes: AnalysisNote[], existing: 
       const it = row('map', m.name, '', exists, { map: m })
       return updates ? { ...it, include: true, updates } : m.image ? it : { ...it, include: false }
     }),
-    ...bundle.characters.map((c) => row('pc', c.name, c.notes, !!existing.character?.has(norm(c.name)), { character: c })),
+    ...bundle.characters.map((c) => {
+      const { exists, updates } = portraitRowState(c.name, !!pictureUrl(c.portrait), existing.character, existing.characterPortrait)
+      return { ...row('pc', c.name, c.notes, exists, { character: c }), ...(updates ? { updates } : {}) }
+    }),
     ...bundle.encounters.map((e) => row('encounter', e.name, e.notes, !!existing.encounter?.has(norm(e.name)), { encounter: e })),
     ...bundle.events.map((e) => row('event', e.title, e.notes, false, { event: e })),
     ...bundle.handouts.map((h) => row('handout', h.title, h.text, false, { handout: h })),
@@ -299,7 +337,10 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
           stats: creature?.stats ?? null,
           notes: it.text,
           tags: creature?.tags ?? wiki?.tags ?? [],
-          ...(creature?.overlay ? { overlay: creature.overlay } : {})
+          ...(creature?.overlay ? { overlay: creature.overlay } : {}),
+          ...(creature?.portrait ? { portrait: creature.portrait } : {}),
+          // The world already has this NPC: only the portrait goes onto it.
+          ...(creature?.portrait && it.updates && norm(it.updates) === norm(title) ? { portraitOnly: true } : {})
         })
         break
       case 'quest':
@@ -321,10 +362,14 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'map':
         // Updating a world map keeps its image, so the bundle's copy is not sent.
         if (map) out.maps.push({ ...map, name: title, image: it.updates && norm(it.updates) === norm(title) ? null : map.image })
-        else if (handout?.image && !isGif(handout.image.dataUrl)) out.maps.push(mapFromImage(title, handout.image.dataUrl))
+        else if (pictureUrl(handout?.image) && !isGif(pictureUrl(handout?.image)!)) out.maps.push(mapFromImage(title, pictureUrl(handout?.image)!))
         break
       case 'pc':
-        if (character) out.characters.push({ ...character, name: title, notes: it.text })
+        if (character) {
+          const { portraitOnly: _given, ...pc } = character
+          const portraitOnly = !!character.portrait && !!it.updates && norm(it.updates) === norm(title)
+          out.characters.push({ ...pc, name: title, notes: it.text, ...(portraitOnly ? { portraitOnly: true } : {}) })
+        }
         break
       case 'encounter':
         if (encounter) out.encounters.push({ ...encounter, name: title, notes: it.text })
@@ -371,11 +416,14 @@ export function historyDateText(h: BundleHistoryEntry): string {
 /** One-line summary of a row for the review list. */
 export function reviewSummary(it: ReviewItem): string {
   const { creature, quest, table, map, wiki } = it.source
+  if ((it.kind === 'npc' || it.kind === 'monster') && givesPortrait(it)) return 'adds its portrait'
+  const portrait = rowPortrait(it) ? ' · portrait' : ''
   if ((it.kind === 'npc' || it.kind === 'monster') && creature?.stats) {
     const s = creature.stats
-    return `CR ${s.cr} · AC ${s.ac} · HP ${s.hp} · ${s.actions.length} action${s.actions.length === 1 ? '' : 's'}${creature.overlay ? ` · overlay ${creature.overlay.overlayId}` : ''}`
+    return `CR ${s.cr} · AC ${s.ac} · HP ${s.hp} · ${s.actions.length} action${s.actions.length === 1 ? '' : 's'}${creature.overlay ? ` · overlay ${creature.overlay.overlayId}` : ''}${portrait}`
   }
-  if (it.kind === 'npc' && creature?.roleplay.role) return creature.roleplay.role
+  if (it.kind === 'npc' && creature?.roleplay.role) return creature.roleplay.role + portrait
+  if ((it.kind === 'npc' || it.kind === 'monster') && portrait) return 'portrait'
   if (it.kind === 'quest' && quest) return [quest.giver && `from ${quest.giver}`, quest.stages.length && `${quest.stages.length} stage${quest.stages.length === 1 ? '' : 's'}`, quest.xp && `${quest.xp} XP`].filter(Boolean).join(' · ')
   if (it.kind === 'table' && table) return `${table.dice || 'd' + table.entries.reduce((s, e) => s + e.weight, 0)} · ${table.entries.length} entries`
   if (it.kind === 'map' && map) {
@@ -391,8 +439,9 @@ export function reviewSummary(it: ReviewItem): string {
       .join(' · ')
   }
   const { character, encounter, event, handout } = it.source
+  if (it.kind === 'pc' && character && givesPortrait(it)) return 'adds its portrait'
   if (it.kind === 'pc' && character) {
-    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.spells.length > 0 && `${character.spells.length} spell${character.spells.length === 1 ? '' : 's'}`, character.player && `played by ${character.player}`, character.overlay && `overlay ${character.overlay.overlayId}`]
+    return [character.species, character.classes || (character.level ? `level ${character.level}` : ''), `AC ${character.ac}`, `HP ${character.hpMax}`, character.spells.length > 0 && `${character.spells.length} spell${character.spells.length === 1 ? '' : 's'}`, character.player && `played by ${character.player}`, character.overlay && `overlay ${character.overlay.overlayId}`, character.portrait && 'portrait']
       .filter(Boolean)
       .join(' · ')
   }

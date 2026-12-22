@@ -447,7 +447,7 @@ export interface CreatureRecord {
 }
 
 export type CreatureCreate = Pick<CreatureRecord, 'kind' | 'name'> &
-  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'overlay'>>
+  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'overlay' | 'portraitPath'>>
 export type CreaturePatch = Partial<
   Pick<CreatureRecord, 'kind' | 'name' | 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'portraitPath' | 'overlay'>
 >

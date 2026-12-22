@@ -38,7 +38,7 @@ import type { BundleCalendar } from '@shared/calendarImport'
 import type { SpeciesOverlayDefinition } from '@shared/speciesOverlay'
 import { CATEGORY_LABELS } from '../../lib/speciesOverlays'
 import { approxTokens } from '../../lib/folderImport'
-import { kindOptions, mapUpdatesNothing, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, rowFields, type ReviewItem, type ReviewKind } from '../../lib/importReview'
+import { givesPortrait, kindOptions, mapUpdatesNothing, pictureUrl, REVIEW_KIND_LABEL, REVIEW_KINDS, reviewSummary, rowFields, rowPortrait, type ReviewItem, type ReviewKind } from '../../lib/importReview'
 import { choiceReach, CONTENT_CHOICE_GROUPS, contentChoice, inScope, scopeFolders } from '../../lib/contentChoice'
 import { cn } from '../../lib/utils'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
@@ -503,12 +503,14 @@ function Detail({ it }: { it: ReviewItem }) {
   const { creature, table, map, quest, wiki, handout } = it.source
   const options = kindOptions(it.kind, it.source)
   const mapPreview = useMemo(() => {
-    if (!map) return handout?.image?.dataUrl ?? null
+    if (!map) return pictureUrl(handout?.image)
     // An update keeps the world map's image: the bundle's is not shown.
     if (!map.image || 'file' in map.image || it.updates) return null
     return 'svg' in map.image ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(map.image.svg)}` : map.image.dataUrl
   }, [map, handout, it.updates])
   const imageOnly = !!mapPreview && (it.kind === 'map' || it.kind === 'handout')
+  const portrait = rowPortrait(it)
+  const portraitUpdate = givesPortrait(it)
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-start gap-2">
@@ -558,7 +560,15 @@ function Detail({ it }: { it: ReviewItem }) {
               This entry has no image, and the world has no map with this name to update: it will be skipped. Give it an image, or rename it to the map it belongs to.
             </span>
           )}
-          {it.updates && it.kind !== 'overlay' && it.kind !== 'calendar' && it.kind !== 'map' && <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>}
+          {portraitUpdate && (
+            <span className="ml-1 text-amber-300" data-testid="import-portrait-updates">
+              {it.kind === 'pc' ? 'This campaign already has' : 'The world already has'} “{it.updates}”: importing gives it this portrait if it has none yet. The rest of this entry is not
+              imported (untick it, or rename it to add a new {it.kind === 'pc' ? 'character' : 'entry'}).
+            </span>
+          )}
+          {it.updates && !portraitUpdate && it.kind !== 'overlay' && it.kind !== 'calendar' && it.kind !== 'map' && (
+            <span className="ml-1 text-amber-300">Importing updates the world's rule “{it.updates}” with these settings.</span>
+          )}
         </p>
       )}
 
@@ -579,6 +589,12 @@ function Detail({ it }: { it: ReviewItem }) {
         </div>
       )}
 
+      {portrait && (
+        <div className="flex items-center gap-3" data-testid="import-portrait">
+          <img src={portrait} alt={`Portrait of ${it.name}`} className="size-20 shrink-0 rounded-lg border border-border bg-background object-cover" />
+          <p className="text-xs text-muted-foreground">{portraitUpdate ? 'The portrait it adds.' : 'Portrait: kept with the imported entry.'}</p>
+        </div>
+      )}
       {(it.kind === 'npc' || it.kind === 'monster') && creature?.stats && <StatBlockView name={it.name} stats={creature.stats} className="text-sm" />}
       {(it.kind === 'npc' || it.kind === 'monster') && creature && (
         <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1 text-xs">
@@ -725,6 +741,7 @@ function DoneStage() {
   const parts = [
     [c.wiki, 'wiki page'],
     [c.creatures, 'NPC / monster', 'NPCs / monsters'],
+    [c.portraits ?? 0, 'portrait added', 'portraits added'],
     [c.quests, 'quest'],
     [c.tables, 'random table'],
     [c.maps, 'map'],

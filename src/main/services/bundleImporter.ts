@@ -7,9 +7,11 @@ import {
   MAX_BUNDLE_IMAGE_BYTES,
   type BundleApplyResult,
   type BundleCharacter,
+  type BundleCreature,
   type BundleEncounter,
   type BundleEvent,
   type BundleHandout,
+  type BundlePicture,
   type BundleHistoryEntry,
   type BundleMap,
   type BundleMarkerDate,
@@ -59,8 +61,10 @@ export function decodeMapImage(image: EmbeddedMapImage): { data: Buffer; ext: st
   return { data, ext: info.format, width: info.width, height: info.height }
 }
 
-/** Decodes a handout image data URL (PNG/JPEG/WebP/GIF; never SVG). Throws with a user-facing message. */
-export function decodeHandoutImage(image: NonNullable<BundleHandout['image']>): { data: Buffer; ext: string } {
+/** Decodes a portrait or handout image data URL (PNG/JPEG/WebP/GIF; never SVG). Throws with a user-facing message. */
+export function decodePicture(image: BundlePicture): { data: Buffer; ext: string } {
+  // Files are read into data URLs when the bundle is opened; one that wasn't has nothing to import.
+  if (!('dataUrl' in image)) throw new Error(`the image file "${image.file}" was not read`)
   const b64 = image.dataUrl.slice(image.dataUrl.indexOf(',') + 1)
   if (b64.length > (MAX_BUNDLE_IMAGE_BYTES * 4) / 3 + 4) throw new Error('the image is larger than 40 MB')
   const data = Buffer.from(b64, 'base64')
@@ -219,7 +223,7 @@ function applyMarkerTime<V extends BundlePinVersion | BundleZoneVersion>(
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, quests: 0, tables: 0, maps: 0, mapUpdates: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
+    counts: { wiki: 0, creatures: 0, portraits: 0, quests: 0, tables: 0, maps: 0, mapUpdates: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
     created: [],
     warnings: []
   }
@@ -246,7 +250,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
   for (const h of bundle.handouts) {
     if (!h.image || (h.campaignOnly && !campaignId)) continue
     try {
-      const img = decodeHandoutImage(h.image)
+      const img = decodePicture(h.image)
       const path = writeAssetBuffer(worldDir, img.data, 'handouts', img.ext)
       written.push(path)
       handoutImages.set(h, path)
@@ -254,6 +258,24 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
       result.warnings.push(`Handout "${h.title}": ${err instanceof Error ? err.message : String(err)}; imported without its image.`)
     }
   }
+  /** Portraits go into tokens/, like a portrait chosen on an NPC's or character's page. */
+  const portraits = new Map<BundleCreature | BundleCharacter, string>()
+  for (const [who, label] of [
+    ...bundle.creatures.map((c) => [c, `${c.kind === 'npc' ? 'NPC' : 'Monster'} "${c.name}"`] as const),
+    ...(campaignId ? bundle.characters.map((c) => [c, `Player character "${c.name}"`] as const) : [])
+  ]) {
+    if (!who.portrait) continue
+    try {
+      const img = decodePicture(who.portrait)
+      const path = writeAssetBuffer(worldDir, img.data, 'tokens', img.ext)
+      written.push(path)
+      portraits.set(who, path)
+    } catch (err) {
+      result.warnings.push(`${label}: ${err instanceof Error ? err.message : String(err)}; imported without its portrait.`)
+    }
+  }
+  /** Portrait files written but not used (the world's entry already had one): removed once the import is saved. */
+  const unused: string[] = []
 
   try {
     db.transaction(() => {
@@ -304,9 +326,41 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         result.counts.wiki++
         return page
       })
-      const creatures = bundle.creatures.map((c) => {
+      /** A portrait-only entry: the portrait goes onto the world's NPC or the campaign's character of that name, if it has none. */
+      const givePortrait = (kind: 'creature' | 'character', target: { id: string; portraitPath: string | null } | undefined, who: BundleCreature | BundleCharacter, label: string) => {
+        const path = portraits.get(who)
+        if (!path) return
+        if (!target || target.portraitPath) {
+          result.warnings.push(
+            target
+              ? `${label} already has a portrait, so it was kept; change it on its page.`
+              : `${label} is not in the ${kind === 'creature' ? 'world' : 'campaign'}, so its portrait was not used.`
+          )
+          unused.push(path)
+          return
+        }
+        if (kind === 'creature') repo.updateCreature(db, target.id, { portraitPath: path })
+        else repo.updateCharacter(db, target.id, { portraitPath: path })
+        result.counts.portraits++
+      }
+      const worldCreatures = new Map<string, { id: string; portraitPath: string | null }>()
+      for (const c of repo.listCreatures(db)) if (!worldCreatures.has(key(c.name))) worldCreatures.set(key(c.name), c)
+      for (const c of bundle.creatures)
+        if (c.portraitOnly) givePortrait('creature', worldCreatures.get(key(c.name)), c, `${c.kind === 'npc' ? 'NPC' : 'Monster'} "${c.name}"`)
+      /** New NPCs and monsters (pass 2 matches them by position). */
+      const newCreatures = bundle.creatures.filter((c) => !c.portraitOnly)
+      const creatures = newCreatures.map((c) => {
         checkOverlay(c.name, c.overlay)
-        const rec = repo.createCreature(db, { kind: c.kind, name: c.name, stats: c.stats, roleplay: c.roleplay, tags: c.tags, source: 'Imported', overlay: c.overlay ?? null })
+        const rec = repo.createCreature(db, {
+          kind: c.kind,
+          name: c.name,
+          stats: c.stats,
+          roleplay: c.roleplay,
+          tags: c.tags,
+          source: 'Imported',
+          overlay: c.overlay ?? null,
+          portraitPath: portraits.get(c) ?? null
+        })
         add('creature', rec.id, rec.name)
         result.counts.creatures++
         return rec
@@ -341,10 +395,17 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         : []
       if (!campaignId && bundle.quests.length) result.warnings.push('Quests were skipped: open a campaign to import quests.')
       const campaign = campaignId ? repo.getCampaign(db, campaignId) : undefined
+      const partyByName = new Map<string, { id: string; portraitPath: string | null }>()
+      if (campaignId) {
+        for (const c of repo.listCharacters(db, campaignId)) if (!partyByName.has(key(c.name))) partyByName.set(key(c.name), c)
+        for (const c of bundle.characters) if (c.portraitOnly) givePortrait('character', partyByName.get(key(c.name)), c, `Player character "${c.name}"`)
+      }
+      /** New player characters (pass 2 matches them by position). */
+      const newCharacters = bundle.characters.filter((c) => !c.portraitOnly)
       const characters = campaignId
-        ? bundle.characters.map((c) => {
+        ? newCharacters.map((c) => {
             checkOverlay(c.name, c.overlay)
-            const rec = repo.createCharacter(db, campaignId, characterInput(c))
+            const rec = repo.createCharacter(db, campaignId, { ...characterInput(c), portraitPath: portraits.get(c) ?? null })
             add('character', rec.id, rec.name)
             result.counts.characters++
             return rec
@@ -514,7 +575,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           parentId: parent && parent.id !== page.id ? parent.id : null
         })
       })
-      bundle.creatures.forEach((c, i) => {
+      newCreatures.forEach((c, i) => {
         if (c.notes) repo.updateCreature(db, creatures[i]!.id, { notes: markdownToDoc(c.notes, resolve) })
       })
       for (const { src, id } of historyRecs) if (src.content) repo.updateHistoryEvent(db, id, { content: markdownToDoc(src.content, resolve) })
@@ -525,7 +586,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         repo.updateQuest(db, rec.id, { notes: markdownToDoc(q.notes, resolve), giverId: giver?.id ?? null })
       })
       characters.forEach((rec, i) => {
-        const c = bundle.characters[i]!
+        const c = newCharacters[i]!
         if (c.notes) repo.updateCharacter(db, rec.id, { notes: markdownToDoc(c.notes, resolve) })
       })
       encounters.forEach((rec, i) => {
@@ -716,6 +777,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
     for (const p of written) deleteAssetFile(worldDir, p)
     throw err
   }
+  for (const p of unused) deleteAssetFile(worldDir, p)
   return result
 }
 

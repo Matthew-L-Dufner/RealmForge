@@ -43,6 +43,16 @@ export const BUNDLE_EXTENSION = '.rforge.json'
 /** Map images embedded in a bundle may be at most this large (decoded). */
 export const MAX_BUNDLE_IMAGE_BYTES = 40 * 1024 * 1024
 
+/**
+ * A portrait (NPCs, monsters, player characters) or a handout's image: a PNG/JPEG/WebP/GIF data
+ * URL, or an image file next to the bundle (`file`, a path inside its folder with `/`, read when
+ * the bundle is opened, so the review and the import only ever see data URLs).
+ */
+export type BundlePicture = { dataUrl: string } | { file: string }
+
+/** Data URLs a portrait or handout image may be. */
+export const PICTURE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,/i
+
 export interface BundleWikiPage {
   title: string
   type: WikiType
@@ -66,6 +76,13 @@ export interface BundleCreature {
   tags: string[]
   /** Species adjustment overlay (by the pack's id, with the NPC's total level). */
   overlay?: CharacterOverlayState | null
+  /** Portrait: an image file next to the bundle or a data URL. */
+  portrait?: BundlePicture | null
+  /**
+   * Only the portrait is imported, onto the world's NPC or monster of this name, if it has none
+   * yet (the import review sets this for entries the world already has).
+   */
+  portraitOnly?: boolean
 }
 
 export interface BundleQuest {
@@ -208,6 +225,45 @@ export function bundleImageFile(ref: string): string | null {
   return parts.join('/')
 }
 
+/** Why an image file reference was refused (for a warning that starts with the entry's label). */
+function fileRefProblem(ref: string): string {
+  const shown = ref.trim().slice(0, 80)
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(ref.trim())
+    ? `"${shown}" is a web address; RealmForge works offline, so save the image next to the bundle and give its file name.`
+    : `"${shown}" must be a file name or a path inside the bundle's folder (no drive letters or "..").`
+}
+
+/**
+ * Reads a portrait or handout image from the first value given: a data URL or a file reference,
+ * as a string or an object with `dataUrl` or `file` / `path` / `src`. Warns about what it can't use.
+ */
+function readPicture(label: string, warnings: string[], ...values: unknown[]): BundlePicture | null {
+  for (const v of values) {
+    const o = isObj(v) ? v : null
+    const text = typeof v === 'string' ? v.trim() : ''
+    const textOf = (...vs: unknown[]) => vs.find((x): x is string => typeof x === 'string' && x.trim() !== '')?.trim() ?? ''
+    const dataUrl = textOf(o?.dataUrl, /^data:/i.test(text) ? text : '')
+    if (dataUrl) {
+      if (PICTURE_DATA_URL.test(dataUrl)) return { dataUrl }
+      warnings.push(`${label}: its image must be a PNG, JPEG, WebP or GIF data URL or an image file next to the bundle.`)
+      return null
+    }
+    const ref = textOf(o?.file, o?.path, o?.src, o?.imageFile, text)
+    if (!ref) continue
+    const file = bundleImageFile(ref)
+    if (file) return { file }
+    warnings.push(`${label}: ${fileRefProblem(ref)}`)
+    return null
+  }
+  return null
+}
+
+/** A bundle NPC's or character's portrait fields (only those given). */
+function portraitFields(c: Obj, label: string, warnings: string[]): { portrait?: BundlePicture; portraitOnly?: boolean } {
+  const portrait = readPicture(label, warnings, c.portrait, c.portraitFile, c.picture, c.image, c.img)
+  return { ...(portrait ? { portrait } : {}), ...(portrait && c.portraitOnly === true ? { portraitOnly: true } : {}) }
+}
+
 export interface BundleMap {
   name: string
   /**
@@ -259,6 +315,10 @@ export interface BundleCharacter {
   overlay?: CharacterOverlayState | null
   /** Professions with their XP, gear and breakthroughs (the professions house rule). */
   professions?: CharacterProfession[]
+  /** Portrait: an image file next to the bundle or a data URL. */
+  portrait?: BundlePicture | null
+  /** Only the portrait is imported, onto the open campaign's character of this name, if it has none yet. */
+  portraitOnly?: boolean
 }
 
 /** A spell on a bundle character: `"Fireball"` or `{ "name": "Shield", "prepared": true }`. */
@@ -327,8 +387,8 @@ export interface BundleHandout {
   text: string
   /** DM-only notes. */
   notes: string
-  /** PNG/JPEG/WebP/GIF data URL (image handouts). */
-  image: { dataUrl: string } | null
+  /** Image handouts: an image file next to the bundle or a PNG/JPEG/WebP/GIF data URL. */
+  image: BundlePicture | null
   /** true = only the open campaign has it; false = shared by the world. */
   campaignOnly: boolean
 }
@@ -415,6 +475,8 @@ export interface BundleApplyResult {
   counts: {
     wiki: number
     creatures: number
+    /** Portraits given to NPCs, monsters and characters already in the world or campaign. */
+    portraits: number
     quests: number
     tables: number
     maps: number
@@ -825,14 +887,16 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       continue
     }
     const stats = normalizeStatBlock(c.stats ?? c.statBlock ?? c.statblock)
+    const kind = oneOf(c.kind, ['npc', 'monster'] as const, stats && !c.roleplay ? 'monster' : 'npc')
     bundle.creatures.push({
       name,
-      kind: oneOf(c.kind, ['npc', 'monster'] as const, stats && !c.roleplay ? 'monster' : 'npc'),
+      kind,
       roleplay: roleplay(c.roleplay),
       stats,
       notes: longText(c.notes ?? c.description),
       tags: strList(c.tags),
-      ...overlayField(c, true)
+      ...overlayField(c, true),
+      ...portraitFields(c, `${kind === 'npc' ? 'NPC' : 'Monster'} "${name}"`, warnings)
     })
   }
 
@@ -903,9 +967,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     else if (fileRef) {
       const file = bundleImageFile(fileRef)
       if (file) image = { file }
-      else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(fileRef.trim()))
-        warnings.push(`Map "${name}": "${fileRef.trim().slice(0, 80)}" is a web address; RealmForge works offline, so save the image next to the bundle and give its file name.`)
-      else warnings.push(`Map "${name}": "${fileRef.trim().slice(0, 80)}" must be a file name or a path inside the bundle's folder (no drive letters or "..").`)
+      else warnings.push(`Map "${name}": ${fileRefProblem(fileRef)}`)
     } else if (svg || dataUrl) warnings.push(`Map "${name}": its image must be SVG markup or a PNG, JPEG or WebP data URL.`)
     const g = isObj(m.grid) ? m.grid : null
     bundle.maps.push({
@@ -962,7 +1024,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
   for (const c of characterSources) {
     if (!isObj(c)) continue
     const ch = normalizeCharacter(c)
-    if (ch) bundle.characters.push(ch)
+    if (ch) bundle.characters.push({ ...ch, ...portraitFields(c, `Player character "${ch.name}"`, warnings) })
     else warnings.push('Skipped a player character without a name.')
   }
 
@@ -1023,12 +1085,10 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
   for (const h of arr(raw.handouts)) {
     if (!isObj(h)) continue
     const title = str(h.title ?? h.name, 200)
-    const img = isObj(h.image) ? h.image : {}
-    const dataUrl = typeof img.dataUrl === 'string' ? img.dataUrl : typeof h.dataUrl === 'string' ? h.dataUrl : ''
-    const image = /^data:image\/(png|jpeg|webp|gif);base64,/i.test(dataUrl) ? { dataUrl } : null
+    const image = readPicture(`Handout "${title || 'untitled'}"`, warnings, h.image, h.imageFile, h.file, h.dataUrl, h.picture)
     const text = longText(h.text ?? h.content)
     if (!title || (!image && !text)) {
-      warnings.push(`Skipped handout "${title || 'untitled'}": it needs a title and text or an image (PNG/JPEG/WebP/GIF data URL).`)
+      warnings.push(`Skipped handout "${title || 'untitled'}": it needs a title and text or an image (an image file next to the bundle, or a PNG/JPEG/WebP/GIF data URL).`)
       continue
     }
     bundle.handouts.push({

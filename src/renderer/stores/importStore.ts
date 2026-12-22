@@ -5,9 +5,9 @@ import { notesToBundle } from '../lib/notesImport'
 import { characterFromFormFields } from '../lib/characterSheet'
 import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
-import { fromReview, mapRowState, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
+import { fromReview, mapRowState, pictureUrl, portraitRowState, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { claudeHint, contentChoice, nextChoices, withChoices } from '../lib/contentChoice'
-import { combineParts, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
+import { combineParts, findFolderImage, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useHistory, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
@@ -85,6 +85,8 @@ function existingNames(): ExistingNames {
     table: set(useTables.getState().items.map((t) => t.name)),
     map: set(useMaps.getState().maps.map((m) => m.name)),
     character: set(useParty.getState().items.map((c) => c.name)),
+    creaturePortrait: set(useCreatures.getState().items.filter((c) => c.portraitPath).map((c) => c.name)),
+    characterPortrait: set(useParty.getState().items.filter((c) => c.portraitPath).map((c) => c.name)),
     encounter: set(useEncounters.getState().items.map((e) => e.name)),
     houseRule: useHouseRules.getState().items.map((r) => ({ kind: r.kind, title: r.title })),
     overlay: new Map(useOverlays.getState().items.map((o) => [o.key, o.name])),
@@ -179,16 +181,40 @@ export const useImport = create<ImportState>((set, get) => {
     let known: KnownCreature[] | null = null
     const creatures = async () => (known ??= await knownCreatures())
     const total = file.files.length
+    /** Image files the folder's bundles and notes use (map images, portraits, handout images). */
+    const bundleImages = new Set<string>()
     if (file.notes.length) {
       set({ progress: `Reading ${file.notes.length} note${file.notes.length === 1 ? '' : 's'}…` })
       const res = notesToBundle(file.notes, file.fileName)
-      const items = toReview(res.bundle, [], existing).map((it) => ({ ...it, file: noteFileFor(it.name, file.notes) ?? 'Notes' }))
+      // NPC notes that show an image: it becomes the portrait, read from the folder.
+      const images = file.files.filter((f) => f.type === 'image').map((f) => f.path)
+      const creatures: typeof res.bundle.creatures = []
+      for (const c of res.bundle.creatures) {
+        if (!c.portrait || !('file' in c.portrait)) {
+          creatures.push(c)
+          continue
+        }
+        const path = findFolderImage(c.portrait.file, images)
+        let portrait: { dataUrl: string } | null = null
+        if (path) {
+          try {
+            const f = await window.api.importer.folderFile(file.id, path)
+            if (f.kind === 'image') portrait = { dataUrl: await toDataUrl(f.data, f.format) }
+          } catch (err) {
+            warnings.push(`${path}: ${errorText(err)}`)
+          }
+        }
+        if (token !== loadToken) return
+        if (portrait && path) bundleImages.add(path)
+        else warnings.push(`${c.kind === 'npc' ? 'NPC' : 'Monster'} "${c.name}": its picture "${c.portrait.file}" was not found in the folder, so it has no portrait.`)
+        creatures.push({ ...c, portrait })
+      }
+      const bundle = { ...res.bundle, creatures }
+      const items = toReview(bundle, [], existing).map((it) => ({ ...it, file: noteFileFor(it.name, file.notes) ?? 'Notes' }))
       parts.push({ file: 'Notes', items })
       warnings.push(...res.warnings)
     }
     let pcs = 0
-    /** Image files the folder's bundles read as map images. */
-    const bundleImages = new Set<string>()
     for (let i = 0; i < total; i++) {
       if (token !== loadToken) return
       if (stopRequested) {
@@ -350,11 +376,18 @@ export const useImport = create<ImportState>((set, get) => {
         items: s.items.map((it) => {
           if (it.uid !== uid) return it
           const next = { ...it, ...patch }
-          // A renamed map row updates the world's map of its new name, or none.
-          if (patch.name === undefined || next.kind !== 'map' || !next.source.map) return next
-          const { exists, updates } = mapRowState(next.source.map, next.name, existingNames().map)
+          if (patch.name === undefined) return next
+          // A renamed map row updates the world's map of its new name, or none; a renamed NPC or
+          // character with a portrait gives it to the entry of its new name, or is added.
+          let state: { exists: boolean; updates: string | null } | null = null
+          const names = existingNames()
+          if (next.kind === 'map' && next.source.map) state = mapRowState(next.source.map, next.name, names.map)
+          else if ((next.kind === 'npc' || next.kind === 'monster') && next.source.creature)
+            state = portraitRowState(next.name, !!pictureUrl(next.source.creature.portrait), names.creature, names.creaturePortrait)
+          else if (next.kind === 'pc' && next.source.character) state = portraitRowState(next.name, !!pictureUrl(next.source.character.portrait), names.character, names.characterPortrait)
+          if (!state) return next
           const { updates: _old, ...rest } = next
-          return { ...rest, exists, ...(updates ? { updates } : {}) }
+          return { ...rest, exists: state.exists, ...(state.updates ? { updates: state.updates } : {}) }
         })
       })),
     setAll: (include, filter) => set((s) => ({ items: s.items.map((it) => (!filter || filter(it) ? { ...it, include } : it)) })),
@@ -458,7 +491,14 @@ export const useImport = create<ImportState>((set, get) => {
         set({ stage: 'done', result })
         const total = result.created.length + result.counts.houseRules + result.counts.reactions + (result.counts.overlays ?? 0) + (result.counts.calendar ?? 0) + (result.counts.history ?? 0)
         const updated = result.counts.mapUpdates ?? 0
-        const text = [total || !updated ? `Imported ${total} entr${total === 1 ? 'y' : 'ies'}` : '', updated ? `updated ${updated} map${updated === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')
+        const portraits = result.counts.portraits ?? 0
+        const text = [
+          total || (!updated && !portraits) ? `Imported ${total} entr${total === 1 ? 'y' : 'ies'}` : '',
+          updated ? `updated ${updated} map${updated === 1 ? '' : 's'}` : '',
+          portraits ? `added ${portraits} portrait${portraits === 1 ? '' : 's'}` : ''
+        ]
+          .filter(Boolean)
+          .join(', ')
         useUi.getState().toast(text.charAt(0).toUpperCase() + text.slice(1), 'success')
       } catch (err) {
         set({ stage: 'review', error: errorText(err) })

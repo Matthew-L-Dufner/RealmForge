@@ -1072,7 +1072,7 @@ export function createCreature(db: WorldDb, input: CreatureCreate): CreatureReco
     roleplay: { ...emptyRoleplay(), ...input.roleplay },
     notes: input.notes ?? null,
     tags: input.tags ?? [],
-    portraitPath: null,
+    portraitPath: input.portraitPath ?? null,
     overlay: normalizeOverlayState(input.overlay),
     createdAt: now,
     updatedAt: now

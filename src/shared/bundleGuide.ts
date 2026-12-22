@@ -85,6 +85,7 @@ const ENTRY_SHAPES = `{
       }
     },
     "notes": "<markdown>", "tags": [],
+    "portrait": "<image file name next to the bundle, e.g. Portraits/Mira.png>",   // optional; PNG, JPEG, WebP or GIF
     "overlay": { "id": "<a species adjustment overlay's id>", "level": 7, "variant": "<variant id> or null", "breed": "<breed id> or null", "archetype": "<archetype id> or null", "resourcePoints": 0 }   // optional
   } ],
   "quests": [ {
@@ -131,13 +132,15 @@ const ENTRY_SHAPES = `{
     { "kind": "event", "title": "The First Song", "era": "The Age of Ash", "year": null },   // known only by its era
     { "kind": "holiday", "title": "Midwinter", "month": "Hammer", "day": 1 }   // every year
   ],
-  "handouts": [ { "title": "Letter from Sildar", "text": "<what the players read>", "notes": "<DM-only>", "campaignOnly": false } ],
+  "handouts": [ { "title": "Letter from Sildar", "text": "<what the players read>", "notes": "<DM-only>", "campaignOnly": false },
+                { "title": "Wanted poster", "image": "<image file name next to the bundle>" } ],
   "characters": [ {                                 // player characters for the open campaign
     "name": "...", "player": "...", "species": "Dwarf", "classes": "Cleric 3", "level": 3,
     "ac": 18, "hpMax": 27, "speed": 25, "abilities": { "str": 14, "dex": 8, "con": 15, "int": 10, "wis": 16, "cha": 12 },
     "passivePerception": 13, "spellSaveDc": 13, "senses": "darkvision 60 ft.", "notes": "<markdown>",
     "spells": [ "Sacred Flame", { "name": "Bless", "prepared": true } ],   // SRD names are matched to the compendium
     "professions": [ { "name": "Herbalism", "xp": 120, "gear": "<gear tier id>", "unlocked": [] } ],   // optional (professions house rule)
+    "portrait": "<image file name next to the bundle>",   // optional
     "overlay": "<a species adjustment overlay's id>"   // optional; or { "id", "variant", "breed", "archetype", "resourcePoints", "abilityChoice": { "mode": "single" | "split", "primaryAbility": "WIS", "secondaryAbility": "CON", "levelBonusAbility": "STR" } }
   } ],
   "reactions": [ {                                  // lore reactions: the DM is notified when the two meet in play
@@ -170,6 +173,7 @@ Rules for the bundle:
 - Cross-reference by exact names: quest "giver", wiki "parent", pin "link", zone "table" and [[Name]] links in text.
 - For maps, draw the map as a self-contained SVG in "image.svg" (no external images, fonts or scripts; give the <svg> explicit width and height in pixels, around 1200–2400 wide). Pin and zone coordinates are SVG pixels from the top-left. Put a pin on every important place and link it to its wiki page, NPC or quest. Use zones for areas with random encounters and link them to a table.
 - When I already have the map images (I tell you their file names), don't draw them: give each map "image": { "file": "<file name>" } and I keep the images next to the bundle. A map entry without "image" updates my map of that name (its parent, layer, footprint and pins). Pin coordinates are pixels of that image.
+- When I have portraits or handout pictures (I tell you their file names), give NPCs, monsters and player characters "portrait": "<file name>" and handouts "image": "<file name>". An NPC or character I already have, with just its name and "portrait", gets that portrait.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
 - When a place changes over the years (a village burns, a fort is built, a forest is cut down), give its pin or zone "from"/"until" dates in my world calendar, or "versions" from the date it changes, with only the fields that change; "removed": true ends it. Leave dates out for things that are always there.
 - When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.

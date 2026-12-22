@@ -358,7 +358,7 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
                    "notes": "…" }],
   "events":     [{ "title": "Greengrass", "month": "Tarsakh", "day": 30, "year": null, "yearly": true }],
   "handouts":   [{ "title": "Letter from Gundren", "text": "…" },
-                 { "title": "Wanted poster", "image": { "dataUrl": "data:image/png;base64,…" }, "campaignOnly": true }] }
+                 { "title": "Wanted poster", "image": "Handouts/Wanted poster.png", "campaignOnly": true }] }
 ```
 
 - **Characters** take `level` from `classes` when it is missing; initiative defaults to the Dex
@@ -387,11 +387,46 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
   (ask Claude chat for 3.5e) or the bundled SRD 3.5.
 - **Spells** in a 3.5e campaign match the SRD 3.5; spells per day are not set from `classes` in
   3.5e (the DM sets them on the character).
-- **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image`. They are world handouts unless
-  `campaignOnly` is true.
+- **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image` (an image file next to the bundle, or a
+  data URL; see *Portraits and handout images*). They are world handouts unless `campaignOnly` is true.
 - **Quests** also need an open campaign. `"playerVisible": true` (or `"known": true`) puts a quest
   on the players' quest board in the Player View (title, status, summary, giver and the stages not
   marked `hidden`); it defaults to false.
+
+## Portraits and handout images
+
+NPCs, monsters and player characters can bring a portrait, and handouts an image, as a file next to
+the bundle (found the same way as map images, see *Image files*) or as a data URL:
+
+```json
+{ "npcs": [{ "name": "Mira Thatch", "portrait": "Portraits/Mira Thatch.png" },
+           { "name": "Old Bram", "portrait": { "file": "art/bram.webp" } }],
+  "monsters": [{ "name": "Mire Hag", "portrait": "mire-hag.gif", "stats": { … } }],
+  "characters": [{ "name": "Ash", "classes": "Wizard 3", "portrait": "Party/Ash.jpg" }],
+  "handouts": [{ "title": "Wanted poster", "image": "Handouts/Wanted poster.png" }] }
+```
+
+- `portrait` may also be written `portraitFile`, `picture`, `image` or `img`; a handout's `image` may
+  be `imageFile` or `file`. Each is a file name or path (a string or `{ "file": … }`), or a
+  `data:image/…;base64,…` URL.
+- PNG, JPEG, WebP and GIF files are read (not SVG), up to 40 MB each; they count toward the
+  bundle's 300 MB of images. Portraits are stored with the world's tokens, handout images with its
+  handouts, the same as choosing them in the app.
+- A file that can't be found or read leaves the NPC or character without a portrait (with a note in
+  the review). A handout keeps its text, or is skipped when it has none.
+- **Adding portraits to entries you already have:** an NPC, monster or character whose name the
+  world (or the open campaign) already has, and that brings a portrait, gives that portrait to the
+  existing entry instead of adding a second one, if it has none yet. The rest of the entry is not
+  imported. The review marks those rows *adds its portrait*; rename a row to add it as a new entry
+  instead. A bundle can say so itself with `"portraitOnly": true`. So a bundle such as
+  `{ "npcs": [{ "name": "Mira Thatch", "portrait": "Mira Thatch.png" }] }` next to a folder of
+  pictures gives portraits to the NPCs you already have.
+- **Notes:** an NPC or monster note's portrait is the image in its front matter (`portrait:`,
+  `image:`, `picture:`, `token:` or `cover:`; a file name, a path or `[[Mira.png]]`), else the first
+  image the note shows (`![[Mira.png]]`, `![](art/Mira.png)`). A folder import reads that image from
+  the folder.
+- In a folder import, the image files a bundle or note uses this way start unticked as image rows of
+  their own, so they aren't also imported as maps or handouts.
 
 ## Calendar
 
@@ -538,7 +573,8 @@ The import dialog also reads these and turns them into a bundle for review:
   files is rewritten into the printed stat block layout and read by the offline analyzer.
 - **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
-  embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
+  embedded images dropped from the text; an NPC note's image becomes its portrait, see *Portraits and
+  handout images*). The kind comes from front matter `type:`/`category:`, tags, or folder
   names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Gods/`, `Shops/`, `Items/`, `Spells/`,
   `Classes/`, `Species/`, `Feats/`. Folder, tag and `type:` words that name a kind of group, place,
   god or lore fill that field too: `Religions/` gives factions of kind *Religious organization*,
@@ -701,8 +737,9 @@ A bundle can name its map images instead of embedding them, so it stays small an
 - A file that can't be found or read leaves the map without an image, with a note in the review that
   names it. That map then updates a world map of the same name, or is unticked.
 - In a folder import, the image files a bundle uses also show up as image rows of their own. They
-  start unticked ("A bundle in this folder uses it as a map image"), so the map isn't imported twice.
+  start unticked ("Another file in this folder uses this image"), so the map isn't imported twice.
   Tick one to import the picture on its own as well.
+- Portraits and handout images name their files the same way; see *Portraits and handout images*.
 
 ### Updating maps already in the world
 
