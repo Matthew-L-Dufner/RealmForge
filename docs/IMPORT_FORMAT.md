@@ -358,7 +358,7 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
                    "notes": "…" }],
   "events":     [{ "title": "Greengrass", "month": "Tarsakh", "day": 30, "year": null, "yearly": true }],
   "handouts":   [{ "title": "Letter from Gundren", "text": "…" },
-                 { "title": "Wanted poster", "image": { "dataUrl": "data:image/png;base64,…" }, "campaignOnly": true }] }
+                 { "title": "Wanted poster", "image": "Handouts/Wanted poster.png", "campaignOnly": true }] }
 ```
 
 - **Characters** take `level` from `classes` when it is missing; initiative defaults to the Dex
@@ -387,11 +387,46 @@ A file that is one overlay definition, a list of them or `{ "overlays": [...] }`
   (ask Claude chat for 3.5e) or the bundled SRD 3.5.
 - **Spells** in a 3.5e campaign match the SRD 3.5; spells per day are not set from `classes` in
   3.5e (the DM sets them on the character).
-- **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image`. They are world handouts unless
-  `campaignOnly` is true.
+- **Handouts** need `text` or a PNG/JPEG/WebP/GIF `image` (an image file next to the bundle, or a
+  data URL; see *Portraits and handout images*). They are world handouts unless `campaignOnly` is true.
 - **Quests** also need an open campaign. `"playerVisible": true` (or `"known": true`) puts a quest
   on the players' quest board in the Player View (title, status, summary, giver and the stages not
   marked `hidden`); it defaults to false.
+
+## Portraits and handout images
+
+NPCs, monsters and player characters can bring a portrait, and handouts an image, as a file next to
+the bundle (found the same way as map images, see *Image files*) or as a data URL:
+
+```json
+{ "npcs": [{ "name": "Mira Thatch", "portrait": "Portraits/Mira Thatch.png" },
+           { "name": "Old Bram", "portrait": { "file": "art/bram.webp" } }],
+  "monsters": [{ "name": "Mire Hag", "portrait": "mire-hag.gif", "stats": { … } }],
+  "characters": [{ "name": "Ash", "classes": "Wizard 3", "portrait": "Party/Ash.jpg" }],
+  "handouts": [{ "title": "Wanted poster", "image": "Handouts/Wanted poster.png" }] }
+```
+
+- `portrait` may also be written `portraitFile`, `picture`, `image` or `img`; a handout's `image` may
+  be `imageFile` or `file`. Each is a file name or path (a string or `{ "file": … }`), or a
+  `data:image/…;base64,…` URL.
+- PNG, JPEG, WebP and GIF files are read (not SVG), up to 40 MB each; they count toward the
+  bundle's 300 MB of images. Portraits are stored with the world's tokens, handout images with its
+  handouts, the same as choosing them in the app.
+- A file that can't be found or read leaves the NPC or character without a portrait (with a note in
+  the review). A handout keeps its text, or is skipped when it has none.
+- **Adding portraits to entries you already have:** an NPC, monster or character whose name the
+  world (or the open campaign) already has, and that brings a portrait, gives that portrait to the
+  existing entry instead of adding a second one, if it has none yet. The rest of the entry is not
+  imported. The review marks those rows *adds its portrait*; rename a row to add it as a new entry
+  instead. A bundle can say so itself with `"portraitOnly": true`. So a bundle such as
+  `{ "npcs": [{ "name": "Mira Thatch", "portrait": "Mira Thatch.png" }] }` next to a folder of
+  pictures gives portraits to the NPCs you already have.
+- **Notes:** an NPC or monster note's portrait is the image in its front matter (`portrait:`,
+  `image:`, `picture:`, `token:` or `cover:`; a file name, a path or `[[Mira.png]]`), else the first
+  image the note shows (`![[Mira.png]]`, `![](art/Mira.png)`). A folder import reads that image from
+  the folder.
+- In a folder import, the image files a bundle or note uses this way start unticked as image rows of
+  their own, so they aren't also imported as maps or handouts.
 
 ## Calendar
 
@@ -538,7 +573,8 @@ The import dialog also reads these and turns them into a bundle for review:
   files is rewritten into the printed stat block layout and read by the offline analyzer.
 - **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
   entry named after its file, so `[[links]]` keep working (`[[Note#Heading|label]]` → `[[Note|label]]`,
-  embedded images dropped). The kind comes from front matter `type:`/`category:`, tags, or folder
+  embedded images dropped from the text; an NPC note's image becomes its portrait, see *Portraits and
+  handout images*). The kind comes from front matter `type:`/`category:`, tags, or folder
   names such as `NPCs/`, `Locations/`, `Quests/`, `Factions/`, `Gods/`, `Shops/`, `Items/`, `Spells/`,
   `Classes/`, `Species/`, `Feats/`. Folder, tag and `type:` words that name a kind of group, place,
   god or lore fill that field too: `Religions/` gives factions of kind *Religious organization*,
@@ -625,11 +661,51 @@ plain text.
   images, so they can never run code.
 - Pin and zone coordinates are image pixels from the top-left. Out-of-range points are clamped.
 - Pins in the `location`, `shop` and `npc` categories are shared by the whole world. Other pins
-  belong to the active campaign. Zones are shared by the world.
+  belong to the active campaign, unless they have dates or versions (see below). Zones are shared by
+  the world.
 - Set `"campaignOnly": true` or `false` on a pin or zone to choose its scope yourself.
 - A zone's `resources` list what can be gathered in it: `{ "name", "profession", "tier", "respawnDays" }`
   (`tier` is a tier id or name of the gathering rule; `respawnDays` overrides the rule's, `null` =
   the rule's). `gathering` is read as the same list.
+
+### Pins and zones over time
+
+A world pin or zone can be on the map only for a while, or change over the years: each campaign
+sees the version for its own date (its clock, in its calendar), and the map changes as the clock
+passes those dates.
+
+```json
+"pins": [
+  { "title": "Mill Ford", "x": 180, "y": 300, "until": "3 Highsun 1352",
+    "versions": [
+      { "from": "3 Highsun 1352", "title": "Burned mill", "description": "Ash and a broken wheel." },
+      { "from": 1360, "removed": true }
+    ] },
+  { "title": "Flood camp", "x": 420, "y": 610, "era": "The Long Rain" }
+],
+"zones": [
+  { "name": "Thornwood", "points": [100,100, 400,80, 420,300, 90,320],
+    "versions": [{ "from": 1352, "name": "Ash fields", "table": "Ash Encounters" }] }
+]
+```
+
+- `from` is the first date the item is on the map; `until` is the first date it is gone. Leave both
+  out for always. `validFrom` / `since` / `start` and `validUntil` / `end` are read the same.
+- A date is a year (`1352`, `"1352"`, `"1352 DR"`), a month and a year (`"Highsun 1352"`), a day
+  (`"3 Highsun 1352"`, `"Highsun 3, 1352"`), `"1352-03"` / `"1352-03-07"` (month numbers from 1), or
+  `{ "year": 1352, "month": "Highsun" or 3, "day": 3 }`. Month names are the world calendar's; a
+  month it doesn't have leaves the year, with a warning.
+- `era` (or `during`) names a World History era, of this bundle or the world: the item is there
+  from the era's first year to the end of its last, and moves when the era's years change.
+- `versions` (or `changes`, up to 50) are later versions, in any order. Each has `from` and only
+  the fields that change: for pins `title`, `x`, `y`, `category`, `description`, `playerVisible`,
+  `link`, `layer`; for zones `name`, `points`, `color`, `notes`, `playerVisible`, `table`,
+  `resources`. The version before ends that day. `"removed": true` ends the item at that date; a
+  later version after it brings it back.
+- Dates and versions are for world pins and zones. A dated pin is a world pin unless it says
+  `"campaignOnly": true`, and then its dates are left out with a warning.
+- A campaign changes or removes a world pin or zone for itself in the app (*Change for this
+  campaign*, *Remove from this campaign*), not in bundles.
 
 ### Image files
 
@@ -661,8 +737,9 @@ A bundle can name its map images instead of embedding them, so it stays small an
 - A file that can't be found or read leaves the map without an image, with a note in the review that
   names it. That map then updates a world map of the same name, or is unticked.
 - In a folder import, the image files a bundle uses also show up as image rows of their own. They
-  start unticked ("A bundle in this folder uses it as a map image"), so the map isn't imported twice.
+  start unticked ("Another file in this folder uses this image"), so the map isn't imported twice.
   Tick one to import the picture on its own as well.
+- Portraits and handout images name their files the same way; see *Portraits and handout images*.
 
 ### Updating maps already in the world
 
@@ -672,8 +749,10 @@ name (case doesn't matter) instead of adding a new one. Its image stays as it is
 - `parent`, `footprint`, `layer`, `layerZoom` and `grid` are applied when the entry gives them. A
   `parent` that would put the map inside itself is refused with a warning.
 - New `pins` are added. A pin with the same title as one already on the map keeps its place: only an
-  empty description, a missing layer or a missing link is filled in.
-- New `zones` are added. A zone with the same name as one already on the map is skipped.
+  empty description, a missing layer or a missing link is filled in. If that pin has no dates or
+  versions yet, it takes the entry's `from`, `until`, `era` and `versions`.
+- New `zones` are added. A zone with the same name as one already on the map is skipped, except that
+  a zone with no dates or versions yet takes the entry's.
 - An entry with no image and no world map of that name is skipped with a warning.
 - Importing the same bundle again (with its images) works the same way. When a map's name is already
   in the world, the review marks the row "updates" and the map is updated, not copied. Only a map that

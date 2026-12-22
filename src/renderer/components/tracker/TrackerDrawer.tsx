@@ -61,6 +61,7 @@ export function TrackerDrawer({ trackerId }: { trackerId: string }) {
   const maps = useMaps((s) => s.maps)
   const activeMapId = useMaps((s) => s.activeMapId)
   const zones = useMaps((s) => s.zones)
+  const zoneRows = useMaps((s) => s.zoneRows)
   const pins = useMaps((s) => s.pins)
   const fleeing = useTrackerRuntime((s) => s.fleeing)
   const now = useNow()
@@ -267,10 +268,15 @@ export function TrackerDrawer({ trackerId }: { trackerId: string }) {
             {t.mode === 'wander' && (
               <>
                 {onThisMap && zones.length > 0 && (
-                  <NativeSelect aria-label="Wander inside a zone" value={r.zoneId ?? ''} onChange={(e) => setRoutine({ zoneId: e.target.value || null })}>
+                  // A routine names a zone's series: it follows whichever version is on the map (Phase 23).
+                  <NativeSelect
+                    aria-label="Wander inside a zone"
+                    value={r.zoneId ? (zoneRows.find((z) => z.id === r.zoneId)?.baseId ?? r.zoneId) : ''}
+                    onChange={(e) => setRoutine({ zoneId: e.target.value || null })}
+                  >
                     <option value="">Around its post (radius)</option>
                     {zones.map((z) => (
-                      <option key={z.id} value={z.id}>
+                      <option key={z.id} value={z.baseId ?? z.id}>
                         Inside {z.name || 'zone'}
                       </option>
                     ))}

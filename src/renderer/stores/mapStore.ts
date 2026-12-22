@@ -1,11 +1,13 @@
 import { create } from 'zustand'
-import type { MapLayer, MapPatch, MapRecord, PinCategory, PinPatch, PinRecord, ZonePatch, ZoneRecord } from '@shared/domain'
+import type { MapLayer, MapPatch, MapRecord, MarkerKind, PinCategory, PinPatch, PinRecord, ZonePatch, ZoneRecord } from '@shared/domain'
+import type { MarkerDate } from '@shared/markerVersions'
 import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
 import type { FogBrush } from '../lib/fog'
 import type { Vec } from '../lib/mapMath'
 import { errorMessage } from '../lib/utils'
+import { markerAt, useMarkerDates } from './markerTime'
 import { blockedInPast } from './pastLock'
 import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
@@ -44,9 +46,13 @@ const zoneSaver = createDebouncedSaver<ZonePatch>((id, patch) => window.api.zone
 interface MapState {
   maps: MapRecord[]
   activeMapId: string | null
+  /** Pins shown on the active map: the versions in effect on the day (Phase 23). */
   pins: PinRecord[]
-  /** Encounter zones on the active map. */
+  /** Encounter zones on the active map (the versions in effect). */
   zones: ZoneRecord[]
+  /** Every pin and zone row of the active map the campaign can have, versions not in effect included. */
+  pinRows: PinRecord[]
+  zoneRows: ZoneRecord[]
   tool: MapTool
   /** Tracker whose patrol path the `path` tool edits. */
   pathTrackerId: string | null
@@ -66,6 +72,8 @@ interface MapState {
   placing: { childId: string; returnTo: string | null } | null
   /** The Layers panel stays open while moving from map to map. */
   layersOpen: boolean
+  /** *Map over time* (H) stays open too. */
+  timeOpen: boolean
 
   load(): Promise<void>
   reset(): void
@@ -85,6 +93,7 @@ interface MapState {
   setZoomThrough(on: boolean): void
   setShowRegions(on: boolean): void
   setLayersOpen(open: boolean): void
+  setTimeOpen(open: boolean): void
   /** Opens a map at the given zoom and pan (moving between layers). */
   enterMap(id: string, view: ViewState): Promise<void>
   /** Opens a sub-map's parent to drag and size the sub-map's box on it. */
@@ -104,7 +113,19 @@ interface MapState {
   createZone(points: number[]): Promise<ZoneRecord | null>
   updateZone(id: string, patch: ZonePatch, immediate?: boolean): void
   deleteZone(id: string): Promise<void>
+
+  /** Reads the active map's pins and zones again (the day changed, or versions did). */
+  reloadMarkers(): Promise<void>
+  /** *Add a later version*: the world item's version ends at `at` and a copy starts there. Returns the copy's id. */
+  addVersion(kind: MarkerKind, id: string, at: MarkerDate): Promise<string | null>
+  /** The open campaign's own version of a world item (`removed` = gone in this campaign). Returns its id. */
+  campaignVersion(kind: MarkerKind, id: string, removed: boolean): Promise<string | null>
+  /** Drops a campaign's own version: the campaign sees the world's again. */
+  backToWorld(kind: MarkerKind, id: string): Promise<void>
 }
+
+/** A patch that can change which version of an item is in effect. */
+const changesWindow = (patch: object) => 'validFrom' in patch || 'validUntil' in patch || 'eraId' in patch
 
 export const useMaps = create<MapState>((set, get) => {
   const handleImport = async (res: MapImportResult) => {
@@ -121,6 +142,8 @@ export const useMaps = create<MapState>((set, get) => {
     activeMapId: null,
     pins: [],
     zones: [],
+    pinRows: [],
+    zoneRows: [],
     tool: 'select',
     pathTrackerId: null,
     newPinCategory: 'location',
@@ -133,16 +156,18 @@ export const useMaps = create<MapState>((set, get) => {
     showRegions: readFlag('rf.showRegions', true),
     placing: null,
     layersOpen: false,
+    timeOpen: false,
 
     load: async () => {
       const maps = await window.api.maps.list()
+      useMarkerDates.getState().loadWorld(useWorld.getState().session?.world.id ?? null)
       const lastId = localStorage.getItem('rf.lastMap')
       const first = maps.find((m) => m.id === lastId) ?? maps.find((m) => !m.parentMapId) ?? maps[0]
-      set({ maps, views: {}, pins: [], zones: [], activeMapId: null })
+      set({ maps, views: {}, pins: [], zones: [], pinRows: [], zoneRows: [], activeMapId: null })
       if (first) await get().selectMap(first.id)
     },
 
-    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], tool: 'select', pathTrackerId: null, views: {}, placing: null, layersOpen: false }),
+    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], pinRows: [], zoneRows: [], tool: 'select', pathTrackerId: null, views: {}, placing: null, layersOpen: false, timeOpen: false }),
 
     flushAll: async () => {
       await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
@@ -151,17 +176,23 @@ export const useMaps = create<MapState>((set, get) => {
     selectMap: async (id) => {
       await Promise.all([pinSaver.flush(), zoneSaver.flush()])
       if (!id) {
-        set({ activeMapId: null, pins: [], zones: [] })
+        set({ activeMapId: null, pins: [], zones: [], pinRows: [], zoneRows: [] })
         return
       }
-      const [pins, zones] = await Promise.all([window.api.pins.list(id), window.api.zones.list(id)])
+      const at = markerAt()
+      const [pins, zones, pinRows, zoneRows] = await Promise.all([
+        window.api.pins.list(id, at),
+        window.api.zones.list(id, at),
+        window.api.pins.rows(id),
+        window.api.zones.rows(id)
+      ])
       localStorage.setItem('rf.lastMap', id)
       const drawer = useUi.getState().drawer
       if (drawer?.kind === 'pin' || drawer?.kind === 'zone') useUi.getState().closeDrawer()
       // Placing a sub-map ends when its parent is left.
       const placing = get().placing
       const keepPlacing = placing && get().maps.find((m) => m.id === placing.childId)?.parentMapId === id
-      set({ activeMapId: id, pins, zones, ...(keepPlacing ? {} : { placing: null }) })
+      set({ activeMapId: id, pins, zones, pinRows, zoneRows, ...(keepPlacing ? {} : { placing: null }) })
     },
 
     importDialog: async (parentMapId = null) => {
@@ -216,6 +247,7 @@ export const useMaps = create<MapState>((set, get) => {
       set({ showRegions })
     },
     setLayersOpen: (layersOpen) => set({ layersOpen }),
+    setTimeOpen: (timeOpen) => set({ timeOpen }),
 
     enterMap: async (id, view) => {
       if (!get().maps.some((m) => m.id === id)) return
@@ -262,7 +294,7 @@ export const useMaps = create<MapState>((set, get) => {
         // quests, encounters and traps belong to the campaign being played. Editable in the drawer.
         const campaignId = isWorldCategory(category) ? null : (useWorld.getState().session?.activeCampaignId ?? null)
         const pin = await window.api.pins.create({ mapId, x, y, category, campaignId, layer })
-        set({ pins: [...get().pins, pin] })
+        set({ pins: [...get().pins, pin], pinRows: [...get().pinRows, pin] })
         return pin
       } catch (err) {
         useUi.getState().toast(errorMessage(err), 'error')
@@ -272,20 +304,23 @@ export const useMaps = create<MapState>((set, get) => {
 
     updatePin: (id, patch, immediate = false) => {
       if (blockedInPast()) return
-      set({ pins: get().pins.map((p) => (p.id === id ? { ...p, ...patch } : p)) })
+      const apply = (p: PinRecord) => (p.id === id ? { ...p, ...patch } : p)
+      set({ pins: get().pins.map(apply), pinRows: get().pinRows.map(apply) })
       pinSaver.schedule(id, patch)
-      if (immediate) void pinSaver.flush(id)
+      // New dates can put another version in effect: read the map again once they are saved.
+      if (changesWindow(patch)) void pinSaver.flush(id).then(() => get().reloadMarkers())
+      else if (immediate) void pinSaver.flush(id)
     },
 
     createZone: async (points) => {
       const mapId = get().activeMapId
       if (!mapId || points.length < 6 || blockedInPast()) return null
       try {
-        // Encounter zones belong to the campaign being played (toggle in the zone drawer).
-        const campaignId = useWorld.getState().session?.activeCampaignId ?? null
+        // Zones are the world's, like the places they mark; a campaign changes or removes one for itself
+        // (Map over time), or keeps one to itself with the drawer's switch.
         const n = get().zones.length + 1
-        const zone = await window.api.zones.create({ mapId, points, campaignId, name: `Zone ${n}` })
-        set({ zones: [...get().zones, zone] })
+        const zone = await window.api.zones.create({ mapId, points, campaignId: null, name: `Zone ${n}` })
+        set({ zones: [...get().zones, zone], zoneRows: [...get().zoneRows, zone] })
         return zone
       } catch (err) {
         useUi.getState().toast(errorMessage(err), 'error')
@@ -295,19 +330,23 @@ export const useMaps = create<MapState>((set, get) => {
 
     updateZone: (id, patch, immediate = false) => {
       if (blockedInPast()) return
-      set({ zones: get().zones.map((z) => (z.id === id ? { ...z, ...patch } : z)) })
+      const apply = (z: ZoneRecord) => (z.id === id ? { ...z, ...patch } : z)
+      set({ zones: get().zones.map(apply), zoneRows: get().zoneRows.map(apply) })
       zoneSaver.schedule(id, patch)
-      if (immediate) void zoneSaver.flush(id)
+      if (changesWindow(patch)) void zoneSaver.flush(id).then(() => get().reloadMarkers())
+      else if (immediate) void zoneSaver.flush(id)
     },
 
     deleteZone: async (id) => {
       if (blockedInPast()) return
       zoneSaver.cancel(id)
-      set({ zones: get().zones.filter((z) => z.id !== id) })
+      set({ zones: get().zones.filter((z) => z.id !== id), zoneRows: get().zoneRows.filter((z) => z.id !== id) })
       const drawer = useUi.getState().drawer
       if (drawer?.kind === 'zone' && drawer.zoneId === id) useUi.getState().closeDrawer()
       try {
         await window.api.zones.delete(id)
+        // Deleting a version moves its neighbours' dates.
+        await get().reloadMarkers()
       } catch (err) {
         useUi.getState().toast(errorMessage(err), 'error')
       }
@@ -316,11 +355,73 @@ export const useMaps = create<MapState>((set, get) => {
     deletePin: async (id) => {
       if (blockedInPast()) return
       pinSaver.cancel(id)
-      set({ pins: get().pins.filter((p) => p.id !== id) })
+      set({ pins: get().pins.filter((p) => p.id !== id), pinRows: get().pinRows.filter((p) => p.id !== id) })
       const drawer = useUi.getState().drawer
       if (drawer?.kind === 'pin' && drawer.pinId === id) useUi.getState().closeDrawer()
       try {
         await window.api.pins.delete(id)
+        await get().reloadMarkers()
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+      }
+    },
+
+    reloadMarkers: async () => {
+      const id = get().activeMapId
+      if (!id) return
+      // Main reads the campaign's clock: save it (and pending marker edits) first.
+      await Promise.all([pinSaver.flush(), zoneSaver.flush(), useWorld.getState().flushCampaign()])
+      try {
+        const at = markerAt()
+        const [pins, zones, pinRows, zoneRows] = await Promise.all([
+          window.api.pins.list(id, at),
+          window.api.zones.list(id, at),
+          window.api.pins.rows(id),
+          window.api.zones.rows(id)
+        ])
+        if (get().activeMapId === id) set({ pins, zones, pinRows, zoneRows })
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+      }
+    },
+
+    addVersion: async (kind, id, at) => {
+      if (blockedInPast()) return null
+      try {
+        await Promise.all([pinSaver.flush(), zoneSaver.flush()])
+        const res = kind === 'pin' ? await window.api.pins.addVersion(id, at) : await window.api.zones.addVersion(id, at)
+        await get().reloadMarkers()
+        return res.after.id
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+        return null
+      }
+    },
+
+    campaignVersion: async (kind, id, removed) => {
+      if (blockedInPast()) return null
+      try {
+        await Promise.all([pinSaver.flush(), zoneSaver.flush()])
+        const row = kind === 'pin' ? await window.api.pins.forCampaign(id, removed) : await window.api.zones.forCampaign(id, removed)
+        await get().reloadMarkers()
+        return row.id
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+        return null
+      }
+    },
+
+    backToWorld: async (kind, id) => {
+      if (blockedInPast()) return
+      try {
+        if (kind === 'pin') {
+          pinSaver.cancel(id)
+          await window.api.pins.backToWorld(id)
+        } else {
+          zoneSaver.cancel(id)
+          await window.api.zones.backToWorld(id)
+        }
+        await get().reloadMarkers()
       } catch (err) {
         useUi.getState().toast(errorMessage(err), 'error')
       }

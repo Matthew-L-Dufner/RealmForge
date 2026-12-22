@@ -46,7 +46,9 @@ export function registerCodexIpc(ctx: MainContext): void {
   })
 
   handle('links:backlinks', (_e, ref) => repo.listBacklinks(connection.db, ref, worlds.activeCampaignId))
-  handle('pins:forEntity', (_e, ref) => repo.listPinsForEntity(connection.db, ref, worlds.activeCampaignId))
+  handle('pins:forEntity', (_e, ref, at) =>
+    repo.listPinsForEntity(connection.db, ref, worlds.activeCampaignId, repo.markerDay(connection.db, worlds.activeCampaignId, at))
+  )
 
   /** Copies a chosen image into tokens/ and sets it as the portrait. Returns the new path. */
   handle('portrait:choose', async (e, kind, id) => {

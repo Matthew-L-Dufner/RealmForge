@@ -8,6 +8,7 @@ import type { EntityKind, EntityRef, RichDoc } from './richtext'
 import type { Spellcasting } from './spellcasting'
 import type { PcSheet } from './pcSheet'
 import type { ZoneResource } from './professions'
+import type { MarkerDate } from './markerVersions'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
@@ -269,6 +270,16 @@ export interface PinRecord {
   /** Wiki page / NPC / quest this pin marks (opens in the drawer). */
   entityKind: EntityKind | null
   entityId: string | null
+  /** Phase 23: the first item of this one's series (a later dated version), or the world series a campaign row replaces. */
+  baseId: string | null
+  /** Phase 23: the date it shows from, in the world calendar (null = from the beginning). */
+  validFrom: MarkerDate | null
+  /** Phase 23: the first date it is gone (null = never). */
+  validUntil: MarkerDate | null
+  /** Phase 23: a World History era it lasts for (its own dates are then ignored). */
+  eraId: string | null
+  /** Phase 23, campaign rows: the world series is gone in this campaign. */
+  removed: boolean
   createdAt: number
   updatedAt: number
 }
@@ -283,6 +294,9 @@ type PinEditable =
   | 'campaignId'
   | 'entityKind'
   | 'entityId'
+  | 'validFrom'
+  | 'validUntil'
+  | 'eraId'
 
 export type PinCreate = Pick<PinRecord, 'mapId' | 'x' | 'y'> & Partial<Pick<PinRecord, PinEditable>>
 
@@ -308,16 +322,28 @@ export interface ZoneRecord {
   resources: ZoneResource[]
   /** null = shared by every campaign in the world. */
   campaignId: string | null
+  /** Phase 23: the first item of this one's series (a later dated version), or the world series a campaign row replaces. */
+  baseId: string | null
+  /** Phase 23: the date it shows from, in the world calendar (null = from the beginning). */
+  validFrom: MarkerDate | null
+  /** Phase 23: the first date it is gone (null = never). */
+  validUntil: MarkerDate | null
+  /** Phase 23: a World History era it lasts for (its own dates are then ignored). */
+  eraId: string | null
+  /** Phase 23, campaign rows: the world series is gone in this campaign. */
+  removed: boolean
   createdAt: number
   updatedAt: number
 }
 
-export type ZoneCreate = Pick<ZoneRecord, 'mapId' | 'points'> &
-  Partial<Pick<ZoneRecord, 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId'>>
+type ZoneEditable = 'name' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId' | 'validFrom' | 'validUntil' | 'eraId'
 
-export type ZonePatch = Partial<
-  Pick<ZoneRecord, 'name' | 'points' | 'color' | 'playerVisible' | 'randomTableId' | 'notes' | 'resources' | 'campaignId'>
->
+export type ZoneCreate = Pick<ZoneRecord, 'mapId' | 'points'> & Partial<Pick<ZoneRecord, ZoneEditable>>
+
+export type ZonePatch = Partial<Pick<ZoneRecord, 'points' | ZoneEditable>>
+
+/** A pin or a zone, for the version operations (Phase 23). */
+export type MarkerKind = 'pin' | 'zone'
 
 /* ------------------------------ World Wiki ------------------------------ */
 
@@ -421,7 +447,7 @@ export interface CreatureRecord {
 }
 
 export type CreatureCreate = Pick<CreatureRecord, 'kind' | 'name'> &
-  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'overlay'>>
+  Partial<Pick<CreatureRecord, 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'overlay' | 'portraitPath'>>
 export type CreaturePatch = Partial<
   Pick<CreatureRecord, 'kind' | 'name' | 'source' | 'stats' | 'roleplay' | 'notes' | 'tags' | 'portraitPath' | 'overlay'>
 >

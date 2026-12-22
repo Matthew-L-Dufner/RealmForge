@@ -54,6 +54,7 @@ export function cellKey(grid: GridLike, x: number, y: number): string {
 }
 
 export interface ResourceHere {
+  /** The zone's series (its first version, or the world zone a campaign's version replaces), so finds count across versions. */
   zoneId: string
   zoneName: string
   resource: ZoneResource
@@ -71,7 +72,7 @@ export function resourcesAt(zones: readonly ZoneRecord[], x: number, y: number, 
   const out: ResourceHere[] = []
   for (const z of zones) {
     if (!z.resources?.length || !pointInPolygon({ x, y }, z.points)) continue
-    for (const resource of z.resources) out.push({ zoneId: z.id, zoneName: z.name, resource, tier: tierOf(rules, resource.tier) })
+    for (const resource of z.resources) out.push({ zoneId: z.baseId ?? z.id, zoneName: z.name, resource, tier: tierOf(rules, resource.tier) })
   }
   return out
 }

@@ -54,6 +54,7 @@ import type {
   MapRecord,
   PinCreate,
   PinPatch,
+  MarkerKind,
   PinRecord,
   ZoneCreate,
   ZonePatch,
@@ -95,7 +96,20 @@ import type {
 } from '../../shared/domain'
 import { ATTITUDES, emptyCoins, emptyRoleplay, KNOWLEDGE_KINDS, LORE_CONTEXTS, OPERATION_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
 import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
-import { campaignCalendar, cleanDayOffset, normalizeCalendar, sameCalendar, withoutDayOffset, type CalendarConfig } from '../../shared/calendar'
+import { campaignCalendar, cleanDayOffset, minutesToDate, normalizeCalendar, sameCalendar, withoutDayOffset, type CalendarConfig } from '../../shared/calendar'
+import {
+  compareMarkerDates,
+  markersAt,
+  normalizeMarkerDate,
+  routineZones,
+  seriesOf,
+  seriesVersions,
+  splitWindow,
+  windowOf,
+  type EraSpan,
+  type MarkerDate,
+  type MarkerPoint
+} from '../../shared/markerVersions'
 import { addDelta, cpToCoins, isValidPurse, payFromPurse, restockDue, stockLeft } from '../../shared/economy'
 import { extractLinks, type EntityKind, type EntityRef, type RichDoc } from '../../shared/richtext'
 import { normalizeSpellcasting, spellRulesFor, withAutoSlots } from '../../shared/spellcasting'
@@ -413,38 +427,93 @@ export function deleteMap(db: WorldDb, id: string): MapRecord | undefined {
 
 /* -------------------------------- pins ------------------------------- */
 
-/** World pins plus the given campaign's own pins (campaign-only pins of other campaigns are hidden). */
-export function listPins(db: WorldDb, mapId: string, campaignId: string | null): PinRecord[] {
-  const scope = campaignId
-    ? or(isNull(mapPins.campaignId), eq(mapPins.campaignId, campaignId))
-    : isNull(mapPins.campaignId)
+/*
+ * Phase 23: pins and zones over time. World rows may have dated versions (a series: `baseId` names
+ * the first) and campaign versions (a campaign row with `baseId` = the world series). Every read
+ * that shows markers filters the rows with `markersAt` for the day the campaign is on (or the day
+ * the World pages show).
+ */
+
+/** The World History eras, for marker windows. */
+export function eraSpans(db: WorldDb): EraSpan[] {
+  return db
+    .select({ id: worldEvents.id, title: worldEvents.title, year: worldEvents.year, endYear: worldEvents.endYear })
+    .from(worldEvents)
+    .where(eq(worldEvents.kind, 'era'))
+    .all()
+}
+
+/** The day the campaign's clock shows (its calendar's start before the clock is set), at `minutes` if given. */
+export function campaignDay(db: WorldDb, campaignId: string, minutes?: number | null): MarkerPoint | null {
+  const c = getCampaign(db, campaignId)
+  if (!c) return null
+  const d = minutesToDate(c.calendar, minutes ?? c.gameTime ?? c.calendar.start)
+  return { year: d.year, monthIndex: d.monthIndex, day: d.day }
+}
+
+/** The day markers are read for: the open campaign's, else the day the World pages chose (null = the first versions). */
+export function markerDay(db: WorldDb, campaignId: string | null, at?: MarkerDate | null): MarkerPoint | null {
+  if (campaignId) return campaignDay(db, campaignId)
+  const d = normalizeMarkerDate(at)
+  return d ? { year: d.year, monthIndex: d.month ?? 0, day: d.day ?? 1 } : null
+}
+
+const pinScope = (campaignId: string | null) =>
+  campaignId ? or(isNull(mapPins.campaignId), eq(mapPins.campaignId, campaignId)) : isNull(mapPins.campaignId)
+
+/** Every pin row on a map the campaign can have (all world versions plus its own rows), unfiltered. */
+export function pinRows(db: WorldDb, mapId: string, campaignId: string | null): PinRecord[] {
   return db
     .select()
     .from(mapPins)
-    .where(and(eq(mapPins.mapId, mapId), scope))
+    .where(and(eq(mapPins.mapId, mapId), pinScope(campaignId)))
     .orderBy(asc(mapPins.createdAt))
     .all()
+    .map(toPin)
+}
+
+/** The pins shown on a map: world pins plus the campaign's own, the versions in effect on `day`. */
+export function listPins(db: WorldDb, mapId: string, campaignId: string | null, day: MarkerPoint | null = null): PinRecord[] {
+  return markersAt(pinRows(db, mapId, campaignId), campaignId, day, eraSpans(db))
+}
+
+/** Every pin the campaign could see, on every map, filtered for `day` (series can't be judged one row at a time). */
+function shownPins(db: WorldDb, campaignId: string | null, day: MarkerPoint | null): PinRecord[] {
+  const rows = db.select().from(mapPins).where(pinScope(campaignId)).orderBy(asc(mapPins.createdAt)).all().map(toPin)
+  return markersAt(rows, campaignId, day, eraSpans(db))
 }
 
 /** Pins (world ones plus the campaign's) that open the given map: the ways into it from other maps. */
-export function listPinsLinkingTo(db: WorldDb, mapId: string, campaignId: string | null): PinRecord[] {
-  const scope = campaignId
-    ? or(isNull(mapPins.campaignId), eq(mapPins.campaignId, campaignId))
-    : isNull(mapPins.campaignId)
-  return db
-    .select()
-    .from(mapPins)
-    .where(and(eq(mapPins.linkedMapId, mapId), scope))
-    .orderBy(asc(mapPins.createdAt))
-    .all()
+export function listPinsLinkingTo(db: WorldDb, mapId: string, campaignId: string | null, day: MarkerPoint | null = null): PinRecord[] {
+  return shownPins(db, campaignId, day).filter((p) => p.linkedMapId === mapId)
 }
 
+const toPin = (row: typeof mapPins.$inferSelect): PinRecord => ({
+  ...row,
+  validFrom: normalizeMarkerDate(row.validFrom),
+  validUntil: normalizeMarkerDate(row.validUntil)
+})
+
 export function getPin(db: WorldDb, id: string): PinRecord | undefined {
-  return db.select().from(mapPins).where(eq(mapPins.id, id)).get()
+  const row = db.select().from(mapPins).where(eq(mapPins.id, id)).get()
+  return row && toPin(row)
+}
+
+/** A world row's window, cleaned: an era must be one of this world's. */
+function cleanWindow(
+  db: WorldDb,
+  w: { validFrom?: unknown; validUntil?: unknown; eraId?: string | null }
+): Partial<Pick<PinRecord, 'validFrom' | 'validUntil' | 'eraId'>> {
+  const out: Partial<Pick<PinRecord, 'validFrom' | 'validUntil' | 'eraId'>> = {}
+  if (w.validFrom !== undefined) out.validFrom = normalizeMarkerDate(w.validFrom)
+  if (w.validUntil !== undefined) out.validUntil = normalizeMarkerDate(w.validUntil)
+  if (w.eraId !== undefined) out.eraId = w.eraId ? cleanEraId(db, w.eraId) : null
+  return out
 }
 
 export function createPin(db: WorldDb, input: PinCreate): PinRecord {
   const now = Date.now()
+  const campaignId = input.campaignId ?? null
   const row = {
     id: randomUUID(),
     mapId: input.mapId,
@@ -456,9 +525,16 @@ export function createPin(db: WorldDb, input: PinCreate): PinRecord {
     playerVisible: input.playerVisible ?? false,
     linkedMapId: input.linkedMapId ?? null,
     layer: readMapLayer(input.layer),
-    campaignId: input.campaignId ?? null,
+    campaignId,
     entityKind: input.entityKind ?? null,
     entityId: input.entityId ?? null,
+    baseId: null,
+    validFrom: null,
+    validUntil: null,
+    eraId: null,
+    removed: false,
+    // Campaign rows follow the campaign's own history: only world rows have dates.
+    ...(campaignId ? {} : cleanWindow(db, input)),
     createdAt: now,
     updatedAt: now
   }
@@ -467,7 +543,9 @@ export function createPin(db: WorldDb, input: PinCreate): PinRecord {
 }
 
 export function updatePin(db: WorldDb, id: string, patch: PinPatch): PinRecord {
-  const set: PinPatch = 'layer' in patch ? { ...patch, layer: readMapLayer(patch.layer) } : patch
+  const { validFrom, validUntil, eraId, ...rest } = versionPatch(db, 'pin', id, patch)
+  const set: Partial<typeof mapPins.$inferInsert> = 'layer' in rest ? { ...rest, layer: readMapLayer(rest.layer) } : { ...rest }
+  Object.assign(set, cleanWindow(db, { validFrom, validUntil, eraId }))
   db.update(mapPins)
     .set({ ...set, updatedAt: Date.now() })
     .where(eq(mapPins.id, id))
@@ -478,25 +556,72 @@ export function updatePin(db: WorldDb, id: string, patch: PinPatch): PinRecord {
 }
 
 export function deletePin(db: WorldDb, id: string): void {
-  db.delete(mapPins).where(eq(mapPins.id, id)).run()
+  db.transaction((tx) => deleteMarkerRow(tx as unknown as WorldDb, 'pin', id))
+}
+
+/**
+ * Keeps a patch within the rules of versions: an item with versions (or a campaign's version of a world item)
+ * keeps its scope, and campaign rows never take dates (a world item that becomes a campaign's loses its dates).
+ */
+function versionPatch<P extends { campaignId?: string | null; validFrom?: unknown; validUntil?: unknown; eraId?: string | null }>(
+  db: WorldDb,
+  kind: MarkerKind,
+  id: string,
+  patch: P
+): P {
+  const row = getMarker(db, kind, id)
+  if (!row) return patch
+  const out = { ...patch }
+  const scope = 'campaignId' in patch ? (patch.campaignId ?? null) : row.campaignId
+  if (scope !== row.campaignId) {
+    const t = markerTable(kind)
+    const later = db.select({ id: t.id }).from(t).where(eq(t.baseId, row.id)).limit(1).get()
+    if (row.baseId || later) throw new Error(`This ${kind} has versions over time, so it stays ${row.campaignId ? "the campaign's" : "the world's"}.`)
+  }
+  if (scope !== null) {
+    if (out.validFrom !== undefined || row.validFrom) out.validFrom = null
+    if (out.validUntil !== undefined || row.validUntil) out.validUntil = null
+    if (out.eraId !== undefined || row.eraId) out.eraId = null
+  }
+  return out
 }
 
 /* ------------------------------- zones ------------------------------- */
 
-export function listZones(db: WorldDb, mapId: string, campaignId: string | null): ZoneRecord[] {
-  const scope = campaignId
-    ? or(isNull(mapZones.campaignId), eq(mapZones.campaignId, campaignId))
-    : isNull(mapZones.campaignId)
+const zoneScope = (campaignId: string | null) =>
+  campaignId ? or(isNull(mapZones.campaignId), eq(mapZones.campaignId, campaignId)) : isNull(mapZones.campaignId)
+
+const toZone = (row: typeof mapZones.$inferSelect): ZoneRecord => ({
+  ...row,
+  resources: row.resources ?? [],
+  validFrom: normalizeMarkerDate(row.validFrom),
+  validUntil: normalizeMarkerDate(row.validUntil)
+})
+
+/** Every zone row on a map the campaign can have (all world versions plus its own rows), unfiltered. */
+export function zoneRows(db: WorldDb, mapId: string, campaignId: string | null): ZoneRecord[] {
   return db
     .select()
     .from(mapZones)
-    .where(and(eq(mapZones.mapId, mapId), scope))
+    .where(and(eq(mapZones.mapId, mapId), zoneScope(campaignId)))
     .orderBy(asc(mapZones.createdAt))
     .all()
+    .map(toZone)
+}
+
+/** The zones shown on a map: world zones plus the campaign's own, the versions in effect on `day`. */
+export function listZones(db: WorldDb, mapId: string, campaignId: string | null, day: MarkerPoint | null = null): ZoneRecord[] {
+  return markersAt(zoneRows(db, mapId, campaignId), campaignId, day, eraSpans(db))
+}
+
+export function getZone(db: WorldDb, id: string): ZoneRecord | undefined {
+  const row = db.select().from(mapZones).where(eq(mapZones.id, id)).get()
+  return row && toZone(row)
 }
 
 export function createZone(db: WorldDb, input: ZoneCreate): ZoneRecord {
   const now = Date.now()
+  const campaignId = input.campaignId ?? null
   const row = {
     id: randomUUID(),
     mapId: input.mapId,
@@ -507,41 +632,197 @@ export function createZone(db: WorldDb, input: ZoneCreate): ZoneRecord {
     randomTableId: input.randomTableId ?? null,
     notes: input.notes ?? '',
     resources: normalizeZoneResources(input.resources),
-    campaignId: input.campaignId ?? null,
+    campaignId,
+    baseId: null,
+    validFrom: null,
+    validUntil: null,
+    eraId: null,
+    removed: false,
+    ...(campaignId ? {} : cleanWindow(db, input)),
     createdAt: now,
     updatedAt: now
   }
   db.insert(mapZones).values(row).run()
-  return db.select().from(mapZones).where(eq(mapZones.id, row.id)).get()!
+  return getZone(db, row.id)!
 }
 
 export function updateZone(db: WorldDb, id: string, patch: ZonePatch): ZoneRecord {
-  const clean = patch.resources === undefined ? patch : { ...patch, resources: normalizeZoneResources(patch.resources) }
+  const { validFrom, validUntil, eraId, ...rest } = versionPatch(db, 'zone', id, patch)
+  const set: Partial<typeof mapZones.$inferInsert> = rest.resources === undefined ? { ...rest } : { ...rest, resources: normalizeZoneResources(rest.resources) }
+  Object.assign(set, cleanWindow(db, { validFrom, validUntil, eraId }))
   db.update(mapZones)
-    .set({ ...clean, updatedAt: Date.now() })
+    .set({ ...set, updatedAt: Date.now() })
     .where(eq(mapZones.id, id))
     .run()
-  const row = db.select().from(mapZones).where(eq(mapZones.id, id)).get()
+  const row = getZone(db, id)
   if (!row) throw new Error(`Zone ${id} not found`)
   return row
 }
 
 export function deleteZone(db: WorldDb, id: string): void {
-  db.delete(mapZones).where(eq(mapZones.id, id)).run()
+  db.transaction((tx) => deleteMarkerRow(tx as unknown as WorldDb, 'zone', id))
 }
 
-/** Pins (visible in this campaign) that mark an entity, with their map names. */
-export function listPinsForEntity(db: WorldDb, ref: EntityRef, campaignId: string | null): PinLocation[] {
-  const scope = campaignId
-    ? or(isNull(mapPins.campaignId), eq(mapPins.campaignId, campaignId))
-    : isNull(mapPins.campaignId)
-  return db
-    .select({ pin: mapPins, mapName: maps.name })
-    .from(mapPins)
-    .innerJoin(maps, eq(maps.id, mapPins.mapId))
-    .where(and(eq(mapPins.entityKind, ref.kind), eq(mapPins.entityId, ref.id), scope))
-    .orderBy(asc(maps.name), asc(mapPins.title))
-    .all()
+/* --------------------------- markers over time --------------------------- */
+
+type MarkerRow = PinRecord | ZoneRecord
+const markerTable = (kind: MarkerKind) => (kind === 'pin' ? mapPins : mapZones)
+
+export function getMarker(db: WorldDb, kind: MarkerKind, id: string): MarkerRow | undefined {
+  return kind === 'pin' ? getPin(db, id) : getZone(db, id)
+}
+
+/** Every row of a series (world versions and every campaign's versions of it). */
+function seriesRows(db: WorldDb, kind: MarkerKind, key: string): MarkerRow[] {
+  const t = markerTable(kind)
+  const rows = db.select().from(t).where(or(eq(t.id, key), eq(t.baseId, key))).all() as (typeof mapPins.$inferSelect | typeof mapZones.$inferSelect)[]
+  return rows.map((r) => (kind === 'pin' ? toPin(r as typeof mapPins.$inferSelect) : toZone(r as typeof mapZones.$inferSelect)))
+}
+
+/** Every row on a map the campaign can have, unfiltered: the drawers and *Map over time* list versions from it. */
+export function markerRows(db: WorldDb, kind: MarkerKind, mapId: string, campaignId: string | null): MarkerRow[] {
+  return kind === 'pin' ? pinRows(db, mapId, campaignId) : zoneRows(db, mapId, campaignId)
+}
+
+/** The fields copied into a new version (everything but identity, scope and window). */
+function copyFields(row: MarkerRow): Record<string, unknown> {
+  const { id: _id, campaignId: _c, baseId: _b, validFrom: _f, validUntil: _u, eraId: _e, removed: _r, createdAt: _ca, updatedAt: _ua, ...rest } = row
+  return rest
+}
+
+/**
+ * *Add a later version*: the world version ends at `at` and a copy of it starts there (in the same
+ * series). Refused when the date isn't inside the version's window.
+ */
+export function addMarkerVersion(db: WorldDb, kind: MarkerKind, id: string, at: MarkerDate): { before: MarkerRow; after: MarkerRow } {
+  const row = getMarker(db, kind, id)
+  if (!row) throw new Error('That pin or zone no longer exists.')
+  if (row.campaignId !== null) throw new Error("Only the world's pins and zones have versions over time.")
+  const date = normalizeMarkerDate(at)
+  if (!date) throw new Error('Choose the date the new version starts.')
+  const split = splitWindow(row, date, eraSpans(db))
+  if (!split) throw new Error("That date isn't inside this version's time: choose a date after it starts and before it ends.")
+  const t = markerTable(kind)
+  const now = Date.now()
+  const newId = randomUUID()
+  db.transaction((tx) => {
+    tx.update(t).set({ ...split.before, updatedAt: now }).where(eq(t.id, id)).run()
+    tx.insert(t)
+      .values({ ...copyFields(row), id: newId, campaignId: null, baseId: seriesOf(row), removed: false, ...split.after, createdAt: now, updatedAt: now } as never)
+      .run()
+  })
+  return { before: getMarker(db, kind, id)!, after: getMarker(db, kind, newId)! }
+}
+
+/**
+ * A later version that starts after the item was gone for a while (imports: `"removed": true`, then a version
+ * from a later date): a copy of `id` from `from`, open-ended, in the same series.
+ */
+export function appendMarkerVersion(db: WorldDb, kind: MarkerKind, id: string, from: MarkerDate): MarkerRow {
+  const row = getMarker(db, kind, id)
+  if (!row) throw new Error('That pin or zone no longer exists.')
+  if (row.campaignId !== null) throw new Error("Only the world's pins and zones have versions over time.")
+  const date = normalizeMarkerDate(from)
+  if (!date) throw new Error('Choose the date the new version starts.')
+  const now = Date.now()
+  const newId = randomUUID()
+  db.insert(markerTable(kind))
+    .values({ ...copyFields(row), id: newId, campaignId: null, baseId: seriesOf(row), removed: false, validFrom: date, validUntil: null, eraId: null, createdAt: now, updatedAt: now } as never)
+    .run()
+  return getMarker(db, kind, newId)!
+}
+
+/**
+ * *Change for this campaign* (`removed` false) or *Remove from this campaign* (true): the campaign's
+ * own version of a world series, a copy of the version it sees now. An existing campaign version is
+ * reused (a removal of a copy keeps its edits until *Back to the world version*).
+ */
+export function campaignMarkerVersion(db: WorldDb, kind: MarkerKind, id: string, campaignId: string, removed: boolean): MarkerRow {
+  const row = getMarker(db, kind, id)
+  if (!row) throw new Error('That pin or zone no longer exists.')
+  const t = markerTable(kind)
+  // Already the campaign's own version: change it in place.
+  if (row.campaignId === campaignId && row.baseId) {
+    db.update(t).set({ removed, updatedAt: Date.now() }).where(eq(t.id, id)).run()
+    return getMarker(db, kind, id)!
+  }
+  if (row.campaignId !== null) throw new Error('This pin or zone belongs to the campaign already.')
+  const key = seriesOf(row)
+  const existing = seriesRows(db, kind, key).find((r) => r.campaignId === campaignId)
+  if (existing) {
+    db.update(t).set({ removed, updatedAt: Date.now() }).where(eq(t.id, existing.id)).run()
+    return getMarker(db, kind, existing.id)!
+  }
+  const now = Date.now()
+  const newId = randomUUID()
+  db.insert(t)
+    .values({ ...copyFields(row), id: newId, campaignId, baseId: key, validFrom: null, validUntil: null, eraId: null, removed, createdAt: now, updatedAt: now } as never)
+    .run()
+  return getMarker(db, kind, newId)!
+}
+
+/** *Back to the world version*: drops the campaign's own version of a world series. */
+export function backToWorldVersion(db: WorldDb, kind: MarkerKind, id: string): void {
+  const row = getMarker(db, kind, id)
+  if (!row) return
+  if (row.campaignId === null || !row.baseId) throw new Error("This isn't a campaign's version of a world pin or zone.")
+  const t = markerTable(kind)
+  db.delete(t).where(eq(t.id, id)).run()
+}
+
+/**
+ * Deletes one row and keeps its series whole: deleting a world version closes the gap (the version
+ * before it lasts until this one ended); deleting the first version makes the next one first, and
+ * campaign versions follow it. A world item with no other version takes its campaign copies' links
+ * away (they stay as the campaigns' own items) and its removals with it.
+ */
+function deleteMarkerRow(db: WorldDb, kind: MarkerKind, id: string): void {
+  const row = getMarker(db, kind, id)
+  const t = markerTable(kind)
+  if (!row) return
+  db.delete(t).where(eq(t.id, id)).run()
+  if (row.campaignId !== null) return
+  const key = seriesOf(row)
+  const eras = eraSpans(db)
+  const rest = seriesRows(db, kind, key)
+  const versions = seriesVersions(rest, key, eras)
+  const campaignRows = rest.filter((r) => r.campaignId !== null)
+  if (versions.length === 0) {
+    for (const c of campaignRows) {
+      if (c.removed) db.delete(t).where(eq(t.id, c.id)).run()
+      else db.update(t).set({ baseId: null }).where(eq(t.id, c.id)).run()
+    }
+    return
+  }
+  // The version that ended where this one started now runs on to this one's end.
+  const w = windowOf(row, eras)
+  if (w.from) {
+    const prev = versions.find((v) => {
+      const u = windowOf(v, eras).until
+      return u !== null && compareMarkerDates(u, w.from!) === 0
+    })
+    if (prev) db.update(t).set({ validFrom: windowOf(prev, eras).from, validUntil: w.until, eraId: null }).where(eq(t.id, prev.id)).run()
+  }
+  if (key === id) {
+    const first = versions[0]!
+    db.update(t).set({ baseId: null }).where(eq(t.id, first.id)).run()
+    for (const r of rest) if (r.id !== first.id) db.update(t).set({ baseId: first.id }).where(eq(t.id, r.id)).run()
+  }
+}
+
+/** An era stops dating pins and zones (deleted, or no longer an era): they keep its years as their own dates. */
+function freezeEraWindows(db: WorldDb, era: Pick<HistoryEventRecord, 'id' | 'title' | 'year' | 'endYear'>): void {
+  const w = windowOf({ validFrom: null, validUntil: null, eraId: era.id }, [{ id: era.id, title: era.title, year: era.year, endYear: era.endYear }])
+  for (const t of [mapPins, mapZones]) db.update(t).set({ validFrom: w.from, validUntil: w.until, eraId: null }).where(eq(t.eraId, era.id)).run()
+}
+
+/** Pins (visible in this campaign on `day`) that mark an entity, with their map names. */
+export function listPinsForEntity(db: WorldDb, ref: EntityRef, campaignId: string | null, day: MarkerPoint | null = null): PinLocation[] {
+  const names = new Map(db.select({ id: maps.id, name: maps.name }).from(maps).all().map((m) => [m.id, m.name]))
+  return shownPins(db, campaignId, day)
+    .filter((p) => p.entityKind === ref.kind && p.entityId === ref.id && names.has(p.mapId))
+    .map((pin) => ({ pin, mapName: names.get(pin.mapId)! }))
+    .sort((a, b) => a.mapName.localeCompare(b.mapName) || a.pin.title.localeCompare(b.pin.title))
 }
 
 /* -------------------------------- links -------------------------------- */
@@ -748,6 +1029,7 @@ export function updateHistoryEvent(db: WorldDb, id: string, patch: HistoryEventP
     // An era that becomes an event or a holiday no longer dates the events placed in it.
     if (current.kind === 'era' && dates.kind !== 'era') {
       tx.update(worldEvents).set({ eraId: null, precision: 'year' }).where(eq(worldEvents.eraId, id)).run()
+      freezeEraWindows(tx as unknown as WorldDb, current)
     }
   })
   if (patch.content !== undefined) syncLinks(db, { kind: 'history', id }, null, extractLinks(patch.content))
@@ -756,7 +1038,9 @@ export function updateHistoryEvent(db: WorldDb, id: string, patch: HistoryEventP
 
 /** Deletes an entry; events dated only to a deleted era lose their date. */
 export function deleteHistoryEvent(db: WorldDb, id: string): void {
+  const current = getHistoryEvent(db, id)
   db.transaction((tx) => {
+    if (current?.kind === 'era') freezeEraWindows(tx as unknown as WorldDb, current)
     tx.update(worldEvents).set({ eraId: null }).where(eq(worldEvents.eraId, id)).run()
     tx.delete(worldEvents).where(eq(worldEvents.id, id)).run()
     forgetEntity(tx as unknown as WorldDb, 'history', id)
@@ -788,7 +1072,7 @@ export function createCreature(db: WorldDb, input: CreatureCreate): CreatureReco
     roleplay: { ...emptyRoleplay(), ...input.roleplay },
     notes: input.notes ?? null,
     tags: input.tags ?? [],
-    portraitPath: null,
+    portraitPath: input.portraitPath ?? null,
     overlay: normalizeOverlayState(input.overlay),
     createdAt: now,
     updatedAt: now
@@ -2125,17 +2409,14 @@ export function tickTrackers(db: WorldDb, campaignId: string, from: number, to: 
           .all()
           .map((s) => [s.mapId, s])
       )
-      const zoneRows = tx
+      const allZones = tx
         .select()
         .from(mapZones)
         .where(or(isNull(mapZones.campaignId), eq(mapZones.campaignId, campaignId)))
         .all()
-      const zonesByMap = new Map<string, Record<string, number[]>>()
-      for (const z of zoneRows) {
-        const rec = zonesByMap.get(z.mapId) ?? {}
-        rec[z.id] = z.points
-        zonesByMap.set(z.mapId, rec)
-      }
+        .map(toZone)
+      // Routines follow the version of a zone in effect where the clock ends up.
+      const zonesByMap = routineZones(allZones, campaignId, campaignDay(tx as unknown as WorldDb, campaignId, to), eraSpans(tx as unknown as WorldDb))
       const bloodied = bloodiedCreatureIds(tx, campaignId)
       const now = Date.now()
       for (const t of list) {

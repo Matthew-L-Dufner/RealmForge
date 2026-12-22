@@ -12,7 +12,7 @@
  * rules note) become homebrew library pages, their fields from front matter and those lines. History notes
  * (`History/`, `Timeline/`, `type: era`…) become World History entries: one per dated note, or one per dated line.
  */
-import { emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
+import { bundleImageFile, emptyBundle, normalizeBundle, reactionsInMarkdown, type ImportBundle } from '@shared/importBundle'
 import { markdownToDocBlocks } from '@shared/docText'
 import { analyzeDocument } from './docAnalyzer'
 import { recognizeHomebrew } from './homebrewImport'
@@ -68,6 +68,41 @@ export function parseFrontMatter(text: string): { data: Record<string, string | 
 
 const list = (v: string | string[] | undefined): string[] =>
   (Array.isArray(v) ? v : v ? v.split(/[,\s]+/) : []).map((t) => t.trim().replace(/^#/, '')).filter(Boolean)
+
+const PICTURE_FILE = /\.(png|jpe?g|webp|gif)$/i
+
+/**
+ * The image a note shows for its NPC: front matter `portrait` / `image` / `picture` / `token` /
+ * `cover` (a file name, a path or `[[Mira.png]]`), else the first image the note embeds
+ * (`![[Mira.png]]`, `![](art/Mira.png)`). A path inside the folder, or the file's name when the
+ * path leaves it; null when there is none (web images don't count).
+ */
+export function notePicture(data: Record<string, string | string[]>, body: string): string | null {
+  const clean = (v: string) => {
+    let t = v.trim().replace(/^!?\[+/, '').replace(/\]+$/, '').split('|')[0]!.split('#')[0]!.trim()
+    try {
+      t = decodeURIComponent(t)
+    } catch {
+      // keep it as written
+    }
+    return t.replace(/\\/g, '/')
+  }
+  const usable = (t: string) => {
+    if (!PICTURE_FILE.test(t) || /^[a-z][a-z0-9+.-]*:/i.test(t)) return null
+    return bundleImageFile(t) ?? bundleImageFile(t.split('/').pop() ?? '')
+  }
+  for (const k of ['portrait', 'image', 'picture', 'token', 'cover']) {
+    const v = data[k]
+    const first = Array.isArray(v) ? v[0] : v
+    const t = typeof first === 'string' && first.trim() ? usable(clean(first)) : null
+    if (t) return t
+  }
+  for (const m of body.matchAll(/!\[\[([^\]]+)\]\]|!\[[^\]]*\]\(\s*<?([^)>]+?)>?(?:\s+"[^"]*")?\s*\)/g)) {
+    const t = usable(clean(m[1] ?? m[2] ?? ''))
+    if (t) return t
+  }
+  return null
+}
 
 /** Obsidian markdown → the light markdown bundles use (links, quotes and lists kept). */
 export function obsidianToMarkdown(md: string): string {
@@ -259,13 +294,16 @@ export function notesToBundle(notes: NoteFile[], name: string): NotesResult {
       })
       const start = findStatBlockStarts(lines.filter((l) => l.text))[0]
       const parsed = start !== undefined ? parseStatBlock(lines.filter((l) => l.text).slice(start)) : null
+      const picture = notePicture(data, body)
       raw.creatures!.push({
         name: t,
         kind,
         stats: parsed?.stats ?? null,
         notes: content,
         tags,
-        roleplay: { role: String(data.role ?? data.occupation ?? ''), species: String(data.race ?? data.species ?? ''), status: String(data.status ?? '') }
+        roleplay: { role: String(data.role ?? data.occupation ?? ''), species: String(data.race ?? data.species ?? ''), status: String(data.status ?? '') },
+        // The folder import reads the file (`{ file }`) from the folder.
+        ...(picture ? { portrait: { file: picture } } : {})
       })
     } else if (kind === 'quest') {
       const stages = [...body.matchAll(/^\s*[-*]\s+\[[ xX]\]\s+(.+)$/gm)].map((m) => ({ text: obsidianToMarkdown(m[1]!), hidden: false }))

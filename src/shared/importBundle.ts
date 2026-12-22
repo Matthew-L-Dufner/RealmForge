@@ -43,6 +43,16 @@ export const BUNDLE_EXTENSION = '.rforge.json'
 /** Map images embedded in a bundle may be at most this large (decoded). */
 export const MAX_BUNDLE_IMAGE_BYTES = 40 * 1024 * 1024
 
+/**
+ * A portrait (NPCs, monsters, player characters) or a handout's image: a PNG/JPEG/WebP/GIF data
+ * URL, or an image file next to the bundle (`file`, a path inside its folder with `/`, read when
+ * the bundle is opened, so the review and the import only ever see data URLs).
+ */
+export type BundlePicture = { dataUrl: string } | { file: string }
+
+/** Data URLs a portrait or handout image may be. */
+export const PICTURE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,/i
+
 export interface BundleWikiPage {
   title: string
   type: WikiType
@@ -66,6 +76,13 @@ export interface BundleCreature {
   tags: string[]
   /** Species adjustment overlay (by the pack's id, with the NPC's total level). */
   overlay?: CharacterOverlayState | null
+  /** Portrait: an image file next to the bundle or a data URL. */
+  portrait?: BundlePicture | null
+  /**
+   * Only the portrait is imported, onto the world's NPC or monster of this name, if it has none
+   * yet (the import review sets this for entries the world already has).
+   */
+  portraitOnly?: boolean
 }
 
 export interface BundleQuest {
@@ -105,6 +122,68 @@ export interface BundlePin {
   campaignOnly: boolean | null
   /** Layer the marker shows at (world, region, local, place, site); null = at every zoom. */
   layer?: MapLayer | null
+  /** When it is on the map (Phase 23): dates in the world calendar, an era, later versions. */
+  from?: BundleMarkerDate | null
+  until?: BundleMarkerDate | null
+  era?: string | null
+  versions?: BundlePinVersion[]
+}
+
+/**
+ * A date of a bundle pin or zone, read in the world calendar when imported: a year, then optionally a month
+ * (its name, or its number from 1; '' = the whole year) and a day.
+ */
+export interface BundleMarkerDate {
+  year: number
+  month: string
+  day: number | null
+}
+
+/** A later version of a pin: from a date, the fields that change (or `removed`: the pin is gone from then). */
+export type BundlePinVersion = { from: BundleMarkerDate; removed: boolean } & Partial<
+  Pick<BundlePin, 'x' | 'y' | 'title' | 'category' | 'description' | 'playerVisible' | 'link' | 'layer'>
+>
+export type BundleZoneVersion = { from: BundleMarkerDate; removed: boolean } & Partial<
+  Pick<BundleZone, 'name' | 'points' | 'color' | 'notes' | 'playerVisible' | 'table' | 'resources'>
+>
+
+/** Most later versions a bundle pin or zone may have. */
+export const MAX_BUNDLE_VERSIONS = 50
+
+/**
+ * Reads a bundle date: a year (number or text, "1352", "1352 DR"), "Highsun 1352", "3 Highsun 1352",
+ * "Highsun 3, 1352", "1352-03" / "1352-03-07", or `{ year, month, day }` with a month name or number from 1.
+ */
+export function readBundleMarkerDate(v: unknown): BundleMarkerDate | null {
+  const year = (y: unknown) => {
+    const n = typeof y === 'number' ? y : typeof y === 'string' && /^-?\d{1,7}$/.test(y.trim()) ? Number(y.trim()) : NaN
+    return Number.isInteger(n) && Math.abs(n) <= 1_000_000 ? n : null
+  }
+  const dayOf = (d: unknown) => {
+    const n = typeof d === 'number' ? d : typeof d === 'string' && /^\d{1,4}$/.test(d.trim()) ? Number(d.trim()) : NaN
+    return Number.isInteger(n) && n >= 1 && n <= 1000 ? n : null
+  }
+  if (typeof v === 'number') {
+    const y = year(v)
+    return y === null ? null : { year: y, month: '', day: null }
+  }
+  if (isObj(v)) {
+    const y = year(v.year)
+    if (y === null) return null
+    const m = typeof v.month === 'number' ? (Number.isInteger(v.month) && v.month >= 1 && v.month <= 100 ? String(v.month) : '') : str(v.month, 60)
+    return { year: y, month: m, day: m ? dayOf(v.day) : null }
+  }
+  if (typeof v !== 'string') return null
+  // A year suffix ("DR", "AD", "C.E.") after the year is dropped.
+  const t = v.trim().replace(/\s+/g, ' ').replace(/(-?\d)\s*[A-Za-z][A-Za-z.]{0,4}$/, '$1').slice(0, 80)
+  if (!t) return null
+  let m: RegExpMatchArray | null
+  if ((m = t.match(/^(-?\d{1,7})$/))) return { year: Number(m[1]), month: '', day: null }
+  if ((m = t.match(/^(-?\d{1,7})-(\d{1,2})(?:-(\d{1,4}))?$/))) return { year: Number(m[1]), month: String(Number(m[2])), day: m[3] ? dayOf(m[3]) : null }
+  if ((m = t.match(/^(\d{1,4})(?:st|nd|rd|th)?(?: of)? ([^\d,]+?),? (-?\d{1,7})$/i))) return { year: Number(m[3]), month: m[2]!.trim(), day: dayOf(m[1]) }
+  if ((m = t.match(/^([^\d,]+?) (\d{1,4})(?:st|nd|rd|th)?, (-?\d{1,7})$/i))) return { year: Number(m[3]), month: m[1]!.trim(), day: dayOf(m[2]) }
+  if ((m = t.match(/^([^\d,]+?),? (-?\d{1,7})$/))) return { year: Number(m[2]), month: m[1]!.trim(), day: null }
+  return null
 }
 
 export interface BundleZone {
@@ -116,9 +195,14 @@ export interface BundleZone {
   playerVisible: boolean
   /** Name of the random table rolled in this zone. */
   table: string | null
+  /** Default false: a world zone (Phase 23); true keeps it to the campaign being played. */
   campaignOnly: boolean
   /** Gathering resources found in the zone (profession, tier of the gathering house rule). */
   resources: ZoneResource[]
+  from?: BundleMarkerDate | null
+  until?: BundleMarkerDate | null
+  era?: string | null
+  versions?: BundleZoneVersion[]
 }
 
 /** A bundle map's image. `file` is a path inside the bundle's folder (or the imported folder), with `/`. */
@@ -139,6 +223,45 @@ export function bundleImageFile(ref: string): string | null {
   const parts = t.split('/')
   if (parts.some((p) => !p || p === '.' || p === '..' || p.startsWith('.'))) return null
   return parts.join('/')
+}
+
+/** Why an image file reference was refused (for a warning that starts with the entry's label). */
+function fileRefProblem(ref: string): string {
+  const shown = ref.trim().slice(0, 80)
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(ref.trim())
+    ? `"${shown}" is a web address; RealmForge works offline, so save the image next to the bundle and give its file name.`
+    : `"${shown}" must be a file name or a path inside the bundle's folder (no drive letters or "..").`
+}
+
+/**
+ * Reads a portrait or handout image from the first value given: a data URL or a file reference,
+ * as a string or an object with `dataUrl` or `file` / `path` / `src`. Warns about what it can't use.
+ */
+function readPicture(label: string, warnings: string[], ...values: unknown[]): BundlePicture | null {
+  for (const v of values) {
+    const o = isObj(v) ? v : null
+    const text = typeof v === 'string' ? v.trim() : ''
+    const textOf = (...vs: unknown[]) => vs.find((x): x is string => typeof x === 'string' && x.trim() !== '')?.trim() ?? ''
+    const dataUrl = textOf(o?.dataUrl, /^data:/i.test(text) ? text : '')
+    if (dataUrl) {
+      if (PICTURE_DATA_URL.test(dataUrl)) return { dataUrl }
+      warnings.push(`${label}: its image must be a PNG, JPEG, WebP or GIF data URL or an image file next to the bundle.`)
+      return null
+    }
+    const ref = textOf(o?.file, o?.path, o?.src, o?.imageFile, text)
+    if (!ref) continue
+    const file = bundleImageFile(ref)
+    if (file) return { file }
+    warnings.push(`${label}: ${fileRefProblem(ref)}`)
+    return null
+  }
+  return null
+}
+
+/** A bundle NPC's or character's portrait fields (only those given). */
+function portraitFields(c: Obj, label: string, warnings: string[]): { portrait?: BundlePicture; portraitOnly?: boolean } {
+  const portrait = readPicture(label, warnings, c.portrait, c.portraitFile, c.picture, c.image, c.img)
+  return { ...(portrait ? { portrait } : {}), ...(portrait && c.portraitOnly === true ? { portraitOnly: true } : {}) }
 }
 
 export interface BundleMap {
@@ -192,6 +315,10 @@ export interface BundleCharacter {
   overlay?: CharacterOverlayState | null
   /** Professions with their XP, gear and breakthroughs (the professions house rule). */
   professions?: CharacterProfession[]
+  /** Portrait: an image file next to the bundle or a data URL. */
+  portrait?: BundlePicture | null
+  /** Only the portrait is imported, onto the open campaign's character of this name, if it has none yet. */
+  portraitOnly?: boolean
 }
 
 /** A spell on a bundle character: `"Fireball"` or `{ "name": "Shield", "prepared": true }`. */
@@ -260,8 +387,8 @@ export interface BundleHandout {
   text: string
   /** DM-only notes. */
   notes: string
-  /** PNG/JPEG/WebP/GIF data URL (image handouts). */
-  image: { dataUrl: string } | null
+  /** Image handouts: an image file next to the bundle or a PNG/JPEG/WebP/GIF data URL. */
+  image: BundlePicture | null
   /** true = only the open campaign has it; false = shared by the world. */
   campaignOnly: boolean
 }
@@ -348,6 +475,8 @@ export interface BundleApplyResult {
   counts: {
     wiki: number
     creatures: number
+    /** Portraits given to NPCs, monsters and characters already in the world or campaign. */
+    portraits: number
     quests: number
     tables: number
     maps: number
@@ -595,6 +724,71 @@ export function yearOf(v: unknown): number | null {
   return m ? Number(m[2]) : null
 }
 
+/** A pin's or zone's dates, era and later versions (Phase 23); fields left out when the entry has none. */
+function markerTime<V extends { from: BundleMarkerDate }>(
+  o: Obj,
+  version: (v: Obj) => Omit<V, 'from'>,
+  warnings: string[],
+  label: string
+): { from?: BundleMarkerDate | null; until?: BundleMarkerDate | null; era?: string | null; versions?: V[] } {
+  const out: { from?: BundleMarkerDate | null; until?: BundleMarkerDate | null; era?: string | null; versions?: V[] } = {}
+  const date = (v: unknown, what: string) => {
+    if (v === undefined || v === null || v === '') return null
+    const d = readBundleMarkerDate(v)
+    if (!d) warnings.push(`${label}: "${String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 60)}" isn't a date ${what}; it was left out.`)
+    return d
+  }
+  const from = date(o.from ?? o.validFrom ?? o.since ?? o.start, 'it starts')
+  const until = date(o.until ?? o.validUntil ?? o.end ?? o.ends, 'it ends')
+  const era = nameOrNull(o.era ?? o.during)
+  if (from) out.from = from
+  if (until) out.until = until
+  if (era) out.era = era
+  const list = arr(o.versions ?? o.changes).filter(isObj)
+  const versions: V[] = []
+  for (const v of list.slice(0, MAX_BUNDLE_VERSIONS)) {
+    const at = date(v.from ?? v.validFrom ?? v.since ?? v.date ?? v.at, 'a version starts')
+    if (!at) {
+      if (v.from === undefined && v.validFrom === undefined && v.since === undefined && v.date === undefined && v.at === undefined)
+        warnings.push(`${label}: a version without "from" was left out.`)
+      continue
+    }
+    versions.push({ ...version(v), from: at } as V)
+  }
+  if (list.length > MAX_BUNDLE_VERSIONS) warnings.push(`${label}: only the first ${MAX_BUNDLE_VERSIONS} versions were kept.`)
+  if (versions.length) out.versions = versions
+  return out
+}
+
+/** Only the fields a version names: the rest stay as the version before had them. */
+function pinVersion(v: Obj): Omit<BundlePinVersion, 'from'> {
+  const out: Omit<BundlePinVersion, 'from'> = { removed: v.removed === true || v.gone === true }
+  if (v.x !== undefined && Number.isFinite(Number(v.x))) out.x = Number(v.x)
+  if (v.y !== undefined && Number.isFinite(Number(v.y))) out.y = Number(v.y)
+  if (v.title !== undefined || v.name !== undefined) out.title = str(v.title ?? v.name, 200)
+  if (v.category !== undefined) out.category = oneOf(v.category, PIN_CATEGORIES, 'location')
+  if (v.description !== undefined) out.description = str(v.description, 4000)
+  if (typeof v.playerVisible === 'boolean') out.playerVisible = v.playerVisible
+  if (v.link !== undefined) out.link = nameOrNull(v.link)
+  if (v.layer !== undefined || v.scale !== undefined || v.level !== undefined) out.layer = readMapLayer(v.layer ?? v.scale ?? v.level)
+  return out
+}
+
+function zoneVersion(v: Obj): Omit<BundleZoneVersion, 'from'> {
+  const out: Omit<BundleZoneVersion, 'from'> = { removed: v.removed === true || v.gone === true }
+  if (v.name !== undefined) out.name = str(v.name, 200)
+  if (v.points !== undefined) {
+    const p = points(v.points)
+    if (p.length >= 6) out.points = p
+  }
+  if (v.color !== undefined && HEX.test(str(v.color))) out.color = str(v.color).toLowerCase()
+  if (v.notes !== undefined) out.notes = str(v.notes, 4000)
+  if (typeof v.playerVisible === 'boolean') out.playerVisible = v.playerVisible
+  if (v.table !== undefined) out.table = nameOrNull(v.table)
+  if (v.resources !== undefined || v.gathering !== undefined) out.resources = normalizeZoneResources(v.resources ?? v.gathering)
+  return out
+}
+
 /** One World History entry from a bundle, or the reason it was skipped. */
 function historyEntry(h: unknown): BundleHistoryEntry | string {
   if (!isObj(h)) return 'Skipped a history entry that is not an object.'
@@ -693,14 +887,16 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       continue
     }
     const stats = normalizeStatBlock(c.stats ?? c.statBlock ?? c.statblock)
+    const kind = oneOf(c.kind, ['npc', 'monster'] as const, stats && !c.roleplay ? 'monster' : 'npc')
     bundle.creatures.push({
       name,
-      kind: oneOf(c.kind, ['npc', 'monster'] as const, stats && !c.roleplay ? 'monster' : 'npc'),
+      kind,
       roleplay: roleplay(c.roleplay),
       stats,
       notes: longText(c.notes ?? c.description),
       tags: strList(c.tags),
-      ...overlayField(c, true)
+      ...overlayField(c, true),
+      ...portraitFields(c, `${kind === 'npc' ? 'NPC' : 'Monster'} "${name}"`, warnings)
     })
   }
 
@@ -771,9 +967,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     else if (fileRef) {
       const file = bundleImageFile(fileRef)
       if (file) image = { file }
-      else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(fileRef.trim()))
-        warnings.push(`Map "${name}": "${fileRef.trim().slice(0, 80)}" is a web address; RealmForge works offline, so save the image next to the bundle and give its file name.`)
-      else warnings.push(`Map "${name}": "${fileRef.trim().slice(0, 80)}" must be a file name or a path inside the bundle's folder (no drive letters or "..").`)
+      else warnings.push(`Map "${name}": ${fileRefProblem(fileRef)}`)
     } else if (svg || dataUrl) warnings.push(`Map "${name}": its image must be SVG markup or a PNG, JPEG or WebP data URL.`)
     const g = isObj(m.grid) ? m.grid : null
     bundle.maps.push({
@@ -803,7 +997,8 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
           playerVisible: bool(p.playerVisible, false),
           link: nameOrNull(p.link),
           campaignOnly: typeof p.campaignOnly === 'boolean' ? p.campaignOnly : null,
-          layer: readMapLayer(p.layer ?? p.scale ?? p.level)
+          layer: readMapLayer(p.layer ?? p.scale ?? p.level),
+          ...markerTime(p, (v) => pinVersion(v), warnings, `Pin "${str(p.title ?? p.name, 80)}"`)
         }))
         .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
         .slice(0, 2000),
@@ -816,8 +1011,9 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
           notes: str(z.notes, 4000),
           playerVisible: bool(z.playerVisible, false),
           table: nameOrNull(z.table),
-          campaignOnly: bool(z.campaignOnly, true),
-          resources: normalizeZoneResources(z.resources ?? z.gathering)
+          campaignOnly: bool(z.campaignOnly, false),
+          resources: normalizeZoneResources(z.resources ?? z.gathering),
+          ...markerTime(z, (v) => zoneVersion(v), warnings, `Zone "${str(z.name, 80)}"`)
         }))
         .filter((z) => z.points.length >= 6)
         .slice(0, 500)
@@ -828,7 +1024,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
   for (const c of characterSources) {
     if (!isObj(c)) continue
     const ch = normalizeCharacter(c)
-    if (ch) bundle.characters.push(ch)
+    if (ch) bundle.characters.push({ ...ch, ...portraitFields(c, `Player character "${ch.name}"`, warnings) })
     else warnings.push('Skipped a player character without a name.')
   }
 
@@ -889,12 +1085,10 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
   for (const h of arr(raw.handouts)) {
     if (!isObj(h)) continue
     const title = str(h.title ?? h.name, 200)
-    const img = isObj(h.image) ? h.image : {}
-    const dataUrl = typeof img.dataUrl === 'string' ? img.dataUrl : typeof h.dataUrl === 'string' ? h.dataUrl : ''
-    const image = /^data:image\/(png|jpeg|webp|gif);base64,/i.test(dataUrl) ? { dataUrl } : null
+    const image = readPicture(`Handout "${title || 'untitled'}"`, warnings, h.image, h.imageFile, h.file, h.dataUrl, h.picture)
     const text = longText(h.text ?? h.content)
     if (!title || (!image && !text)) {
-      warnings.push(`Skipped handout "${title || 'untitled'}": it needs a title and text or an image (PNG/JPEG/WebP/GIF data URL).`)
+      warnings.push(`Skipped handout "${title || 'untitled'}": it needs a title and text or an image (an image file next to the bundle, or a PNG/JPEG/WebP/GIF data URL).`)
       continue
     }
     bundle.handouts.push({

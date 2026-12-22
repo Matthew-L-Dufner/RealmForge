@@ -25,6 +25,7 @@ import { LoreAlertCard, LoreInboxDrawer } from './components/lore/LoreInbox'
 import { LoreWatcher } from './components/lore/LoreWatcher'
 import { ArmorSync } from './components/rules/ArmorSync'
 import { HomebrewSync } from './components/homebrew/HomebrewSync'
+import { MarkerDateSync } from './components/map/MarkerDateSync'
 import { TooltipProvider } from './components/ui/tooltip'
 import { CombatPage } from './pages/CombatPage'
 import { CompendiumPage } from './pages/CompendiumPage'
@@ -147,6 +148,7 @@ function Shell() {
         </main>
       </div>
       <CommandPalette />
+      <MarkerDateSync />
       {inCampaign && (
         <>
           <PlayerViewSync />

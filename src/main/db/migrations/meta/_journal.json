@@ -141,6 +141,13 @@
       "when": 1797863855222,
       "tag": "0019_map_layers",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797948298125,
+      "tag": "0020_marker_versions",
+      "breakpoints": true
     }
   ]
 }

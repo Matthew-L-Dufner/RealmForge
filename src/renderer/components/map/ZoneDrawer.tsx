@@ -13,11 +13,14 @@ import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
+import { MarkerTimeSection } from './MarkerTime'
 import { ZoneResources } from './ZoneResources'
 
 /** Details of a polygon encounter zone: name, color, linked random table, notes. */
 export function ZoneDrawer({ zoneId }: { zoneId: string }) {
-  const zone = useMaps((s) => s.zones.find((z) => z.id === zoneId))
+  // A version not in effect on the day isn't on the map, but its drawer still opens (from its versions list).
+  const zone = useMaps((s) => s.zones.find((z) => z.id === zoneId) ?? s.zoneRows.find((z) => z.id === zoneId))
+  const inSeries = useMaps((s) => !!zone && (!!zone.baseId || s.zoneRows.some((z) => z.baseId === zone.id)))
   const updateZone = useMaps((s) => s.updateZone)
   const deleteZone = useMaps((s) => s.deleteZone)
   const tables = useTables((s) => s.items)
@@ -55,12 +58,17 @@ export function ZoneDrawer({ zoneId }: { zoneId: string }) {
                 Cancel
               </Button>
               <Button variant="destructive" size="sm" onClick={() => void deleteZone(zone.id)}>
-                Delete zone
+                {inSeries ? 'Delete this version' : 'Delete zone'}
               </Button>
             </>
           ) : (
-            <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(true)}>
-              <Trash2 /> Delete
+            <Button
+              variant="ghost"
+              size="sm"
+              title={inSeries ? 'Its neighbour’s dates close the gap; deleting the first version makes the next one first' : undefined}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 /> {inSeries ? 'Delete version' : 'Delete'}
             </Button>
           )}
         </div>
@@ -154,12 +162,14 @@ export function ZoneDrawer({ zoneId }: { zoneId: string }) {
           </div>
           <Switch
             checked={zone.campaignId === null}
-            disabled={!campaign}
-            title={campaign ? undefined : 'Open a campaign to keep a zone to it'}
+            disabled={!campaign || inSeries}
+            title={inSeries ? 'This zone has versions over time, so it keeps its scope' : campaign ? undefined : 'Open a campaign to keep a zone to it'}
             onCheckedChange={(shared) => set({ campaignId: shared ? null : (campaign?.id ?? null) })}
             aria-label="Shared with all campaigns"
           />
         </div>
+
+        <MarkerTimeSection kind="zone" row={zone} />
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="zone-notes">Notes</Label>

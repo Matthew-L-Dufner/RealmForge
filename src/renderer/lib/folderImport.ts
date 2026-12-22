@@ -82,8 +82,26 @@ export interface FolderPart {
   image?: boolean
 }
 
-/** Why an image a folder's bundle uses as a map image starts unticked. */
-export const USED_BY_BUNDLE = 'A bundle in this folder uses it as a map image: tick it to import the image on its own too.'
+/** Why an image a folder's bundle or note uses (as a map image, a portrait or a handout's image) starts unticked. */
+export const USED_BY_BUNDLE = 'Another file in this folder uses this image (as a map, a portrait or a handout): tick it to import the image on its own too.'
+
+/**
+ * The folder image a note or bundle names (`ref`: a path or a file name, any case): the same path,
+ * else a file of that name, preferring one whose path ends like the reference, then the shallowest.
+ */
+export function findFolderImage(ref: string, paths: string[]): string | null {
+  const want = ref.replace(/\\/g, '/').replace(/^(\.\/)+/, '').toLowerCase()
+  const exact = paths.find((p) => p.toLowerCase() === want)
+  if (exact) return exact
+  const name = baseName(want)
+  const matches = paths.filter((p) => baseName(p) === name)
+  matches.sort((a, b) => {
+    const ta = a.toLowerCase().endsWith(`/${want}`) ? 0 : 1
+    const tb = b.toLowerCase().endsWith(`/${want}`) ? 0 : 1
+    return ta - tb || a.split('/').length - b.split('/').length || a.localeCompare(b)
+  })
+  return matches[0] ?? null
+}
 
 /** Bundle entries that share one name space when imported (wiki pages, creatures, …). */
 function nameSpace(kind: ReviewKind): string {
@@ -95,8 +113,8 @@ function nameSpace(kind: ReviewKind): string {
 /**
  * Combines files' rows into one list with unique uids. A row whose kind and name repeat an earlier
  * row's is unticked (the first one found is kept) and names the file it repeats (`duplicateOf`).
- * Images a bundle of the folder reads as map images (`bundleImages`: their paths, any case) start
- * unticked and leave their name to the bundle's map.
+ * Images a bundle or note of the folder uses (`bundleImages`: their paths, any case: map images,
+ * portraits, handout images) start unticked and leave their name to the entry that uses them.
  */
 export function combineParts(parts: FolderPart[], bundleImages: Set<string> = new Set()): ReviewItem[] {
   const out: ReviewItem[] = []

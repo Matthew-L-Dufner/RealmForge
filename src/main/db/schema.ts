@@ -53,6 +53,7 @@ import type { Spellcasting } from '../../shared/spellcasting'
 import type { HouseRuleKind, HouseRuleParams } from '../../shared/houseRules'
 import type { PcSheet } from '../../shared/pcSheet'
 import type { ZoneResource } from '../../shared/professions'
+import type { MarkerDate } from '../../shared/markerVersions'
 import type { AbilityKey, StatBlock } from '../../shared/statblock'
 
 const timestamps = {
@@ -157,12 +158,22 @@ export const mapPins = sqliteTable(
     /** Polymorphic link to a wiki page / creature / quest (cleared when that entity is deleted). */
     entityKind: text('entity_kind').$type<EntityKind>(),
     entityId: text('entity_id'),
+    /** Phase 23: the first item of this one's series (a later dated version), or the world series a campaign row replaces. */
+    baseId: text('base_id'),
+    /** Phase 23: dates of the world calendar the item shows from / is gone from (null = no limit). */
+    validFrom: text('valid_from', { mode: 'json' }).$type<MarkerDate | null>(),
+    validUntil: text('valid_until', { mode: 'json' }).$type<MarkerDate | null>(),
+    /** Phase 23: a World History era the item lasts for (its dates are then ignored). */
+    eraId: text('era_id'),
+    /** Phase 23, campaign rows: the world series is gone in this campaign. */
+    removed: integer('removed', { mode: 'boolean' }).notNull().default(false),
     ...timestamps
   },
   (t) => [
     index('map_pins_map_idx').on(t.mapId),
     index('map_pins_campaign_idx').on(t.campaignId),
-    index('map_pins_entity_idx').on(t.entityKind, t.entityId)
+    index('map_pins_entity_idx').on(t.entityKind, t.entityId),
+    index('map_pins_base_idx').on(t.baseId)
   ]
 )
 
@@ -183,9 +194,18 @@ export const mapZones = sqliteTable(
     resources: text('resources', { mode: 'json' }).$type<ZoneResource[]>().notNull().default(sql`'[]'`),
     /** null = shared by every campaign in the world; otherwise visible only in that campaign. */
     campaignId: text('campaign_id').references(() => campaigns.id, { onDelete: 'cascade' }),
+    /** Phase 23: the first item of this one's series (a later dated version), or the world series a campaign row replaces. */
+    baseId: text('base_id'),
+    /** Phase 23: dates of the world calendar the item shows from / is gone from (null = no limit). */
+    validFrom: text('valid_from', { mode: 'json' }).$type<MarkerDate | null>(),
+    validUntil: text('valid_until', { mode: 'json' }).$type<MarkerDate | null>(),
+    /** Phase 23: a World History era the item lasts for (its dates are then ignored). */
+    eraId: text('era_id'),
+    /** Phase 23, campaign rows: the world series is gone in this campaign. */
+    removed: integer('removed', { mode: 'boolean' }).notNull().default(false),
     ...timestamps
   },
-  (t) => [index('map_zones_map_idx').on(t.mapId), index('map_zones_campaign_idx').on(t.campaignId)]
+  (t) => [index('map_zones_map_idx').on(t.mapId), index('map_zones_campaign_idx').on(t.campaignId), index('map_zones_base_idx').on(t.baseId)]
 )
 
 /* ---------------------------- World content ---------------------------- */

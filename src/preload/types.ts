@@ -8,6 +8,7 @@
  */
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
+import type { MarkerDate } from '../shared/markerVersions'
 import type {
   ActStatus,
   GameInvite,
@@ -233,17 +234,31 @@ export interface IpcContract {
   'maps:update': (id: string, patch: MapPatch) => MapRecord
   'maps:delete': (id: string) => void
 
-  'pins:list': (mapId: string) => PinRecord[]
+  /** The pins shown on a map: the versions in effect on the open campaign's day, or (no campaign) on `at`. */
+  'pins:list': (mapId: string, at?: MarkerDate | null) => PinRecord[]
+  /** Every pin row on a map the campaign can have (all world versions, its own versions), for listing versions. */
+  'pins:rows': (mapId: string) => PinRecord[]
   'pins:create': (input: PinCreate) => PinRecord
   'pins:update': (id: string, patch: PinPatch) => PinRecord
+  /** Deletes one row; a world version's neighbour closes the gap, the next version becomes the first. */
   'pins:delete': (id: string) => void
   /** Pins that open this map (its ways in from other maps). */
-  'pins:linkingTo': (mapId: string) => PinRecord[]
+  'pins:linkingTo': (mapId: string, at?: MarkerDate | null) => PinRecord[]
+  /** *Add a later version*: the world version ends at `at`, a copy starts there. */
+  'pins:addVersion': (id: string, at: MarkerDate) => { before: PinRecord; after: PinRecord }
+  /** The open campaign's own version of a world pin (`removed` = gone in this campaign). */
+  'pins:forCampaign': (id: string, removed: boolean) => PinRecord
+  /** Drops a campaign's own version of a world pin. */
+  'pins:backToWorld': (id: string) => void
 
-  'zones:list': (mapId: string) => ZoneRecord[]
+  'zones:list': (mapId: string, at?: MarkerDate | null) => ZoneRecord[]
+  'zones:rows': (mapId: string) => ZoneRecord[]
   'zones:create': (input: ZoneCreate) => ZoneRecord
   'zones:update': (id: string, patch: ZonePatch) => ZoneRecord
   'zones:delete': (id: string) => void
+  'zones:addVersion': (id: string, at: MarkerDate) => { before: ZoneRecord; after: ZoneRecord }
+  'zones:forCampaign': (id: string, removed: boolean) => ZoneRecord
+  'zones:backToWorld': (id: string) => void
 
   'playerView:open': () => void
   'playerView:close': () => void
@@ -469,7 +484,7 @@ export interface IpcContract {
   /** Entities whose rich text links to `ref` (world content + the active campaign's). */
   'links:backlinks': (ref: EntityRef) => Backlink[]
   /** Pins (visible in the active campaign) linked to `ref`. */
-  'pins:forEntity': (ref: EntityRef) => PinLocation[]
+  'pins:forEntity': (ref: EntityRef, at?: MarkerDate | null) => PinLocation[]
 
   /** Opens an image picker, copies the file into tokens/, and sets it as the portrait. */
   'portrait:choose': (kind: PortraitOwner, id: string) => string | null
@@ -600,17 +615,25 @@ export interface RealmForgeApi {
     delete(id: string): Promise<void>
   }
   pins: {
-    list(mapId: string): Promise<PinRecord[]>
+    list(mapId: string, at?: MarkerDate | null): Promise<PinRecord[]>
+    rows(mapId: string): Promise<PinRecord[]>
     create(input: PinCreate): Promise<PinRecord>
     update(id: string, patch: PinPatch): Promise<PinRecord>
     delete(id: string): Promise<void>
-    linkingTo(mapId: string): Promise<PinRecord[]>
+    linkingTo(mapId: string, at?: MarkerDate | null): Promise<PinRecord[]>
+    addVersion(id: string, at: MarkerDate): Promise<{ before: PinRecord; after: PinRecord }>
+    forCampaign(id: string, removed: boolean): Promise<PinRecord>
+    backToWorld(id: string): Promise<void>
   }
   zones: {
-    list(mapId: string): Promise<ZoneRecord[]>
+    list(mapId: string, at?: MarkerDate | null): Promise<ZoneRecord[]>
+    rows(mapId: string): Promise<ZoneRecord[]>
     create(input: ZoneCreate): Promise<ZoneRecord>
     update(id: string, patch: ZonePatch): Promise<ZoneRecord>
     delete(id: string): Promise<void>
+    addVersion(id: string, at: MarkerDate): Promise<{ before: ZoneRecord; after: ZoneRecord }>
+    forCampaign(id: string, removed: boolean): Promise<ZoneRecord>
+    backToWorld(id: string): Promise<void>
   }
   playerView: {
     open(): Promise<void>
@@ -763,7 +786,7 @@ export interface RealmForgeApi {
   }
   links: {
     backlinks(ref: EntityRef): Promise<Backlink[]>
-    pinsFor(ref: EntityRef): Promise<PinLocation[]>
+    pinsFor(ref: EntityRef, at?: MarkerDate | null): Promise<PinLocation[]>
   }
   portrait: {
     choose(kind: PortraitOwner, id: string): Promise<string | null>
