@@ -1,4 +1,4 @@
-import { X509Certificate } from 'node:crypto'
+import { X509Certificate, randomBytes } from 'node:crypto'
 import tls from 'node:tls'
 import {
   ASSET_MAX_BYTES,
@@ -9,11 +9,15 @@ import {
   formatAddress,
   isGameAssetPath,
   readHostMessage,
+  type ActStatus,
   type DeviceCredential,
   type GameAddress,
   type HostMessage,
   type JoinStatus,
-  type PlayerSheet
+  type PlayerAction,
+  type PlayerControlsView,
+  type PlayerSheet,
+  type SharedView
 } from '../../shared/gameProtocol'
 import type { PlayerFrame } from '../../shared/playerView'
 import { GAME_TLS_CURVES, MessageReader, encodeMessage } from './gameWire'
@@ -36,7 +40,9 @@ export interface GameClientOptions {
   /** The host paired this PC (keep the credential to come back without an invite). */
   onPaired(info: { game: string; character: { id: string; name: string }; device: DeviceCredential }): void
   onJoined?(info: { game: string; character: { id: string; name: string } }): void
-  onFrame(frame: PlayerFrame, you: PlayerSheet | null): void
+  onFrame(frame: PlayerFrame, you: PlayerSheet | null, controls: PlayerControlsView | null, shared: SharedView[]): void
+  /** The host's answer to one of this player's actions. */
+  onAck?(id: string, status: ActStatus, text: string): void
   timing?: Partial<ClientTiming>
 }
 
@@ -99,6 +105,14 @@ export class GameClient {
     this.cache.clear()
     this.cacheBytes = 0
     this.set({ state: 'ended', message })
+  }
+
+  /** Sends an action on the player's own character; returns its id (the answer comes with `onAck`), or null when not in the game. */
+  act(action: PlayerAction): string | null {
+    if (this.status.state !== 'joined' || !this.socket) return null
+    const id = randomBytes(9).toString('base64url')
+    this.write({ t: 'act', id, action })
+    return id
   }
 
   /** A file the current frames show, from memory or asked from the host. */
@@ -253,7 +267,10 @@ export class GameClient {
         this.set({ paused: msg.paused })
         return
       case 'frame':
-        if (this.status.state === 'joined') this.o.onFrame(msg.frame, msg.you)
+        if (this.status.state === 'joined') this.o.onFrame(msg.frame, msg.you, msg.controls, msg.shared)
+        return
+      case 'ack':
+        this.o.onAck?.(msg.id, msg.status, msg.text)
         return
       case 'asset':
         this.onAssetChunk(msg)

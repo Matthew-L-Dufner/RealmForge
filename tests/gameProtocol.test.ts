@@ -110,8 +110,8 @@ describe('messages', () => {
   })
 
   it('checks what the host sends', () => {
-    expect(readHostMessage({ t: 'frame', frame: BLANK_FRAME, you: null })).toEqual({ t: 'frame', frame: BLANK_FRAME, you: null })
-    expect(readHostMessage({ t: 'frame', frame: { scene: { kind: 'evil' } }, you: null })).toBeNull()
+    expect(readHostMessage({ t: 'frame', frame: BLANK_FRAME, you: null, controls: null, shared: [] })).toEqual({ t: 'frame', frame: BLANK_FRAME, you: null, controls: null, shared: [] })
+    expect(readHostMessage({ t: 'frame', frame: { scene: { kind: 'evil' } }, you: null, controls: null, shared: [] })).toBeNull()
     expect(readHostMessage({ t: 'refused', reason: 'version' })).toEqual({ t: 'refused', reason: 'version' })
     expect(readHostMessage({ t: 'refused', reason: 'other' })).toBeNull()
     expect(readHostMessage({ t: 'asset', path: 'maps/a.png', seq: 0, last: true, size: 3, data: 'YWJj' })).toMatchObject({ size: 3 })

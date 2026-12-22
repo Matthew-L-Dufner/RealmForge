@@ -34,6 +34,7 @@ import {
   type PlayerKnownEntry,
   type PlayerPartyMember,
   type PlayerQuest,
+  type PlayerRoll,
   type PlayerScene
 } from '@shared/playerView'
 import { isFogged } from './fog'
@@ -142,6 +143,8 @@ export interface FrameInputs {
   areas?: BattleArea[]
   /** The ruler the DM shares with the players. */
   measure?: { mapId: string; points: number[]; label: string } | null
+  /** Players' latest rolls (rolled in the DM's app) for the roll feed. */
+  rolls?: PlayerRoll[]
 }
 
 /**
@@ -370,7 +373,7 @@ export function buildPlayerFrame(inp: FrameInputs): PlayerFrame {
   else if (s.mode === 'handout') {
     const h = inp.handouts.find((x) => x.id === s.handoutId)
     scene = h
-      ? { kind: 'handout', id: h.id, title: h.title, imagePath: h.kind === 'image' ? h.imagePath : null, text: h.text }
+      ? { kind: 'handout', id: h.id, title: h.title, imagePath: h.kind === 'image' ? h.imagePath : null, videoPath: h.kind === 'video' ? h.imagePath : null, text: h.text }
       : { kind: 'blank', message: s.blankMessage }
   } else scene = { kind: 'blank', message: s.blankMessage }
 
@@ -381,6 +384,7 @@ export function buildPlayerFrame(inp: FrameInputs): PlayerFrame {
     party:
       s.showParty && inp.party.length > 0
         ? playerParty(inp.party, { deathSaves: !inp.hideDeathSaves && inp.campaign?.rules !== '3.5e' })
-        : null
+        : null,
+    rolls: (inp.rolls ?? []).slice(0, 8).map((r) => ({ id: r.id, who: r.who, label: r.label, detail: r.detail, total: r.total, critical: r.critical }))
   }
 }

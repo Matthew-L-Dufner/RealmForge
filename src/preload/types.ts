@@ -9,14 +9,21 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type {
+  ActStatus,
   GameInvite,
+  HostActionRequest,
   HostAddressOption,
   HostInviteView,
   HostJoinRequest,
   HostStatus,
   JoinStatus,
   JoinedGameView,
-  PlayerSheet
+  PlayerAction,
+  PlayerControls,
+  PlayerControlsView,
+  PlayerSheet,
+  SharedKind,
+  SharedView
 } from '../shared/gameProtocol'
 import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '../shared/houseRules'
 import type { OverlayPackResult, SpeciesOverlayRecord } from '../shared/speciesOverlay'
@@ -264,8 +271,17 @@ export interface IpcContract {
   'host:remove': (deviceId: string) => void
   'host:pause': (paused: boolean) => void
   'host:askEveryTime': (ask: boolean) => void
-  /** DM window → Main: the player frame and the connected characters' own sheets. */
-  'host:publish': (frame: PlayerFrame, sheets: PlayerSheet[]) => void
+  /** DM window → Main: the player frame, the connected characters' own sheets and the shared items as players see them. */
+  'host:publish': (frame: PlayerFrame, sheets: PlayerSheet[], shared: SharedView[]) => void
+  /** What players may do (22b; saved for the campaign). */
+  'host:controls': (controls: PlayerControls) => HostStatus
+  /** Locks one character's controls while the DM handles it (or hands it back). */
+  'host:takeOver': (characterId: string, on: boolean) => HostStatus
+  /** The DM's window answers a player's action. */
+  'host:answer': (requestId: string, status: 'done' | 'refused', text: string) => void
+  /** Shares a shop page, handout or map with everyone (characterId null) or one character. */
+  'host:share': (input: { kind: SharedKind; refId: string; characterId: string | null }) => HostStatus
+  'host:unshare': (id: string) => HostStatus
 
   /** Joining someone else's game. */
   'join:read': (text: string) => GameInvite | null
@@ -275,7 +291,9 @@ export interface IpcContract {
   'join:leave': () => void
   'join:status': () => JoinStatus
   /** Join window → Main: the latest frame and own sheet (on load). */
-  'join:current': () => { frame: PlayerFrame; you: PlayerSheet | null } | null
+  'join:current': () => JoinedFrame | null
+  /** Join window → Main: an action on the player's own character; returns its id (null when not in the game). */
+  'join:act': (action: PlayerAction) => string | null
   'join:games': () => JoinedGameView[]
   'join:forget': (id: string) => JoinedGameView[]
   /** The name this PC joined with last time. */
@@ -618,9 +636,18 @@ export interface RealmForgeApi {
     remove(deviceId: string): Promise<void>
     pause(paused: boolean): Promise<void>
     askEveryTime(ask: boolean): Promise<void>
-    publish(frame: PlayerFrame, sheets: PlayerSheet[]): Promise<void>
+    publish(frame: PlayerFrame, sheets: PlayerSheet[], shared: SharedView[]): Promise<void>
+    controls(controls: PlayerControls): Promise<HostStatus>
+    takeOver(characterId: string, on: boolean): Promise<HostStatus>
+    answer(requestId: string, status: 'done' | 'refused', text: string): Promise<void>
+    share(input: { kind: SharedKind; refId: string; characterId: string | null }): Promise<HostStatus>
+    unshare(id: string): Promise<HostStatus>
     onChanged(cb: (status: HostStatus) => void): () => void
     onJoinRequest(cb: (req: HostJoinRequest) => void): () => void
+    /** A player's action to check and apply (or to ask the DM about). */
+    onAction(cb: (req: HostActionRequest) => void): () => void
+    /** An action waiting for the DM went away (the player left, nobody answered). */
+    onActionGone(cb: (id: string) => void): () => void
   }
   join: {
     read(text: string): Promise<GameInvite | null>
@@ -628,12 +655,15 @@ export interface RealmForgeApi {
     start(args: { link?: string; gameId?: string; name: string }): Promise<JoinStatus>
     leave(): Promise<void>
     status(): Promise<JoinStatus>
-    current(): Promise<{ frame: PlayerFrame; you: PlayerSheet | null } | null>
+    current(): Promise<JoinedFrame | null>
+    act(action: PlayerAction): Promise<string | null>
     games(): Promise<JoinedGameView[]>
     forget(id: string): Promise<JoinedGameView[]>
     playerName(): Promise<string>
     onChanged(cb: (status: JoinStatus) => void): () => void
-    onFrame(cb: (view: { frame: PlayerFrame; you: PlayerSheet | null }) => void): () => void
+    onFrame(cb: (view: JoinedFrame) => void): () => void
+    /** The DM's answer to one of this player's actions. */
+    onAck(cb: (ack: { id: string; status: ActStatus; text: string }) => void): () => void
     /** DM window: RealmForge was opened with an invite link. */
     onInvite(cb: (link: string) => void): () => void
   }
@@ -757,6 +787,17 @@ export const HOST_REQUEST_EVENT = 'host:joinRequest'
 export const JOIN_CHANGED_EVENT = 'join:changed'
 export const JOIN_FRAME_EVENT = 'join:frame'
 export const JOIN_INVITE_EVENT = 'join:invite'
+export const JOIN_ACK_EVENT = 'join:ack'
+export const HOST_ACTION_EVENT = 'host:action'
+export const HOST_ACTION_GONE_EVENT = 'host:actionGone'
+
+/** What a joined game's window shows: the frame, the player's own sheet, their controls and what is shared with them. */
+export interface JoinedFrame {
+  frame: PlayerFrame
+  you: PlayerSheet | null
+  controls: PlayerControlsView | null
+  shared: SharedView[]
+}
 
 /** Files of a joined game, served from the player's memory (`rforge-remote://game/<path>`). */
 export const REMOTE_SCHEME = 'rforge-remote'

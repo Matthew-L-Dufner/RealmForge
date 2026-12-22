@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,30 +6,48 @@ import type { BrowserWindow } from 'electron'
 import {
   ASSET_MAX_BYTES,
   DEFAULT_GAME_PORT,
+  MAX_SHARED,
   PLAYER_NAME_MAX,
   addressKind,
   cleanPlayerName,
   isPlayerSheetLike,
+  isSharedView,
+  normalizeControls,
   parseInvite,
+  readPlayerAction,
   type GameInvite,
   type HostAddressOption,
   type HostStatus,
   type JoinStatus,
   type JoinedGameView,
-  type PlayerSheet
+  type PlayerSheet,
+  type SharedView
 } from '../../shared/gameProtocol'
 import { BLANK_FRAME, isPlayerFrame, type PlayerFrame } from '../../shared/playerView'
-import { HOST_CHANGED_EVENT, HOST_REQUEST_EVENT, JOIN_CHANGED_EVENT, JOIN_FRAME_EVENT, JOIN_INVITE_EVENT } from '../../preload/types'
+import {
+  HOST_ACTION_EVENT,
+  HOST_ACTION_GONE_EVENT,
+  HOST_CHANGED_EVENT,
+  HOST_REQUEST_EVENT,
+  JOIN_ACK_EVENT,
+  JOIN_CHANGED_EVENT,
+  JOIN_FRAME_EVENT,
+  JOIN_INVITE_EVENT,
+  type JoinedFrame
+} from '../../preload/types'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import { resolveAssetPath } from '../services/assetStore'
 import { GameClient } from '../services/gameClient'
-import { GameHost } from '../services/gameHost'
+import { GameHost, withShared, type HostGameData } from '../services/gameHost'
 import { HostDataStore, JoinedGamesStore, joinedView, type JoinedGame } from '../services/gameStores'
 import { HostIdentityStore, certFromText } from '../services/hostIdentity'
 import type { SecretCipher } from '../services/secretStore'
 import type { WorldManager } from '../services/worldManager'
 import { handle } from './handle'
+import { viewingPast } from './timeline'
+
+const PAST_ACTIONS = 'The DM is looking back at an earlier time. Try again in a moment.'
 
 /**
  * Players on their own PCs (Phase 22a, PRD *Phase 22 design*): the DM hosts the open campaign on
@@ -58,10 +77,11 @@ export class GameService {
   private lastError: string | null = null
   private frame: PlayerFrame = BLANK_FRAME
   private sheets = new Map<string, PlayerSheet>()
+  private sharedViews: SharedView[] = []
   private client: GameClient | null = null
   private clientGame: JoinedGame | null = null
   private joinStatus: JoinStatus = { state: 'idle', game: null, character: null, address: null, paused: false, message: null }
-  private joinFrame: { frame: PlayerFrame; you: PlayerSheet | null } | null = null
+  private joinFrame: JoinedFrame | null = null
   private pendingInvite: string | null = null
 
   constructor(private readonly d: GameDeps) {
@@ -99,8 +119,37 @@ export class GameService {
       fingerprint: '',
       players: [],
       invites: [],
-      error: this.lastError
+      error: this.lastError,
+      controls: data?.controls ?? normalizeControls(null),
+      takenOver: [],
+      shared: data?.shared ?? []
     }
+  }
+
+  /** What players may do (saved for the campaign even while not hosting). */
+  setControls(controls: unknown): HostStatus {
+    if (this.host) this.host.setControls(controls)
+    else this.editData((d) => ({ ...d, controls: normalizeControls(controls) }))
+    return this.status()
+  }
+
+  share(input: { kind: unknown; refId: unknown; characterId: unknown }): HostStatus {
+    if (this.host) this.host.share(input)
+    else this.editData((d) => ({ ...d, shared: withShared(d.shared, input, Date.now(), crypto.randomUUID()).list }))
+    return this.status()
+  }
+
+  unshare(id: string): HostStatus {
+    if (this.host) this.host.unshare(id)
+    else this.editData((d) => ({ ...d, shared: d.shared.filter((r) => r.id !== id) }))
+    return this.status()
+  }
+
+  private editData(fn: (d: HostGameData) => HostGameData): void {
+    const ctx = this.campaign()
+    if (!ctx) throw new Error('Open a campaign first.')
+    this.hostData.save(ctx.worldId, ctx.campaignId, fn(this.hostData.get(ctx.worldId, ctx.campaignId)))
+    this.sendHostStatus()
   }
 
   async startHosting(opts: { addresses: unknown; port: unknown }): Promise<HostStatus> {
@@ -121,8 +170,20 @@ export class GameService {
       save: (next) => this.hostData.save(ctx.worldId, ctx.campaignId, next),
       characters: () => (this.isHosted(ctx) ? repo.listCharacters(connection.db, ctx.campaignId).map((c) => ({ id: c.id, name: c.name })) : []),
       view: (characterId) => ({ frame: this.frame, you: this.sheets.get(characterId) ?? null }),
+      sharedViews: () => this.sharedViews,
       readAsset: (rel) => this.readWorldAsset(rel),
       onChange: () => this.sendHostStatus(),
+      onAction: (req) => {
+        const win = this.d.getMainWindow()
+        if (!win || win.isDestroyed()) return void host.answer(req.id, 'refused', 'The DM’s RealmForge isn’t open.')
+        win.webContents.send(HOST_ACTION_EVENT, req)
+        if (req.ask && !win.isFocused()) win.flashFrame(true)
+      },
+      onActionGone: (id) => {
+        const win = this.d.getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send(HOST_ACTION_GONE_EVENT, id)
+      },
+      actionsBlocked: () => (viewingPast() ? PAST_ACTIONS : null),
       onJoinRequest: (req) => {
         const win = this.d.getMainWindow()
         if (!win || win.isDestroyed()) return
@@ -148,6 +209,7 @@ export class GameService {
     this.host = null
     this.hosted = null
     this.sheets.clear()
+    this.sharedViews = []
     this.frame = BLANK_FRAME
     if (host) await host.stop(reason)
     this.lastError = reason
@@ -170,15 +232,23 @@ export class GameService {
     return this.host
   }
 
-  /** The renderer's latest player frame and the connected characters' own sheets. */
-  publish(frame: unknown, sheets: unknown): void {
+  /** The renderer's latest player frame, the connected characters' own sheets and the shared items as players see them. */
+  publish(frame: unknown, sheets: unknown, shared: unknown): void {
     if (!this.host || !isPlayerFrame(frame)) return
     this.frame = frame
     if (Array.isArray(sheets)) {
       const connected = new Set(this.host.connectedCharacters())
       this.sheets = new Map(sheets.filter(isPlayerSheetLike).filter((s) => connected.has(s.id)).map((s) => [s.id, s]))
     }
+    if (Array.isArray(shared)) this.sharedViews = shared.filter(isSharedView).slice(0, MAX_SHARED)
     this.host.publish()
+  }
+
+  /** Sends an action from the joined-game window to the DM. */
+  act(raw: unknown): string | null {
+    const action = readPlayerAction(raw)
+    if (!action) throw new Error('That action isn’t possible.')
+    return this.client?.act(action) ?? null
   }
 
   private async readWorldAsset(rel: string): Promise<Buffer | null> {
@@ -280,11 +350,16 @@ export class GameService {
       onJoined: (info) => {
         if (this.clientGame) this.joined.touch(this.clientGame.id, { game: info.game, character: info.character.name, lastJoined: Date.now(), name })
       },
-      onFrame: (frame, you) => {
+      onFrame: (frame, you, controls, shared) => {
         if (client !== this.client) return
-        this.joinFrame = { frame, you }
+        this.joinFrame = { frame, you, controls, shared }
         const win = this.d.getJoinWindow()
         if (win && !win.isDestroyed()) win.webContents.send(JOIN_FRAME_EVENT, this.joinFrame)
+      },
+      onAck: (id, status, text) => {
+        if (client !== this.client) return
+        const win = this.d.getJoinWindow()
+        if (win && !win.isDestroyed()) win.webContents.send(JOIN_ACK_EVENT, { id, status, text })
       }
     })
     this.client = client
@@ -312,7 +387,7 @@ export class GameService {
     return { ...this.joinStatus }
   }
 
-  joinCurrent(): { frame: PlayerFrame; you: PlayerSheet | null } | null {
+  joinCurrent(): JoinedFrame | null {
     return this.joinFrame
   }
 
@@ -356,7 +431,18 @@ export function registerGameIpc(game: GameService): void {
   })
   handle('host:pause', (_e, paused) => game.requireHost().setPaused(paused === true))
   handle('host:askEveryTime', (_e, ask) => game.requireHost().setAskEveryTime(ask === true))
-  handle('host:publish', (_e, frame, sheets) => game.publish(frame, sheets))
+  handle('host:publish', (_e, frame, sheets, shared) => game.publish(frame, sheets, shared))
+  handle('host:controls', (_e, controls) => game.setControls(controls))
+  handle('host:takeOver', (_e, characterId, on) => {
+    if (typeof characterId === 'string') game.requireHost().setTakenOver(characterId, on === true)
+    return game.status()
+  })
+  handle('host:answer', (_e, id, status, text) => {
+    if (typeof id !== 'string' || (status !== 'done' && status !== 'refused')) return
+    game.requireHost().answer(id, status, typeof text === 'string' ? text : '')
+  })
+  handle('host:share', (_e, input) => game.share(input ?? {}))
+  handle('host:unshare', (_e, id) => game.unshare(String(id)))
 
   handle('join:read', (_e, text) => readInvite(text))
   handle('join:pending', () => game.takePendingInvite())
@@ -364,6 +450,7 @@ export function registerGameIpc(game: GameService): void {
   handle('join:leave', () => game.leave())
   handle('join:status', () => game.joinState())
   handle('join:current', () => game.joinCurrent())
+  handle('join:act', (_e, action) => game.act(action))
   handle('join:games', () => game.games())
   handle('join:forget', (_e, id) => game.forgetGame(String(id)))
   handle('join:playerName', () => game.playerName())

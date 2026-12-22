@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { runningEncounter } from '../../lib/battleMap'
 import { buildPlayerFrame } from '../../lib/playerFrame'
 import { buildPlayerSheet } from '../../lib/playerSheet'
 import { xpModeFor } from '../../lib/variantRules'
@@ -10,6 +11,9 @@ import { currentRules } from '../../stores/houseRulesStore'
 import { useMaps } from '../../stores/mapStore'
 import { usePastLock } from '../../stores/pastLock'
 import { usePlayerView } from '../../stores/playerViewStore'
+import { usePlayerActions } from '../../stores/playerActionsStore'
+import { currentSharedViews, refreshSharedShops, useSharing } from '../../stores/sharingStore'
+import { useShopCounter } from '../../stores/shopStore'
 import { useWorld } from '../../stores/worldStore'
 
 const PUBLISH_DELAY_MS = 80
@@ -55,17 +59,23 @@ export function PlayerViewSync() {
         wiki: useWiki.getState().items,
         creatures: useCreatures.getState().items,
         hideDeathSaves: rules.deathSaves?.hidden === true,
+        rolls: usePlayerActions.getState().rolls,
         campaign
       })
       if (tv) void window.api.playerView.publish(frame).catch(() => undefined)
       if (connected.length > 0) {
         const loot = useLoot.getState().items
-        const opts = { xpMode: xpModeFor(campaign?.xpMode ?? 'xp', rules), deathSaves: rules.deathSaves?.hidden !== true && campaign?.rules !== '3.5e' }
+        const encounters = useEncounters.getState()
+        const opts = {
+          xpMode: xpModeFor(campaign?.xpMode ?? 'xp', rules),
+          deathSaves: rules.deathSaves?.hidden !== true && campaign?.rules !== '3.5e',
+          encounter: runningEncounter(encounters.items, encounters.selectedId) ?? null
+        }
         const sheets = useParty
           .getState()
           .items.filter((c) => connected.includes(c.id))
           .map((c) => buildPlayerSheet(c, loot, opts))
-        void window.api.host.publish(frame, sheets).catch(() => undefined)
+        void window.api.host.publish(frame, sheets, currentSharedViews()).catch(() => undefined)
       }
     }
     const active = () => usePlayerView.getState().open || connectedCharacterIds(useHosting.getState().status).length > 0
@@ -88,6 +98,16 @@ export function PlayerViewSync() {
       useLoot.subscribe(schedule),
       useHosting.subscribe((s, prev) => {
         if (s.status !== prev.status) schedule()
+        // A new shared vendor (or another campaign): load the shops' state for their views.
+        if (JSON.stringify(s.status?.shared ?? []) !== JSON.stringify(prev.status?.shared ?? [])) void refreshSharedShops()
+      }),
+      usePlayerActions.subscribe((s, prev) => {
+        if (s.rolls !== prev.rolls) schedule()
+      }),
+      useSharing.subscribe(schedule),
+      useShopCounter.subscribe((s, prev) => {
+        // Settings or a trade at the counter of a shared shop: players see the new prices and stock.
+        if (s.state && s.state !== prev.state && (useHosting.getState().status?.shared ?? []).some((r) => r.kind === 'shop' && r.refId === s.state!.shopId)) useSharing.getState().setShopState(s.state)
       }),
       useTrackers.subscribe(schedule),
       useQuests.subscribe(schedule),
@@ -95,7 +115,13 @@ export function PlayerViewSync() {
       useWiki.subscribe(schedule),
       useCreatures.subscribe(schedule),
       useHouseRules.subscribe(schedule),
-      useWorld.subscribe(schedule),
+      useWorld.subscribe((s, prev) => {
+        schedule()
+        // The clock moved: shared shops may have restocked.
+        const now = s.session?.campaigns.find((c) => c.id === s.session?.activeCampaignId)?.gameTime
+        const before = prev.session?.campaigns.find((c) => c.id === prev.session?.activeCampaignId)?.gameTime
+        if (now !== before && (useHosting.getState().status?.shared ?? []).some((r) => r.kind === 'shop')) void refreshSharedShops()
+      }),
       usePastLock.subscribe(schedule),
       window.api.playerView.onStatus((open) => {
         usePlayerView.getState().setOpen(open)

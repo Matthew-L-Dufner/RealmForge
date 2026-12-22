@@ -19,6 +19,7 @@ import { Input } from '../ui/input'
 import { Switch } from '../ui/switch'
 import { AddHomebrewSpell, HomebrewUsers } from '../homebrew/HomebrewExtras'
 import { CraftThis } from '../crafting/CraftThis'
+import { ShareWithPlayers } from '../players/ShareWithPlayers'
 
 /** Every page id nested below `id` (to stop a page being moved inside its own subtree). */
 function descendants(pages: WikiPageRecord[], id: string): Set<string> {
@@ -173,6 +174,7 @@ function ShopInventory({ page, onChange }: { page: WikiPageRecord; onChange(item
       {inCampaign && (
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
           <span className="flex-1">Prices like “50 gp” or “1 gp 5 sp”. Leave Qty empty for unlimited stock.</span>
+          <ShareWithPlayers kind="shop" refId={page.id} label="Share with players" />
           <Button size="sm" variant="secondary" onClick={() => useUi.getState().openDrawer({ kind: 'shop', shopId: page.id })}>
             <Store /> Open shop counter
           </Button>

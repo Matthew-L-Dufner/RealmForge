@@ -5,7 +5,11 @@ import { DEFAULT_GAME_PORT } from '@shared/gameProtocol'
 import { cn, errorMessage } from '../../lib/utils'
 import { useParty } from '../../stores/codexStores'
 import { useHosting } from '../../stores/gameStore'
+import { usePlayerActions } from '../../stores/playerActionsStore'
+import { useSharing } from '../../stores/sharingStore'
 import { useUi } from '../../stores/uiStore'
+import { useActiveCampaign } from '../../stores/worldStore'
+import { ActionAskCards, ActionSettings, ActivityList, SharedList, TakeOverButton } from './PlayerControlsPanel'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect } from '../ui/input'
@@ -32,6 +36,9 @@ export function PlayersDrawer() {
     <SlideOverDrawer title="Players" icon={<Users className="size-4 text-primary" />} onClose={closeDrawer}>
       <div className="flex flex-col gap-5" data-testid="players-drawer">
         {hosting ? <Hosting /> : <StartHosting />}
+        {hosting && <ActivityList />}
+        <SharedList />
+        <ActionSettings />
         <Help />
       </div>
     </SlideOverDrawer>
@@ -261,6 +268,7 @@ function PlayerRow({ player: p, run }: { player: HostPlayerView; run(fn: () => P
         </>
       ) : (
         <>
+          {p.characterId && <TakeOverButton characterId={p.characterId} name={p.characterName} />}
           {p.state === 'connected' && (
             <Button size="icon-sm" variant="ghost" aria-label={`Disconnect ${p.name}`} title="Disconnect (they can come back)" onClick={() => void run(() => window.api.host.kick(p.id))}>
               <Wifi className="opacity-60" />
@@ -295,19 +303,33 @@ function Help() {
   )
 }
 
-/** Keeps the hosting state in step with Main and shows join requests wherever the DM is. */
+/** Keeps the hosting state in step with Main and shows join requests and players' "ask me first" actions wherever the DM is. */
 export function HostWatcher() {
+  const campaignId = useActiveCampaign()?.id
   useEffect(() => {
     void window.api.host.status().then((s) => useHosting.getState().setStatus(s))
     const offs = [
       window.api.host.onChanged((s) => useHosting.getState().setStatus(s)),
-      window.api.host.onJoinRequest((r) => useHosting.getState().addRequest(r))
+      window.api.host.onJoinRequest((r) => useHosting.getState().addRequest(r)),
+      window.api.host.onAction((r) => {
+        usePlayerActions.getState().receive(r)
+        if (r.ask) useUi.getState().toast(`${r.characterName} asks you something: see the card`, 'info')
+      }),
+      window.api.host.onActionGone((id) => usePlayerActions.getState().gone(id))
     ]
     return () => {
       for (const off of offs) off()
+      // Another campaign: its players' activity, asks and rolls start over.
+      usePlayerActions.getState().reset()
+      useSharing.getState().reset()
     }
-  }, [])
-  return <JoinRequestCards />
+  }, [campaignId])
+  return (
+    <>
+      <JoinRequestCards />
+      <ActionAskCards />
+    </>
+  )
 }
 
 function JoinRequestCards() {

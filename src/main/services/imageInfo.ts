@@ -116,3 +116,10 @@ function svgSize(buf: Buffer): ImageInfo | null {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return { format: 'svg', width: 1024, height: 1024 }
   return { format: 'svg', width: Math.round(width), height: Math.round(height) }
 }
+
+/** MP4 (an ISO file with an `ftyp` box, not QuickTime) or WebM (EBML with the webm doc type), from a file's first bytes. */
+export function detectVideoFormat(head: Buffer): 'mp4' | 'webm' | null {
+  if (head.length >= 12 && head.toString('latin1', 4, 8) === 'ftyp') return head.toString('latin1', 8, 12) === 'qt  ' ? null : 'mp4'
+  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return head.includes('webm', 0, 'latin1') ? 'webm' : null
+  return null
+}

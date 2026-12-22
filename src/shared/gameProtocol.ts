@@ -10,7 +10,7 @@ import type { Coins } from './domain'
 import { isPlayerFrame, type PlayerFrame } from './playerView'
 
 /** Bumped on incompatible changes: a mismatch refuses the join with "Update RealmForge". */
-export const GAME_PROTOCOL_VERSION = 1
+export const GAME_PROTOCOL_VERSION = 2
 export const INVITE_SCHEME = 'realmforge'
 export const DEFAULT_GAME_PORT = 47610
 /** Players connected at once. */
@@ -64,6 +64,248 @@ export interface PlayerSheet {
   /** What the character carries (no notes). */
   items: { name: string; qty: number; attuned: boolean }[]
   languages: string[]
+  /** The character's battle token in the running fight (its combatant id and map), if it has one. */
+  token: { id: string; mapId: string } | null
+  /** It is this character's turn in the running fight. */
+  myTurn: boolean
+}
+
+/* -------------------------------- Actions -------------------------------- */
+
+/** What a player may do, each set by the DM to apply, ask first or off (22b). */
+export const ACTION_KINDS = ['move', 'hp', 'conditions', 'spells', 'deathSaves', 'inspiration', 'rolls', 'buy'] as const
+export type ActionKind = (typeof ACTION_KINDS)[number]
+export const ACTION_RULES = ['apply', 'ask', 'off'] as const
+export type ActionRule = (typeof ACTION_RULES)[number]
+
+export const ACTION_KIND_LABEL: Record<ActionKind, string> = {
+  move: 'Move their token',
+  hp: 'Hit points',
+  conditions: 'Conditions',
+  spells: 'Spells and slots',
+  deathSaves: 'Death saves',
+  inspiration: 'Heroic Inspiration',
+  rolls: 'Dice rolls',
+  buy: 'Buying from vendors'
+}
+
+/** The DM's settings for player actions in one campaign. */
+export interface PlayerControls {
+  rules: Record<ActionKind, ActionRule>
+  /** Token moves only on the player's own turn. */
+  moveOnTurn: boolean
+}
+
+export const DEFAULT_CONTROLS: PlayerControls = {
+  rules: { move: 'apply', hp: 'apply', conditions: 'apply', spells: 'apply', deathSaves: 'apply', inspiration: 'ask', rolls: 'apply', buy: 'ask' },
+  moveOnTurn: false
+}
+
+/** Reads stored or sent settings, filling defaults. */
+export function normalizeControls(raw: unknown): PlayerControls {
+  const r = isObj(raw) ? raw : {}
+  const rules = isObj(r['rules']) ? r['rules'] : {}
+  const out = { ...DEFAULT_CONTROLS.rules }
+  for (const k of ACTION_KINDS) {
+    const v = rules[k]
+    if (typeof v === 'string' && (ACTION_RULES as readonly string[]).includes(v)) out[k] = v as ActionRule
+  }
+  return { rules: out, moveOnTurn: r['moveOnTurn'] === true }
+}
+
+/** What a player's window shows about their controls (sent with each frame). */
+export interface PlayerControlsView extends PlayerControls {
+  /** The DM is handling this character: the player's controls are locked. */
+  takenOver: boolean
+}
+
+export type RollModeName = 'normal' | 'advantage' | 'disadvantage'
+
+/** One thing a player asks to do to their own character. */
+export type PlayerAction =
+  | { kind: 'move'; x: number; y: number }
+  | { kind: 'hp'; change: 'damage' | 'heal' | 'temp'; amount: number; crit: boolean }
+  | { kind: 'condition'; name: string; on: boolean }
+  | { kind: 'slot'; level: number; pact: boolean; spend: boolean }
+  | { kind: 'cast'; spell: string; slot: { level: number; pact: boolean } | null }
+  | { kind: 'endConcentration' }
+  | { kind: 'deathSave' }
+  | { kind: 'inspiration'; on: boolean }
+  | { kind: 'roll'; expr: string; label: string; mode: RollModeName }
+  /** `share` is the id of a shared vendor (never the shop's own id). */
+  | { kind: 'buy'; share: string; itemId: string; qty: number }
+
+export function actionKindOf(a: PlayerAction): ActionKind {
+  switch (a.kind) {
+    case 'move':
+      return 'move'
+    case 'hp':
+      return 'hp'
+    case 'condition':
+      return 'conditions'
+    case 'slot':
+    case 'cast':
+    case 'endConcentration':
+      return 'spells'
+    case 'deathSave':
+      return 'deathSaves'
+    case 'inspiration':
+      return 'inspiration'
+    case 'roll':
+      return 'rolls'
+    case 'buy':
+      return 'buy'
+  }
+}
+
+/** The answer to an action: done (with the result), waiting for the DM, or refused (with the reason). */
+export type ActStatus = 'done' | 'asked' | 'refused'
+
+export const HP_ACTION_MAX = 9999
+export const ROLL_EXPR_MAX = 60
+export const ROLL_LABEL_MAX = 60
+export const BUY_QTY_MAX = 99
+/** A client's id for one action (echoed in the answer). */
+export const ACTION_ID_RE = /^[A-Za-z0-9_-]{1,32}$/
+/** Ids of world and campaign rows (uuids, compendium-style ids) and shared items. */
+const REF_ID_RE = /^[A-Za-z0-9:._-]{1,80}$/
+
+const isInt = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+const isCoord = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1_000_000
+/** One line of printable text (no control or direction characters). */
+const isLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max && !/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e]/.test(v)
+
+/** Checks an action from a player: shape and ranges only (the DM's app checks it against the character). */
+export function readPlayerAction(raw: unknown): PlayerAction | null {
+  if (!isObj(raw)) return null
+  switch (raw['kind']) {
+    case 'move':
+      return isCoord(raw['x']) && isCoord(raw['y']) ? { kind: 'move', x: raw['x'], y: raw['y'] } : null
+    case 'hp': {
+      const change = raw['change']
+      if (change !== 'damage' && change !== 'heal' && change !== 'temp') return null
+      if (!isInt(raw['amount'], 0, HP_ACTION_MAX)) return null
+      return { kind: 'hp', change, amount: raw['amount'], crit: change === 'damage' && raw['crit'] === true }
+    }
+    case 'condition':
+      return isLine(raw['name'], 40) && raw['name'].trim() && typeof raw['on'] === 'boolean' ? { kind: 'condition', name: raw['name'].trim(), on: raw['on'] } : null
+    case 'slot':
+      return isInt(raw['level'], 1, 9) && typeof raw['pact'] === 'boolean' && typeof raw['spend'] === 'boolean'
+        ? { kind: 'slot', level: raw['level'], pact: raw['pact'], spend: raw['spend'] }
+        : null
+    case 'cast': {
+      if (!isLine(raw['spell'], 120) || !raw['spell'].trim()) return null
+      const slot = raw['slot']
+      if (slot === null) return { kind: 'cast', spell: raw['spell'].trim(), slot: null }
+      if (!isObj(slot) || !isInt(slot['level'], 1, 9) || typeof slot['pact'] !== 'boolean') return null
+      return { kind: 'cast', spell: raw['spell'].trim(), slot: { level: slot['level'], pact: slot['pact'] } }
+    }
+    case 'endConcentration':
+    case 'deathSave':
+      return { kind: raw['kind'] }
+    case 'inspiration':
+      return typeof raw['on'] === 'boolean' ? { kind: 'inspiration', on: raw['on'] } : null
+    case 'roll': {
+      const mode = raw['mode'] ?? 'normal'
+      if (!isLine(raw['expr'], ROLL_EXPR_MAX) || !raw['expr'].trim()) return null
+      if (!isLine(raw['label'] ?? '', ROLL_LABEL_MAX)) return null
+      if (mode !== 'normal' && mode !== 'advantage' && mode !== 'disadvantage') return null
+      return { kind: 'roll', expr: raw['expr'].trim(), label: String(raw['label'] ?? '').trim(), mode }
+    }
+    case 'buy':
+      return typeof raw['share'] === 'string' && REF_ID_RE.test(raw['share']) && typeof raw['itemId'] === 'string' && REF_ID_RE.test(raw['itemId']) && isInt(raw['qty'], 1, BUY_QTY_MAX)
+        ? { kind: 'buy', share: raw['share'], itemId: raw['itemId'], qty: raw['qty'] }
+        : null
+    default:
+      return null
+  }
+}
+
+/* --------------------------------- Sharing -------------------------------- */
+
+/** What the DM can share with players to open in their own window (22b). */
+export type SharedKind = 'shop' | 'handout' | 'map'
+export const SHARED_KINDS: readonly SharedKind[] = ['shop', 'handout', 'map']
+/** Items shared at once in a campaign. */
+export const MAX_SHARED = 60
+export const SHARED_SHOP_ITEMS_MAX = 300
+
+/** One shared item as the host keeps it: what (a shop page, handout or map) and with whom. */
+export interface SharedRef {
+  id: string
+  kind: SharedKind
+  refId: string
+  /** null = everyone. */
+  characterId: string | null
+  at: number
+}
+
+export function isSharedRef(v: unknown): v is SharedRef {
+  if (!isObj(v)) return false
+  return (
+    typeof v['id'] === 'string' &&
+    REF_ID_RE.test(v['id']) &&
+    (SHARED_KINDS as readonly unknown[]).includes(v['kind']) &&
+    typeof v['refId'] === 'string' &&
+    REF_ID_RE.test(v['refId']) &&
+    (v['characterId'] === null || (typeof v['characterId'] === 'string' && REF_ID_RE.test(v['characterId']))) &&
+    typeof v['at'] === 'number'
+  )
+}
+
+/** A vendor's item as players see it: the party's price and how many are left. Never notes. */
+export interface SharedShopItem {
+  id: string
+  name: string
+  /** e.g. "12 gp 5 sp"; null when the DM hasn't priced it. */
+  price: string | null
+  priceCp: number | null
+  /** null = plenty. */
+  left: number | null
+}
+
+/** A shared item as one player's window shows it (built from player-safe data in the DM's window). */
+export type SharedView =
+  | { kind: 'shop'; id: string; title: string; items: SharedShopItem[] }
+  | { kind: 'handout'; id: string; title: string; text: string; imagePath: string | null; videoPath: string | null }
+  | { kind: 'map'; id: string; title: string; imagePath: string; width: number; height: number }
+
+/** Shape check for shared items (from our own renderer, or from the host). */
+export function isSharedView(v: unknown): v is SharedView {
+  if (!isObj(v) || !isStr(v['id'], 80) || !isStr(v['title'], 300)) return false
+  const okPath = (p: unknown) => p === null || isGameAssetPath(p)
+  switch (v['kind']) {
+    case 'shop':
+      return (
+        Array.isArray(v['items']) &&
+        v['items'].length <= SHARED_SHOP_ITEMS_MAX &&
+        v['items'].every(
+          (i) =>
+            isObj(i) &&
+            isStr(i['id'], 80) &&
+            isStr(i['name'], 300) &&
+            (i['price'] === null || isStr(i['price'], 80)) &&
+            (i['priceCp'] === null || isInt(i['priceCp'], 0, Number.MAX_SAFE_INTEGER)) &&
+            (i['left'] === null || isInt(i['left'], 0, 1_000_000))
+        )
+      )
+    case 'handout':
+      return isStr(v['text'], 20_000) && okPath(v['imagePath']) && okPath(v['videoPath'])
+    case 'map':
+      return isGameAssetPath(v['imagePath']) && isCoord(v['width']) && isCoord(v['height'])
+    default:
+      return false
+  }
+}
+
+/** The files shared items show (served to a player only when the item went to them). */
+export function sharedAssetPaths(views: readonly SharedView[]): string[] {
+  const out = new Set<string>()
+  for (const v of views) {
+    const paths = v.kind === 'handout' ? [v.imagePath, v.videoPath] : v.kind === 'map' ? [v.imagePath] : []
+    for (const p of paths) if (p && isGameAssetPath(p)) out.add(p)
+  }
+  return [...out]
 }
 
 /* -------------------------------- Messages ------------------------------- */
@@ -98,6 +340,7 @@ export interface DeviceCredential {
 export type ClientMessage =
   | { t: 'hello'; v: number; name: string; invite?: string; device?: DeviceCredential }
   | { t: 'asset'; path: string }
+  | { t: 'act'; id: string; action: PlayerAction }
   | { t: 'pong' }
 
 /** Host → player. */
@@ -105,7 +348,8 @@ export type HostMessage =
   | { t: 'wait' }
   | { t: 'welcome'; game: string; character: { id: string; name: string }; device?: DeviceCredential }
   | { t: 'refused'; reason: RefuseReason }
-  | { t: 'frame'; frame: PlayerFrame; you: PlayerSheet | null }
+  | { t: 'frame'; frame: PlayerFrame; you: PlayerSheet | null; controls: PlayerControlsView | null; shared: SharedView[] }
+  | { t: 'ack'; id: string; status: ActStatus; text: string }
   | { t: 'paused'; paused: boolean }
   | { t: 'asset'; path: string; seq: number; last: boolean; size: number; data: string }
   | { t: 'assetMissing'; path: string }
@@ -165,11 +409,23 @@ export function readClientMessage(raw: unknown): ClientMessage | null {
     }
     case 'asset':
       return isGameAssetPath(raw['path']) ? { t: 'asset', path: raw['path'] } : null
+    case 'act': {
+      if (typeof raw['id'] !== 'string' || !ACTION_ID_RE.test(raw['id'])) return null
+      const action = readPlayerAction(raw['action'])
+      return action ? { t: 'act', id: raw['id'], action } : null
+    }
     case 'pong':
       return { t: 'pong' }
     default:
       return null
   }
+}
+
+const ACT_STATUSES = new Set<string>(['done', 'asked', 'refused'])
+
+function readControlsView(v: unknown): PlayerControlsView | null {
+  if (!isObj(v) || typeof v['takenOver'] !== 'boolean') return null
+  return { ...normalizeControls(v), takenOver: v['takenOver'] }
 }
 
 /** Checks a message from the host (the player's app treats the host's data as untrusted too). */
@@ -201,8 +457,16 @@ export function readHostMessage(raw: unknown): HostMessage | null {
       if (!isPlayerFrame(raw['frame'])) return null
       const you = raw['you']
       if (you !== null && !isPlayerSheetLike(you)) return null
-      return { t: 'frame', frame: raw['frame'] as PlayerFrame, you: (you as PlayerSheet | null) ?? null }
+      const controls = raw['controls'] === null ? null : readControlsView(raw['controls'])
+      if (raw['controls'] !== null && !controls) return null
+      const shared = raw['shared']
+      if (!Array.isArray(shared) || shared.length > MAX_SHARED || !shared.every(isSharedView)) return null
+      return { t: 'frame', frame: raw['frame'] as PlayerFrame, you: (you as PlayerSheet | null) ?? null, controls, shared }
     }
+    case 'ack':
+      return typeof raw['id'] === 'string' && ACTION_ID_RE.test(raw['id']) && typeof raw['status'] === 'string' && ACT_STATUSES.has(raw['status']) && isStr(raw['text'], 500)
+        ? { t: 'ack', id: raw['id'], status: raw['status'] as ActStatus, text: raw['text'] }
+        : null
     case 'asset': {
       const { path, seq, last, size, data } = raw
       if (!isGameAssetPath(path) || typeof last !== 'boolean' || typeof data !== 'string') return null
@@ -245,7 +509,10 @@ export function frameAssetPaths(frame: PlayerFrame, you: PlayerSheet | null = nu
   if (s.kind === 'map') {
     add(s.imagePath)
     for (const t of s.combat) add(t.portraitPath)
-  } else if (s.kind === 'handout') add(s.imagePath)
+  } else if (s.kind === 'handout') {
+    add(s.imagePath)
+    add(s.videoPath)
+  }
   else if (s.kind === 'board') for (const e of [...s.places, ...s.people, ...s.lore]) add(e.portraitPath)
   for (const m of frame.party ?? []) add(m.portraitPath)
   add(you?.portraitPath)
@@ -419,6 +686,27 @@ export interface HostStatus {
   invites: HostInviteView[]
   /** Why hosting stopped or failed to start. */
   error: string | null
+  /** What players may do (22b). */
+  controls: PlayerControls
+  /** Characters the DM has taken over. */
+  takenOver: string[]
+  /** What is shared with players. */
+  shared: SharedRef[]
+}
+
+/** A player's action handed to the DM's window to check and apply (or to ask the DM about). */
+export interface HostActionRequest {
+  /** The host's id for this request (answer with it). */
+  id: string
+  characterId: string
+  characterName: string
+  player: string
+  action: PlayerAction
+  /** For a buy: the shop page of the shared vendor. */
+  shopId: string | null
+  /** The DM chose "ask me first" for this kind. */
+  ask: boolean
+  at: number
 }
 
 export type JoinState = 'idle' | 'connecting' | 'waiting' | 'joined' | 'reconnecting' | 'ended'

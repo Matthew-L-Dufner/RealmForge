@@ -1,7 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
+  HOST_ACTION_EVENT,
+  HOST_ACTION_GONE_EVENT,
   HOST_CHANGED_EVENT,
   HOST_REQUEST_EVENT,
+  JOIN_ACK_EVENT,
   JOIN_CHANGED_EVENT,
   JOIN_FRAME_EVENT,
   JOIN_INVITE_EVENT,
@@ -10,9 +13,10 @@ import {
   type IpcArgs,
   type IpcChannel,
   type IpcResult,
+  type JoinedFrame,
   type RealmForgeApi
 } from './types'
-import type { HostJoinRequest, HostStatus, JoinStatus, PlayerSheet } from '../shared/gameProtocol'
+import type { ActStatus, HostActionRequest, HostJoinRequest, HostStatus, JoinStatus } from '../shared/gameProtocol'
 import type { PlayerFrame } from '../shared/playerView'
 
 /** Subscribes to an event Main sends this window; returns an unsubscribe function. */
@@ -129,9 +133,16 @@ const api: RealmForgeApi = {
     remove: (deviceId) => invoke('host:remove', deviceId),
     pause: (paused) => invoke('host:pause', paused),
     askEveryTime: (ask) => invoke('host:askEveryTime', ask),
-    publish: (frame, sheets) => invoke('host:publish', frame, sheets),
+    publish: (frame, sheets, shared) => invoke('host:publish', frame, sheets, shared),
+    controls: (controls) => invoke('host:controls', controls),
+    takeOver: (characterId, on) => invoke('host:takeOver', characterId, on),
+    answer: (requestId, status, text) => invoke('host:answer', requestId, status, text),
+    share: (input) => invoke('host:share', input),
+    unshare: (id) => invoke('host:unshare', id),
     onChanged: (cb) => on<HostStatus>(HOST_CHANGED_EVENT, cb),
-    onJoinRequest: (cb) => on<HostJoinRequest>(HOST_REQUEST_EVENT, cb)
+    onJoinRequest: (cb) => on<HostJoinRequest>(HOST_REQUEST_EVENT, cb),
+    onAction: (cb) => on<HostActionRequest>(HOST_ACTION_EVENT, cb),
+    onActionGone: (cb) => on<string>(HOST_ACTION_GONE_EVENT, cb)
   },
   join: {
     read: (text) => invoke('join:read', text),
@@ -140,11 +151,13 @@ const api: RealmForgeApi = {
     leave: () => invoke('join:leave'),
     status: () => invoke('join:status'),
     current: () => invoke('join:current'),
+    act: (action) => invoke('join:act', action),
     games: () => invoke('join:games'),
     forget: (id) => invoke('join:forget', id),
     playerName: () => invoke('join:playerName'),
     onChanged: (cb) => on<JoinStatus>(JOIN_CHANGED_EVENT, cb),
-    onFrame: (cb) => on<{ frame: PlayerFrame; you: PlayerSheet | null }>(JOIN_FRAME_EVENT, cb),
+    onFrame: (cb) => on<JoinedFrame>(JOIN_FRAME_EVENT, cb),
+    onAck: (cb) => on<{ id: string; status: ActStatus; text: string }>(JOIN_ACK_EVENT, cb),
     onInvite: (cb) => on<string>(JOIN_INVITE_EVENT, cb)
   },
   mapState: {

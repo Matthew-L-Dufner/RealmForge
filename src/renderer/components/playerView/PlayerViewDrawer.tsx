@@ -1,4 +1,4 @@
-import { ClipboardList, FileText, Image, Link2, Map as MapIcon, Maximize, MonitorPlay, MonitorX, Plus, Square, Trash2, Upload } from 'lucide-react'
+import { ClipboardList, FileText, Film, Image, Link2, Map as MapIcon, Maximize, MonitorPlay, MonitorX, Plus, Square, Trash2, Upload } from 'lucide-react'
 import { useState } from 'react'
 import type { HandoutRecord, HandoutSourceKind } from '@shared/domain'
 import { assetUrl } from '@preload/types'
@@ -14,6 +14,7 @@ import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
+import { ShareWithPlayers } from '../players/ShareWithPlayers'
 import { BoardControls, PartyBarToggle } from './BoardControls'
 
 const MODES: { id: PlayerSceneMode; label: string; icon: typeof MapIcon }[] = [
@@ -34,8 +35,8 @@ export function PlayerViewDrawer() {
   const handouts = useHandouts((s) => s.items)
   const [dragOver, setDragOver] = useState(false)
 
-  const addImage = async () => {
-    const h = await useHandouts.getState().create({ title: 'New handout', kind: 'image' })
+  const addFile = async (kind: 'image' | 'video') => {
+    const h = await useHandouts.getState().create({ title: kind === 'video' ? 'New clip' : 'New handout', kind })
     if (!h) return
     try {
       const updated = await window.api.handouts.chooseImage(h.id)
@@ -156,8 +157,11 @@ export function PlayerViewDrawer() {
         >
           <div className="flex items-center gap-1">
             <h3 className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Handouts</h3>
-            <Button size="sm" variant="ghost" onClick={() => void addImage()}>
+            <Button size="sm" variant="ghost" onClick={() => void addFile('image')}>
               <Upload /> Image
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void addFile('video')} title="A short MP4 or WebM clip (up to 60 MB)">
+              <Film /> Clip
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void addText()}>
               <Plus /> Text
@@ -165,7 +169,7 @@ export function PlayerViewDrawer() {
           </div>
           {handouts.length === 0 && (
             <p className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-              Drop images here, or add a letter, riddle or rumour as text.
+              Drop images or short clips (MP4, WebM) here, or add a letter, riddle or rumour as text.
             </p>
           )}
           {handouts.map((h) => (
@@ -282,6 +286,8 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
             <img src={assetUrl(h.imagePath)} alt="" className="size-full object-cover" />
           ) : h.kind === 'image' ? (
             <Image className="size-4 text-muted-foreground" />
+          ) : h.kind === 'video' ? (
+            <Film className="size-4 text-muted-foreground" />
           ) : (
             <FileText className="size-4 text-muted-foreground" />
           )}
@@ -289,10 +295,11 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
         <button className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => select(expanded ? null : h.id)}>
           <span className="block truncate text-sm">{h.title}</span>
           <span className="block text-[11px] text-muted-foreground">
-            {h.kind === 'image' ? 'Image' : 'Text'} · {h.campaignId ? 'This campaign' : 'Whole world'}
+            {h.kind === 'image' ? 'Image' : h.kind === 'video' ? 'Clip' : 'Text'} · {h.campaignId ? 'This campaign' : 'Whole world'}
           </span>
         </button>
-        <Button size="sm" variant={showing ? 'default' : 'secondary'} onClick={onShow} disabled={h.kind === 'image' && !h.imagePath}>
+        {campaign && (h.kind === 'text' || h.imagePath) && <ShareWithPlayers kind="handout" refId={h.id} size="icon-sm" />}
+        <Button size="sm" variant={showing ? 'default' : 'secondary'} onClick={onShow} disabled={h.kind !== 'text' && !h.imagePath}>
           {showing ? 'Showing' : 'Show'}
         </Button>
       </div>
@@ -312,7 +319,7 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
               aria-label="Caption"
               rows={2}
               value={h.text}
-              placeholder="Caption under the image (optional)"
+              placeholder={h.kind === 'video' ? 'Caption under the clip (optional)' : 'Caption under the image (optional)'}
               onChange={(e) => update(h.id, { text: e.target.value })}
             />
           )}
@@ -335,7 +342,10 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
             />
           </div>
           <div className="flex justify-end gap-1">
-            {h.kind === 'image' && (
+            {h.kind === 'video' && h.imagePath && (
+              <video src={assetUrl(h.imagePath)} controls muted className="mr-auto max-h-28 rounded" aria-label="Clip preview" />
+            )}
+            {h.kind !== 'text' && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -343,7 +353,7 @@ function HandoutRow({ handout: h, showing, onShow }: { handout: HandoutRecord; s
                   void window.api.handouts.chooseImage(h.id).then((u) => u && useHandouts.getState().upsert(u))
                 }
               >
-                <Upload /> Replace image
+                <Upload /> {h.kind === 'video' ? 'Replace clip' : 'Replace image'}
               </Button>
             )}
             <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void remove(h.id)}>

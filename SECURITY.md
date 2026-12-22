@@ -79,7 +79,8 @@ to reproduce and the affected version. You should get a reply within a week.
 `gameStores.ts`, `src/main/ipc/game.ts`, `src/shared/gameProtocol.ts`)
 
 This lets a DM's players watch the campaign from RealmForge on their own Windows PCs, in the same
-room (home network) or online through a private network app such as Tailscale or ZeroTier.
+room (home network) or online through a private network app such as Tailscale or ZeroTier, act on
+their own character and open what the DM shares with them.
 RealmForge has no servers, relays or accounts and still makes no requests to the internet.
 
 - *Off by default.* Nothing listens until the DM clicks *Start hosting* in the Players panel of an
@@ -120,8 +121,29 @@ RealmForge has no servers, relays or accounts and still makes no requests to the
   notes or item notes, or another player's sheet beyond the party bar). While paused, no new
   frames are sent. Images are sent only when a frame shown to that player names them, and only regular files
   in the world's `maps/`, `tokens/` and `handouts/` folders.
-- *On the player's PC.* Game images stay in memory and are shown in the joined-game window
-  through `rforge-remote://`; nothing from the game is written to disk except the pairing.
+- *Player actions are requests, not edits.* A player's app sends `act` messages (move their own
+  token, damage / healing / temporary HP, conditions, spell slots, casting, concentration, death
+  saves, Heroic Inspiration, dice rolls, asking to buy). Each is checked for shape and ranges, then
+  in the DM's Main process: the sender is connected and paired with that character (a player can
+  only ever act on their own PC), the DM's setting for that kind of action (*Apply*, *Ask me first*,
+  *Off*), *Take over*, a paused game, the past view, and that a vendor is shared with that player.
+  The DM's window then checks it against the character (the spell is on their list, a slot is
+  free, the token is on the battle map, it's their turn when moves are limited to turns, the item
+  is in stock and they can pay) and applies it through the DM's own tools. Dice are rolled in the
+  DM's app. At most 12 actions per player wait for an answer (5 of them for the DM's approval);
+  unanswered ones are refused after 20 seconds, approvals after 10 minutes. Every action is listed
+  in the Players panel with undo and goes to the session log.
+- *Sharing.* What the DM shares (a vendor, a handout, a map's image) goes only to everyone or to
+  the one character it is shared with. A vendor carries its name and, per item, the name, the
+  party's price and how many are left: never the page text, item notes, the buy rate or the
+  ledger. A map carries its name and image only (no fog, pins or tokens). The host serves only the
+  files of items shared with that player. The shared list and the action settings are kept with
+  the pairings in user data, not in the world.
+- *Video clips.* A clip handout must be MP4 or WebM, checked by its header (an `ftyp` box, not
+  QuickTime; or an EBML header with the doc type `webm`), at most 60 MB. Clips are sent in the
+  same checked chunks as images.
+- *On the player's PC.* Game images and clips stay in memory and are shown in the joined-game
+  window through `rforge-remote://`; nothing from the game is written to disk except the pairing.
 
 ## For contributors
 

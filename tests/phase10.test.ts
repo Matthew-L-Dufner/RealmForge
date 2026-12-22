@@ -294,7 +294,7 @@ describe('quest board', () => {
     const handout = { id: 'h', worldId: 'w', campaignId: null, title: 'Wanted', kind: 'image', imagePath: 'handouts/h.png', text: 'Reward: 50 gp', notes: 'DM-NOTE',
       entityKind: null, entityId: null, sortOrder: 0, createdAt: now, updatedAt: now } satisfies HandoutRecord
     const frame = buildPlayerFrame(inputs({ mode: 'handout', handoutId: 'h' }, { handouts: [handout] }))
-    expect(frame.scene as PlayerHandoutScene).toEqual({ kind: 'handout', id: 'h', title: 'Wanted', imagePath: 'handouts/h.png', text: 'Reward: 50 gp' })
+    expect(frame.scene as PlayerHandoutScene).toEqual({ kind: 'handout', id: 'h', title: 'Wanted', imagePath: 'handouts/h.png', videoPath: null, text: 'Reward: 50 gp' })
     expect(JSON.stringify(frame)).not.toContain('DM-NOTE')
   })
 })
