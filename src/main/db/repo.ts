@@ -1336,8 +1336,8 @@ export function updateHandout(db: WorldDb, id: string, patch: HandoutPatch): Han
 }
 
 /** Sets the stored image of a handout (Main copies the file first). */
-export function setHandoutImage(db: WorldDb, id: string, imagePath: string): HandoutRecord {
-  db.update(handouts).set({ imagePath, kind: 'image', updatedAt: Date.now() }).where(eq(handouts.id, id)).run()
+export function setHandoutImage(db: WorldDb, id: string, imagePath: string, kind: 'image' | 'video' = 'image'): HandoutRecord {
+  db.update(handouts).set({ imagePath, kind, updatedAt: Date.now() }).where(eq(handouts.id, id)).run()
   const row = getHandout(db, id)
   if (!row) throw new Error(`Handout ${id} not found`)
   return row

@@ -5,6 +5,8 @@ import { LAYER_LABEL } from '../../lib/mapLayers'
 import { cn } from '../../lib/utils'
 import { MoveMapDialog } from './MoveMapDialog'
 import { useMaps } from '../../stores/mapStore'
+import { useActiveCampaign } from '../../stores/worldStore'
+import { ShareWithPlayers } from '../players/ShareWithPlayers'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Input } from '../ui/input'
@@ -28,6 +30,7 @@ function buildTree(maps: MapRecord[]): TreeNode[] {
 
 export function MapSidebar() {
   const { maps, activeMapId, selectMap, importDialog, updateMap, deleteMap } = useMaps()
+  const inCampaign = !!useActiveCampaign()
   const tree = useMemo(() => buildTree(maps), [maps])
   const [renaming, setRenaming] = useState<string | null>(null)
   const [toDelete, setToDelete] = useState<MapRecord | null>(null)
@@ -120,6 +123,12 @@ export function MapSidebar() {
         </Tooltip>
       </div>
       <ul className="flex-1 overflow-y-auto p-2">{tree.map((n) => renderNode(n, 0))}</ul>
+      {activeMapId && inCampaign && (
+        <div className="flex items-center gap-2 border-t border-border p-2" data-testid="share-map">
+          <span className="min-w-0 flex-1 text-[11px] leading-tight text-muted-foreground">The map’s image only: no fog, pins or tokens</span>
+          <ShareWithPlayers kind="map" refId={activeMapId} label="Share" />
+        </div>
+      )}
 
       <MoveMapDialog map={moving} onClose={() => setMoving(null)} />
 

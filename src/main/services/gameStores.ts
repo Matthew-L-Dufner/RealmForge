@@ -5,8 +5,11 @@ import {
   DEFAULT_GAME_PORT,
   DEVICE_ID_RE,
   DEVICE_SECRET_RE,
+  MAX_SHARED,
   formatAddress,
   isHostCertText,
+  isSharedRef,
+  normalizeControls,
   parseAddress,
   type DeviceCredential,
   type GameAddress,
@@ -71,7 +74,8 @@ function cleanHostData(raw: unknown): HostGameData {
       : []
   )
   const addresses = (Array.isArray(r['addresses']) ? r['addresses'] : []).filter((a): a is string => typeof a === 'string').slice(0, 12)
-  return { ...emptyHostGameData(port), devices, invites, askEveryTime: r['askEveryTime'] === true, addresses }
+  const shared = (Array.isArray(r['shared']) ? r['shared'] : []).filter(isSharedRef).slice(0, MAX_SHARED)
+  return { ...emptyHostGameData(port), devices, invites, askEveryTime: r['askEveryTime'] === true, addresses, controls: normalizeControls(r['controls']), shared }
 }
 
 /** The DM's side: one entry per world + campaign. */

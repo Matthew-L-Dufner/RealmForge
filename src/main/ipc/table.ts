@@ -6,12 +6,32 @@ import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
 import { deleteAssetFile, importAssetFile, resolveAssetPath } from '../services/assetStore'
-import { detectImageFormat } from '../services/imageInfo'
+import { detectImageFormat, detectVideoFormat } from '../services/imageInfo'
 import { handle } from './handle'
 import type { MainContext } from './context'
 
 const HANDOUT_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
 const MAX_HANDOUT_BYTES = 60 * 1024 * 1024
+
+const HANDOUT_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm']
+
+/** Throws unless `file` is an absolute path to an MP4 or WebM clip of at most 60 MB; returns its format. */
+export function checkHandoutVideo(file: string): 'mp4' | 'webm' {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('Expected an absolute file path')
+  const stat = fs.statSync(file)
+  if (!stat.isFile()) throw new Error(`${path.basename(file)} is not a file`)
+  if (stat.size > MAX_HANDOUT_BYTES) throw new Error(`${path.basename(file)} is larger than 60 MB: use a shorter clip`)
+  const fd = fs.openSync(file, 'r')
+  try {
+    const head = Buffer.alloc(64)
+    fs.readSync(fd, head, 0, 64, 0)
+    const format = detectVideoFormat(head)
+    if (!format) throw new Error(`${path.basename(file)} is not an MP4 or WebM video`)
+    return format
+  } finally {
+    fs.closeSync(fd)
+  }
+}
 
 /** Throws unless `file` is an absolute path to a PNG/JPEG/WebP/GIF image of a sane size. */
 export function checkHandoutImage(file: string): void {
@@ -72,22 +92,23 @@ export function registerTableIpc(ctx: MainContext): void {
     const removed = repo.deleteHandout(connection.db, id)
     if (removed?.imagePath) deleteAssetFile(worlds.requireDir(), removed.imagePath)
   })
+  /** Picks the handout's file: an image, or a clip for a video handout. */
   handle('handouts:chooseImage', async (e, id) => {
     const dir = worlds.requireDir()
+    const prev = repo.getHandout(connection.db, id)
+    if (!prev) throw new Error('Handout not found')
+    const video = prev.kind === 'video'
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const opts: Electron.OpenDialogOptions = {
-      title: 'Choose Handout Image',
+      title: video ? 'Choose a Video Clip' : 'Choose Handout Image',
       properties: ['openFile'],
-      filters: [{ name: 'Images', extensions: HANDOUT_IMAGE_EXTENSIONS }]
+      filters: [video ? { name: 'Video clips (MP4, WebM)', extensions: HANDOUT_VIDEO_EXTENSIONS } : { name: 'Images', extensions: HANDOUT_IMAGE_EXTENSIONS }]
     }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     const src = res.filePaths[0]
     if (res.canceled || !src) return null
-    checkHandoutImage(src)
-    const prev = repo.getHandout(connection.db, id)
-    if (!prev) throw new Error('Handout not found')
-    const rel = importAssetFile(dir, src, 'handouts')
-    const updated = repo.setHandoutImage(connection.db, id, rel)
+    const rel = video ? importAssetFile(dir, src, 'handouts', checkHandoutVideo(src)) : (checkHandoutImage(src), importAssetFile(dir, src, 'handouts'))
+    const updated = repo.setHandoutImage(connection.db, id, rel, video ? 'video' : 'image')
     if (prev.imagePath) deleteAssetFile(dir, prev.imagePath)
     return updated
   })
@@ -112,12 +133,12 @@ export function registerTableIpc(ctx: MainContext): void {
     if (!Array.isArray(paths)) throw new Error('Expected a list of files')
     const created = []
     for (const file of paths.slice(0, 50)) {
-      checkHandoutImage(file)
-      const rel = importAssetFile(dir, file, 'handouts')
+      const video = typeof file === 'string' && HANDOUT_VIDEO_EXTENSIONS.includes(path.extname(file).slice(1).toLowerCase())
+      const rel = video ? importAssetFile(dir, file, 'handouts', checkHandoutVideo(file)) : (checkHandoutImage(file), importAssetFile(dir, file, 'handouts'))
       created.push(
         repo.createHandout(connection.db, {
           title: titleFromFile(file),
-          kind: 'image',
+          kind: video ? 'video' : 'image',
           imagePath: rel,
           campaignId: worlds.activeCampaignId
         })

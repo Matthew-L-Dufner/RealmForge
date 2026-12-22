@@ -11,8 +11,8 @@ export function toPortableRelPath(rel: string): string {
 }
 
 /** Copies an external file into the campaign folder. Returns the portable relative path. */
-export function importAssetFile(campaignDir: string, srcPath: string, folder: AssetFolder): string {
-  const ext = path.extname(srcPath).toLowerCase()
+export function importAssetFile(campaignDir: string, srcPath: string, folder: AssetFolder, asExt?: string): string {
+  const ext = asExt ? `.${asExt.replace(/^\./, '')}` : path.extname(srcPath).toLowerCase()
   const fileName = `${randomUUID()}${ext}`
   const dest = path.join(campaignDir, folder, fileName)
   fs.mkdirSync(path.dirname(dest), { recursive: true })

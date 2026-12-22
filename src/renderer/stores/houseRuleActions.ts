@@ -27,8 +27,8 @@ export function setDeathSaves(pc: CharacterRecord, deathSaves: DeathSaves): void
   useParty.getState().update(cur.id, { sheet: { ...cur.sheet, deathSaves } }, true)
 }
 
-/** Rolls a death save for a PC at 0 HP and applies it (a natural 20 brings them back with 1 HP). */
-export function rollPcDeathSave(pc: CharacterRecord): void {
+/** Rolls a death save for a PC at 0 HP and applies it (a natural 20 brings them back with 1 HP). Returns what happened. */
+export function rollPcDeathSave(pc: CharacterRecord): string {
   const cur = latest(pc)
   const natural = roll('1d20').total
   const r = rollDeathSave(cur.sheet.deathSaves, natural, currentRules().deathSaves?.dc ?? 10)
@@ -46,6 +46,7 @@ export function rollPcDeathSave(pc: CharacterRecord): void {
           : `${cur.name} ${r.outcome === 'nat1' ? 'rolls a natural 1: two failed death saves' : r.outcome === 'success' ? `succeeds on a death save (${natural})` : `fails a death save (${natural})`}`
   useUi.getState().toast(text, r.result === 'dead' || r.outcome === 'nat1' || r.outcome === 'failure' ? 'error' : 'success')
   logToLiveSession('combat', text)
+  return text
 }
 
 /** The downed house rule: stabilize, or give an ally Heroic Inspiration (instead of a death save). */

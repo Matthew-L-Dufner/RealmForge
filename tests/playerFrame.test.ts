@@ -42,7 +42,7 @@ describe('player frame', () => {
   it('handout and blank scenes never carry DM notes', () => {
     const h = { id: 'h1', title: 'Letter', kind: 'text', text: 'Dear hero', notes: 'SECRET', imagePath: null } as unknown as HandoutRecord
     const f = buildPlayerFrame(inputs({ handouts: [h], settings: { ...DEFAULT_PLAYER_SETTINGS, mode: 'handout', handoutId: 'h1' } }))
-    expect(f.scene).toEqual({ kind: 'handout', id: 'h1', title: 'Letter', imagePath: null, text: 'Dear hero' })
+    expect(f.scene).toEqual({ kind: 'handout', id: 'h1', title: 'Letter', imagePath: null, videoPath: null, text: 'Dear hero' })
     expect(JSON.stringify(f)).not.toContain('SECRET')
     const missing = buildPlayerFrame(inputs({ settings: { ...DEFAULT_PLAYER_SETTINGS, mode: 'handout', handoutId: 'gone' } }))
     expect(missing.scene.kind).toBe('blank')

@@ -92,6 +92,8 @@ export interface PlayerHandoutScene {
   id: string
   title: string
   imagePath: string | null
+  /** A video clip handout's file. */
+  videoPath?: string | null
   /** The text of a text handout, or the caption under an image. */
   text: string
 }
@@ -174,6 +176,18 @@ export interface PlayerPartyMember {
   deathSaves?: { success: number; fail: number; stable: boolean } | null
 }
 
+/** A player's roll on the table (rolled in the DM's app). */
+export interface PlayerRoll {
+  id: string
+  /** The character's name. */
+  who: string
+  label: string
+  /** The dice and their results, e.g. "1d20 [14] + 5". */
+  detail: string
+  total: number
+  critical: 'success' | 'failure' | null
+}
+
 export interface PlayerFrame {
   scene: PlayerScene
   initiative: PlayerInitiative | null
@@ -181,6 +195,8 @@ export interface PlayerFrame {
   clock: string | null
   /** Party HP and conditions bar; null = hidden. */
   party: PlayerPartyMember[] | null
+  /** Players' latest rolls, newest first (22b); each window shows a roll for a short while after it first sees it. */
+  rolls?: PlayerRoll[]
 }
 
 export const BLANK_FRAME: PlayerFrame = { scene: { kind: 'blank', message: '' }, initiative: null, clock: null, party: null }

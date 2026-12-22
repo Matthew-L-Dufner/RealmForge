@@ -21,17 +21,19 @@ interface ShopCounterState {
   buy(input: ShopBuyInput, shopName: string): Promise<boolean>
   sell(input: ShopSellInput, shopName: string): Promise<boolean>
   undo(id: string): Promise<void>
+  /** A trade made elsewhere (a player's purchase): the counter shows it if that shop is open. */
+  noteTrade(res: ShopTradeResult): void
 }
 
 const toast = (m: string, tone: 'info' | 'success' | 'error' = 'success') => useUi.getState().toast(m, tone)
 
 /** Pending edits to purses, loot and the stash must reach Main before it trades with them. */
-async function flushPurses() {
+export async function flushPurses() {
   await Promise.all([useParty.getState().flush(), useLoot.getState().flush(), useWorld.getState().flushCampaign()])
 }
 
 /** Puts a trade Main applied into the stores (no save: Main already wrote it). */
-function applyResult(res: ShopTradeResult) {
+export function applyTradeResult(res: ShopTradeResult) {
   for (const c of res.characters) useParty.getState().upsert(c)
   for (const l of res.loot.upserted) useLoot.getState().upsert(l)
   for (const id of res.loot.removed) useLoot.getState().drop(id)
@@ -55,8 +57,15 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
       set({ busy: false })
     }
   }
+  const showTrade = (res: ShopTradeResult) => {
+    if (get().shopId !== res.state.shopId) return
+    const ledger = res.transaction.undone
+      ? get().ledger.map((t) => (t.id === res.transaction.id ? res.transaction : t))
+      : [res.transaction, ...get().ledger.filter((t) => t.id !== res.transaction.id)]
+    set({ state: res.state, ledger })
+  }
   const afterTrade = (res: ShopTradeResult) => {
-    applyResult(res)
+    applyTradeResult(res)
     const ledger = res.transaction.undone
       ? get().ledger.map((t) => (t.id === res.transaction.id ? res.transaction : t))
       : [res.transaction, ...get().ledger]
@@ -76,6 +85,7 @@ export const useShopCounter = create<ShopCounterState>((set, get) => {
       })
     },
     reset: () => set({ shopId: null, state: null, ledger: [] }),
+    noteTrade: showTrade,
     updateSettings: async (patch) => {
       if (blockedInPast()) return
       const { shopId, state } = get()

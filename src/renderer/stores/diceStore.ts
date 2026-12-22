@@ -29,6 +29,8 @@ interface DiceState {
   setExpression(expr: string): void
   setMode(mode: RollMode): void
   roll(expr?: string, label?: string): HistoryEntry | null
+  /** Adds a roll made elsewhere (a player's roll, rolled in this app) to the log. */
+  record(result: RollResult, label?: string): HistoryEntry
   clear(): void
 }
 
@@ -52,6 +54,13 @@ export const useDice = create<DiceState>((set, get) => ({
       set({ error: errorMessage(err) })
       return null
     }
+  },
+  record: (result, label) => {
+    const entry: HistoryEntry = { ...result, id: nextId++, at: Date.now(), label }
+    const history = [entry, ...get().history].slice(0, MAX_HISTORY)
+    localStorage.setItem('rf.diceHistory', JSON.stringify(history))
+    set({ history })
+    return entry
   },
   clear: () => {
     localStorage.removeItem('rf.diceHistory')

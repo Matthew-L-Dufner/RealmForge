@@ -121,6 +121,13 @@ const isTimelinePatch = (patch: CampaignPatch | undefined) => !!patch && ('gameT
  * While the past view is on, Main answers campaign reads from the snapshot and refuses
  * campaign writes, so nothing the DM does can change the present by accident.
  */
+let pastShown: () => boolean = () => false
+
+/** The DM is looking at the open campaign's past (players' actions wait for the present). */
+export function viewingPast(): boolean {
+  return pastShown()
+}
+
 export function registerTimelineIpc(ctx: MainContext): void {
   const { worlds } = ctx
   let past: Past | null = null
@@ -135,6 +142,7 @@ export function registerTimelineIpc(ctx: MainContext): void {
     if (past && (past.dir !== worlds.dir || past.campaignId !== worlds.activeCampaignId)) past = null
     return past
   }
+  pastShown = () => current() !== null
 
   setIpcInterceptor((channel, args) => {
     const p = current()

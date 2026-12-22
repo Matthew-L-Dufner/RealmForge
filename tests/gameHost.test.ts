@@ -4,14 +4,19 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BLANK_FRAME, type PlayerFrame } from '../src/shared/playerView'
 import {
   CLIENT_MESSAGE_MAX,
+  DEFAULT_CONTROLS,
   GAME_PROTOCOL_VERSION,
   parseInvite,
+  type ActStatus,
   type DeviceCredential,
+  type HostActionRequest,
   type JoinStatus,
-  type PlayerSheet
+  type PlayerControlsView,
+  type PlayerSheet,
+  type SharedView
 } from '../src/shared/gameProtocol'
 import { GameClient, pinnedTls } from '../src/main/services/gameClient'
-import { GameHost, emptyHostGameData, type JoinRequest } from '../src/main/services/gameHost'
+import { ACT_REFUSED, GameHost, emptyHostGameData, withShared, type GameHostOptions, type HostTiming, type JoinRequest } from '../src/main/services/gameHost'
 import { MessageReader, encodeMessage } from '../src/main/services/gameWire'
 import { certToText, createHostIdentity } from '../src/main/services/hostIdentity'
 
@@ -87,7 +92,13 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) await c()
 })
 
-async function startHost(opts: { autoAllow?: boolean; handshakeMs?: number } = {}): Promise<Setup> {
+async function startHost(
+  opts: {
+    autoAllow?: boolean
+    handshakeMs?: number
+    timing?: Partial<HostTiming>
+  } & Partial<Pick<GameHostOptions, 'onAction' | 'onActionGone' | 'sharedViews' | 'actionsBlocked'>> = {}
+): Promise<Setup> {
   const port = await freePort()
   const requests: JoinRequest[] = []
   const frame = { current: mapFrame }
@@ -109,7 +120,11 @@ async function startHost(opts: { autoAllow?: boolean; handshakeMs?: number } = {
       if (opts.autoAllow) setTimeout(() => s.host.decide(r.id, true), 5)
     },
     now: () => now.t,
-    timing: { handshakeMs: opts.handshakeMs ?? 2000, pingMs: 60_000 }
+    onAction: opts.onAction,
+    onActionGone: opts.onActionGone,
+    sharedViews: opts.sharedViews,
+    actionsBlocked: opts.actionsBlocked,
+    timing: { handshakeMs: opts.handshakeMs ?? 2000, pingMs: 60_000, ...opts.timing }
   })
   await s.host.start([LOCAL], port)
   cleanups.push(() => s.host.stop())
@@ -119,7 +134,8 @@ async function startHost(opts: { autoAllow?: boolean; handshakeMs?: number } = {
 interface Player {
   client: GameClient
   statuses: JoinStatus[]
-  frames: { frame: PlayerFrame; you: PlayerSheet | null }[]
+  frames: { frame: PlayerFrame; you: PlayerSheet | null; controls: PlayerControlsView | null; shared: SharedView[] }[]
+  acks: { id: string; status: ActStatus; text: string }[]
   paired: DeviceCredential[]
   last(): JoinStatus
 }
@@ -129,6 +145,7 @@ function player(s: Setup, cred: { invite?: string; device?: DeviceCredential; ce
     client: null as unknown as GameClient,
     statuses: [],
     frames: [],
+    acks: [],
     paired: [],
     last: () => p.statuses[p.statuses.length - 1] ?? p.client.current
   }
@@ -140,7 +157,8 @@ function player(s: Setup, cred: { invite?: string; device?: DeviceCredential; ce
     device: cred.device,
     onStatus: (st) => p.statuses.push(st),
     onPaired: (info) => p.paired.push(info.device),
-    onFrame: (frame, you) => p.frames.push({ frame, you }),
+    onFrame: (frame, you, controls, shared) => p.frames.push({ frame, you, controls, shared }),
+    onAck: (id, status, text) => p.acks.push({ id, status, text }),
     timing: { connectMs: 2000, backoffMs: [50, 100] }
   })
   p.client.start()
@@ -386,5 +404,172 @@ describe('limits', () => {
     })
     await expect(other.start([LOCAL], 80)).rejects.toThrow(/1024/)
     await expect(other.start([LOCAL], s.port)).rejects.toThrow(/already in use/)
+  })
+})
+
+/* ------------------------------ Phase 22b ------------------------------ */
+
+const shopView: SharedView = { kind: 'shop', id: 'sh-placeholder', title: 'Hilltop Smithy', items: [{ id: 'i1', name: 'Rope', price: '1 gp', priceCp: 100, left: 3 }] }
+
+describe('player actions (22b)', () => {
+  async function joined(opts: Parameters<typeof startHost>[0] = {}) {
+    const got: HostActionRequest[] = []
+    const gone: string[] = []
+    const s = await startHost({ autoAllow: true, onAction: (r) => got.push(r), onActionGone: (id) => gone.push(id), ...opts })
+    const a = player(s, { invite: codeOf(s.host.createInvite('pc1').link) }, 'Sam')
+    await until(() => a.frames.length > 0)
+    return { s, a, got, gone }
+  }
+  const lastAck = (p: Player, id: string | null) => [...p.acks].reverse().find((x) => x.id === id)
+
+  it('sends an action to the DM window with who sent it, and answers the player', async () => {
+    const { s, a, got } = await joined()
+    expect(a.frames.at(-1)!.controls).toEqual({ ...DEFAULT_CONTROLS, takenOver: false })
+    const id = a.client.act({ kind: 'hp', change: 'damage', amount: 7, crit: false })
+    await until(() => got.length === 1)
+    expect(got[0]).toMatchObject({ characterId: 'pc1', characterName: 'Brindle', player: 'Sam', ask: false, shopId: null, action: { kind: 'hp', amount: 7 } })
+    expect(s.host.answer(got[0]!.id, 'done', 'HP 10 → 3')).toBe(true)
+    await until(() => !!lastAck(a, id))
+    expect(lastAck(a, id)).toEqual({ id, status: 'done', text: 'HP 10 → 3' })
+    // Each request is answered once.
+    expect(s.host.answer(got[0]!.id, 'done', 'again')).toBe(false)
+  })
+
+  it('tells the player it waits for the DM when the DM wants to be asked', async () => {
+    const { s, a, got } = await joined()
+    // Heroic Inspiration asks first by default.
+    const id = a.client.act({ kind: 'inspiration', on: true })
+    await until(() => got.length === 1 && !!lastAck(a, id))
+    expect(got[0]!.ask).toBe(true)
+    expect(lastAck(a, id)!.status).toBe('asked')
+    s.host.answer(got[0]!.id, 'refused', 'The DM said no.')
+    await until(() => lastAck(a, id)!.status === 'refused')
+  })
+
+  it('refuses what the DM turned off, while paused, taken over or looking back, without bothering the DM', async () => {
+    let past: string | null = null
+    const { s, a, got } = await joined({ actionsBlocked: () => past })
+    s.host.setControls({ ...DEFAULT_CONTROLS, rules: { ...DEFAULT_CONTROLS.rules, rolls: 'off' } })
+    await until(() => a.frames.at(-1)!.controls?.rules.rolls === 'off')
+    const off = a.client.act({ kind: 'roll', expr: '1d20', label: '', mode: 'normal' })
+    await until(() => !!lastAck(a, off))
+    expect(lastAck(a, off)).toMatchObject({ status: 'refused', text: ACT_REFUSED.off })
+
+    s.host.setTakenOver('pc1', true)
+    await until(() => a.frames.at(-1)!.controls?.takenOver === true)
+    const taken = a.client.act({ kind: 'deathSave' })
+    await until(() => !!lastAck(a, taken))
+    expect(lastAck(a, taken)!.text).toBe(ACT_REFUSED.takenOver)
+    expect(s.host.status().takenOver).toEqual(['pc1'])
+    s.host.setTakenOver('pc1', false)
+    await until(() => a.frames.at(-1)!.controls?.takenOver === false)
+
+    past = 'The DM is looking back at an earlier time.'
+    const back = a.client.act({ kind: 'deathSave' })
+    await until(() => !!lastAck(a, back))
+    expect(lastAck(a, back)!.text).toBe(past)
+    past = null
+
+    s.host.setPaused(true)
+    await until(() => a.last().paused)
+    const paused = a.client.act({ kind: 'deathSave' })
+    await until(() => !!lastAck(a, paused))
+    expect(lastAck(a, paused)!.text).toBe(ACT_REFUSED.paused)
+    expect(got).toHaveLength(0)
+  })
+
+  it('gives up on asks when the DM takes the character over, and when nobody answers', async () => {
+    const { s, a, got, gone } = await joined({ timing: { answerMs: 150 } })
+    const asked = a.client.act({ kind: 'inspiration', on: true })
+    await until(() => got.length === 1)
+    s.host.setTakenOver('pc1', true)
+    await until(() => lastAck(a, asked)?.status === 'refused')
+    expect(lastAck(a, asked)!.text).toBe(ACT_REFUSED.tookOver)
+    expect(gone).toEqual([got[0]!.id])
+    s.host.setTakenOver('pc1', false)
+    await until(() => a.frames.at(-1)!.controls?.takenOver === false)
+
+    const slow = a.client.act({ kind: 'hp', change: 'heal', amount: 2, crit: false })
+    await until(() => lastAck(a, slow)?.status === 'refused', 3000)
+    expect(lastAck(a, slow)!.text).toBe(ACT_REFUSED.noAnswer)
+  })
+
+  it('limits how many actions may wait and how fast they come', async () => {
+    const { a, got } = await joined()
+    const ids = Array.from({ length: 7 }, () => a.client.act({ kind: 'inspiration', on: true }))
+    await until(() => ids.every((id) => !!lastAck(a, id)))
+    const refused = ids.filter((id) => lastAck(a, id)!.status === 'refused')
+    // Five asks may wait; the rest are refused (as too many or too fast), and the DM never sees them.
+    expect(got.length).toBeLessThanOrEqual(5)
+    expect(refused.length).toBe(ids.length - got.length)
+  })
+
+  it('refuses malformed actions by closing the connection', async () => {
+    const s = await startHost({ autoAllow: true, onAction: () => undefined })
+    const r = await rawConnect(s.port)
+    r.sock.write(encodeMessage({ t: 'hello', v: GAME_PROTOCOL_VERSION, name: 'Sam', invite: codeOf(s.host.createInvite('pc1').link) }))
+    await until(() => r.got.some((m) => (m as { t: string }).t === 'frame'))
+    r.sock.write(encodeMessage({ t: 'act', id: 'a1', action: { kind: 'hp', change: 'damage', amount: 1e9, crit: false } }))
+    await until(() => r.closed())
+  })
+})
+
+describe('sharing with players (22b)', () => {
+  it('sends each player only what is shared with them, and serves only those files', async () => {
+    const views = new Map<string, SharedView>()
+    const s = await startHost({ autoAllow: true, sharedViews: () => [...views.values()], onAction: () => undefined })
+    const a = player(s, { invite: codeOf(s.host.createInvite('pc1').link) }, 'Sam')
+    const b = player(s, { invite: codeOf(s.host.createInvite('pc2').link) }, 'Kit')
+    await until(() => a.frames.length > 0 && b.frames.length > 0)
+
+    const shop = s.host.share({ kind: 'shop', refId: 'shop1', characterId: null })
+    views.set(shop.id, { ...shopView, id: shop.id })
+    const map = s.host.share({ kind: 'map', refId: 'm2', characterId: 'pc2' })
+    views.set(map.id, { kind: 'map', id: map.id, title: 'Old chart', imagePath: 'maps/secret.png', width: 10, height: 10 })
+    s.host.publish()
+    await until(() => a.frames.at(-1)!.shared.length === 1 && b.frames.at(-1)!.shared.length === 2)
+    expect(a.frames.at(-1)!.shared.map((v) => v.kind)).toEqual(['shop'])
+    expect(JSON.stringify(a.frames.at(-1))).not.toContain('Old chart')
+    // The chart's file goes only to the player it was shared with.
+    expect(await a.client.asset('maps/secret.png')).toBeNull()
+    expect((await b.client.asset('maps/secret.png'))?.toString()).toBe('dm only')
+
+    s.host.unshare(map.id)
+    await until(() => b.frames.at(-1)!.shared.length === 1)
+    expect(s.host.status().shared.map((r) => r.id)).toEqual([shop.id])
+    expect(s.data.shared).toHaveLength(1)
+  })
+
+  it('lets a player ask to buy only from a vendor shared with them', async () => {
+    const got: HostActionRequest[] = []
+    const views = new Map<string, SharedView>()
+    const s = await startHost({ autoAllow: true, sharedViews: () => [...views.values()], onAction: (r) => got.push(r) })
+    const a = player(s, { invite: codeOf(s.host.createInvite('pc1').link) }, 'Sam')
+    await until(() => a.frames.length > 0)
+    const mine = s.host.share({ kind: 'shop', refId: 'shop1', characterId: 'pc1' })
+    const theirs = s.host.share({ kind: 'shop', refId: 'shop2', characterId: 'pc2' })
+    views.set(mine.id, { ...shopView, id: mine.id })
+    const ok = a.client.act({ kind: 'buy', share: mine.id, itemId: 'i1', qty: 2 })
+    const no = a.client.act({ kind: 'buy', share: theirs.id, itemId: 'i1', qty: 1 })
+    await until(() => got.length === 1 && a.acks.some((x) => x.id === no))
+    expect(got[0]).toMatchObject({ shopId: 'shop1', ask: true, action: { kind: 'buy', itemId: 'i1', qty: 2 } })
+    expect(a.acks.find((x) => x.id === ok)!.status).toBe('asked')
+    expect(a.acks.find((x) => x.id === no)).toMatchObject({ status: 'refused', text: ACT_REFUSED.notShared })
+  })
+
+  it('keeps one share per item and player, and sharing with everyone replaces the single ones', () => {
+    let list = withShared([], { kind: 'handout', refId: 'h1', characterId: 'pc1' }, 1, 'a').list
+    list = withShared(list, { kind: 'handout', refId: 'h1', characterId: 'pc1' }, 2, 'b').list
+    expect(list.map((r) => r.id)).toEqual(['b'])
+    list = withShared(list, { kind: 'handout', refId: 'h1', characterId: 'pc2' }, 3, 'c').list
+    expect(list).toHaveLength(2)
+    const all = withShared(list, { kind: 'handout', refId: 'h1', characterId: null }, 4, 'd')
+    expect(all.list.map((r) => r.id)).toEqual(['d'])
+    // Already shared with everyone: sharing with one player changes nothing.
+    const again = withShared(all.list, { kind: 'handout', refId: 'h1', characterId: 'pc1' }, 5, 'e')
+    expect(again.ref.id).toBe('d')
+    expect(again.list).toHaveLength(1)
+    expect(() => withShared([], { kind: 'quest', refId: 'q1', characterId: null }, 1, 'x')).toThrow()
+    expect(() => withShared([], { kind: 'map', refId: '../evil', characterId: null }, 1, 'x')).toThrow()
   })
 })

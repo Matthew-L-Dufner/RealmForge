@@ -11,6 +11,7 @@ import { useActiveRules } from '../../stores/houseRulesStore'
 import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign } from '../../stores/worldStore'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
+import { ShareWithPlayers } from '../players/ShareWithPlayers'
 import { Button } from '../ui/button'
 import { Input, NativeSelect } from '../ui/input'
 
@@ -77,6 +78,7 @@ export function ShopCounterDrawer({ shopId }: { shopId: string }) {
           <span className="flex-1 truncate">
             {buyer ? ownerName(buyer) : 'Party stash'}: <span className="text-foreground">{purse ? formatCoins(purse) : '—'}</span>
           </span>
+          <ShareWithPlayers kind="shop" refId={page.id} size="icon-sm" label="Share this vendor with players" />
           <Button size="sm" variant="ghost" onClick={() => openEntityPage({ kind: 'wiki', id: page.id })}>
             <ExternalLink /> Edit shop
           </Button>

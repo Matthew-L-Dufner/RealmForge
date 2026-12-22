@@ -9,18 +9,30 @@ import {
   HANDSHAKE_MS,
   INVITE_TTL_MS,
   MAX_PLAYERS,
+  MAX_SHARED,
+  SHARED_KINDS,
+  actionKindOf,
   frameAssetPaths,
   inviteLink,
+  normalizeControls,
   readClientMessage,
+  sharedAssetPaths,
+  type ActStatus,
   type ByeReason,
   type ClientMessage,
+  type HostActionRequest,
   type HostInviteView,
   type HostJoinRequest,
   type HostMessage,
   type HostPlayerView,
   type HostStatus,
+  type PlayerAction,
+  type PlayerControls,
   type PlayerSheet,
-  type RefuseReason
+  type RefuseReason,
+  type SharedKind,
+  type SharedRef,
+  type SharedView
 } from '../../shared/gameProtocol'
 import type { PlayerFrame } from '../../shared/playerView'
 import { certToText, type HostIdentity } from './hostIdentity'
@@ -60,6 +72,10 @@ export interface HostGameData {
   port: number
   /** Addresses the DM picked last time. */
   addresses: string[]
+  /** What players may do (22b). */
+  controls: PlayerControls
+  /** What is shared with players (22b). */
+  shared: SharedRef[]
 }
 
 export type JoinRequest = HostJoinRequest
@@ -73,9 +89,17 @@ export interface GameHostOptions {
   characters(): { id: string; name: string }[]
   /** The latest player-safe frame and this character's sheet. */
   view(characterId: string): { frame: PlayerFrame; you: PlayerSheet | null }
+  /** Every shared item as players see it, by share id (the host picks each player's own). */
+  sharedViews?(): readonly SharedView[]
   readAsset(path: string): Promise<Buffer | null>
   onChange(): void
   onJoinRequest(req: JoinRequest): void
+  /** A player's action, checked here, for the DM's window to check against the character and apply (or ask about). */
+  onAction?(req: HostActionRequest): void
+  /** An action waiting for the DM went away (the player left, the DM took over, nobody answered). */
+  onActionGone?(id: string): void
+  /** Why no action can be applied right now (e.g. the DM is looking at the past), else null. */
+  actionsBlocked?(): string | null
   now?: () => number
   timing?: Partial<HostTiming>
 }
@@ -85,11 +109,13 @@ export interface HostTiming {
   pingMs: number
   /** Dropped when nothing came back for this long. */
   silenceMs: number
-  /** How long a join may wait for the DM. */
+  /** How long a join (or an "ask me first" action) may wait for the DM. */
   approvalMs: number
+  /** How long an action may wait for the DM's window to apply it. */
+  answerMs: number
 }
 
-const DEFAULT_TIMING: HostTiming = { handshakeMs: HANDSHAKE_MS, pingMs: 15_000, silenceMs: 45_000, approvalMs: 10 * 60_000 }
+const DEFAULT_TIMING: HostTiming = { handshakeMs: HANDSHAKE_MS, pingMs: 15_000, silenceMs: 45_000, approvalMs: 10 * 60_000, answerMs: 20_000 }
 /** Failed joins per address per minute before that address has to wait. */
 const MAX_FAILURES = 5
 const FAILURE_WINDOW_MS = 60_000
@@ -99,6 +125,31 @@ const MAX_QUEUED_ASSETS = 32
 const MAX_ALLOWED_PATHS = 4000
 /** Skip frames to a player who isn't reading (more than this waiting to be sent). */
 const MAX_BACKLOG = 32 * 1024 * 1024
+/** Actions of one player waiting for an answer, and of those, waiting for the DM to decide. */
+const MAX_PENDING_ACTIONS = 12
+const MAX_ASKED_ACTIONS = 5
+
+/** What a player is told when the host refuses an action itself. */
+export const ACT_REFUSED = {
+  slow: 'Slow down a little: too many actions at once.',
+  paused: 'The DM has paused the game.',
+  takenOver: 'The DM is handling your character right now.',
+  off: 'The DM has turned that off.',
+  notShared: 'That vendor isn’t shared with you any more.',
+  busy: 'Too many requests are waiting. Give the DM a moment.',
+  noDm: 'The DM’s RealmForge isn’t taking actions right now.',
+  noAnswer: 'The DM’s RealmForge didn’t answer. Try again.',
+  noDecision: 'The DM didn’t answer in time.',
+  tookOver: 'The DM took over your character.'
+} as const
+
+interface PendingAction {
+  connId: string
+  actId: string
+  characterId: string
+  ask: boolean
+  timer: ReturnType<typeof setTimeout>
+}
 
 interface Conn {
   id: string
@@ -114,6 +165,8 @@ interface Conn {
   inviteId: string | null
   since: number
   allowed: Set<string>
+  /** Actions per second (on top of the message limit). */
+  actLimit: RateLimit
   lastHeard: number
   assets: Promise<void>
   queued: number
@@ -140,6 +193,9 @@ export class GameHost {
   private port = 0
   private paused = false
   private error: string | null = null
+  /** Characters the DM has taken over (this hosting session only). */
+  private takenOver = new Set<string>()
+  private requests = new Map<string, PendingAction>()
   private readonly now: () => number
   private readonly timing: HostTiming
 
@@ -213,6 +269,12 @@ export class GameHost {
   /** Tells every player the game stopped and closes the port. */
   async stop(error: string | null = null): Promise<void> {
     for (const c of [...this.conns.values()]) this.bye(c, 'stopped')
+    for (const [id, r] of this.requests) {
+      clearTimeout(r.timer)
+      if (r.ask) this.o.onActionGone?.(id)
+    }
+    this.requests.clear()
+    this.takenOver.clear()
     if (this.pingTimer) clearInterval(this.pingTimer)
     this.pingTimer = null
     const servers = this.servers
@@ -245,6 +307,55 @@ export class GameHost {
   setAskEveryTime(ask: boolean): void {
     this.o.data.askEveryTime = ask
     this.save()
+    this.o.onChange()
+  }
+
+  /** What players may do (each player's window greys out what is off). */
+  setControls(controls: unknown): void {
+    this.o.data.controls = normalizeControls(controls)
+    this.save()
+    this.publish()
+    this.o.onChange()
+  }
+
+  /** Locks (or unlocks) one character's controls while the DM handles it. */
+  setTakenOver(characterId: string, on: boolean): void {
+    if (on === this.takenOver.has(characterId)) return
+    if (on) {
+      this.takenOver.add(characterId)
+      for (const [id, r] of this.requests) if (r.characterId === characterId && r.ask) this.giveUp(id, ACT_REFUSED.tookOver)
+    } else this.takenOver.delete(characterId)
+    if (!this.paused) for (const c of this.conns.values()) if (c.state === 'joined' && c.characterId === characterId) this.sendView(c)
+    this.o.onChange()
+  }
+
+  /** The DM's window answers an action: done (with the result) or refused (with the reason). */
+  answer(id: string, status: Exclude<ActStatus, 'asked'>, text: string): boolean {
+    const r = this.requests.get(id)
+    if (!r) return false
+    clearTimeout(r.timer)
+    this.requests.delete(id)
+    const c = this.conns.get(r.connId)
+    if (c && c.state === 'joined') this.send(c, { t: 'ack', id: r.actId, status, text: text.slice(0, 300) })
+    return true
+  }
+
+  /** Shares a shop, handout or map with everyone (`characterId` null) or one character. */
+  share(input: { kind: unknown; refId: unknown; characterId: unknown }): SharedRef {
+    const next = withShared(this.o.data.shared, input, this.now(), randomId(9))
+    this.o.data.shared = next.list
+    this.save()
+    this.publish()
+    this.o.onChange()
+    return next.ref
+  }
+
+  unshare(id: string): void {
+    const before = this.o.data.shared.length
+    this.o.data.shared = this.o.data.shared.filter((r) => r.id !== id)
+    if (this.o.data.shared.length === before) return
+    this.save()
+    this.publish()
     this.o.onChange()
   }
 
@@ -352,7 +463,10 @@ export class GameHost {
       fingerprint: this.o.identity.fingerprint,
       players,
       invites: this.o.data.invites.map((i) => this.inviteView(i)).filter((v): v is HostInviteView => !!v),
-      error: this.error
+      error: this.error,
+      controls: this.o.data.controls,
+      takenOver: [...this.takenOver],
+      shared: [...this.o.data.shared]
     }
   }
 
@@ -382,6 +496,7 @@ export class GameHost {
       inviteId: null,
       since: this.now(),
       allowed: new Set(),
+      actLimit: new RateLimit(8, 3, this.now),
       lastHeard: this.now(),
       assets: Promise.resolve(),
       queued: 0,
@@ -437,6 +552,61 @@ export class GameHost {
     }
     if (c.state !== 'joined') return this.close(c)
     if (msg.t === 'asset') this.queueAsset(c, msg.path)
+    else if (msg.t === 'act') this.act(c, msg.id, msg.action)
+  }
+
+  /**
+   * A player's action: checked here (paused, taken over, the DM's setting for its kind, a vendor
+   * shared with this player, how many are waiting), then handed to the DM's window, which checks
+   * it against the character and applies it. "Ask me first" kinds are answered "waiting" at once.
+   */
+  private act(c: Conn, actId: string, action: PlayerAction): void {
+    const refuse = (text: string) => this.send(c, { t: 'ack', id: actId, status: 'refused', text })
+    const characterId = c.characterId
+    if (!characterId) return
+    if (!c.actLimit.take()) return void refuse(ACT_REFUSED.slow)
+    if (this.paused) return void refuse(ACT_REFUSED.paused)
+    if (this.takenOver.has(characterId)) return void refuse(ACT_REFUSED.takenOver)
+    const rule = this.o.data.controls.rules[actionKindOf(action)]
+    if (rule === 'off') return void refuse(ACT_REFUSED.off)
+    const blocked = this.o.actionsBlocked?.() ?? null
+    if (blocked) return void refuse(blocked)
+    let shopId: string | null = null
+    if (action.kind === 'buy') {
+      const ref = this.o.data.shared.find((r) => r.id === action.share && r.kind === 'shop' && (r.characterId === null || r.characterId === characterId))
+      if (!ref) return void refuse(ACT_REFUSED.notShared)
+      shopId = ref.refId
+    }
+    const waiting = [...this.requests.values()].filter((r) => r.connId === c.id)
+    const ask = rule === 'ask'
+    if (waiting.length >= MAX_PENDING_ACTIONS || (ask && waiting.filter((r) => r.ask).length >= MAX_ASKED_ACTIONS)) return void refuse(ACT_REFUSED.busy)
+    if (!this.o.onAction) return void refuse(ACT_REFUSED.noDm)
+    const id = randomId(9)
+    const timer = setTimeout(() => this.giveUp(id, ask ? ACT_REFUSED.noDecision : ACT_REFUSED.noAnswer), ask ? this.timing.approvalMs : this.timing.answerMs)
+    timer.unref?.()
+    this.requests.set(id, { connId: c.id, actId, characterId, ask, timer })
+    const character = this.o.characters().find((ch) => ch.id === characterId)
+    if (ask) this.send(c, { t: 'ack', id: actId, status: 'asked', text: 'Waiting for the DM.' })
+    this.o.onAction({ id, characterId, characterName: character?.name ?? '?', player: c.name || 'Player', action, shopId, ask, at: this.now() })
+  }
+
+  /** Refuses a waiting action and tells the DM's window it went away. */
+  private giveUp(id: string, text: string): void {
+    const r = this.requests.get(id)
+    if (!r) return
+    this.answer(id, 'refused', text)
+    this.o.onActionGone?.(id)
+  }
+
+  /** The shared items this character may see, as the DM's window built them. */
+  private sharedFor(characterId: string): SharedView[] {
+    const refs = this.o.data.shared.filter((r) => r.characterId === null || r.characterId === characterId)
+    if (refs.length === 0) return []
+    const views = new Map((this.o.sharedViews?.() ?? []).map((v) => [v.id, v]))
+    return refs.flatMap((r) => {
+      const v = views.get(r.id)
+      return v && v.kind === r.kind ? [v] : []
+    })
   }
 
   private hello(c: Conn, msg: Extract<ClientMessage, { t: 'hello' }>): void {
@@ -537,11 +707,13 @@ export class GameHost {
   private sendView(c: Conn): void {
     if (!c.characterId || c.socket.writableLength > MAX_BACKLOG) return
     const { frame, you } = this.o.view(c.characterId)
-    for (const p of frameAssetPaths(frame, you)) {
+    const shared = this.sharedFor(c.characterId)
+    for (const p of [...frameAssetPaths(frame, you), ...sharedAssetPaths(shared)]) {
       if (c.allowed.size >= MAX_ALLOWED_PATHS) c.allowed.clear()
       c.allowed.add(p)
     }
-    this.send(c, { t: 'frame', frame, you })
+    const controls = { ...this.o.data.controls, takenOver: this.takenOver.has(c.characterId) }
+    this.send(c, { t: 'frame', frame, you, controls, shared })
   }
 
   private queueAsset(c: Conn, path: string): void {
@@ -627,6 +799,12 @@ export class GameHost {
     c.timer = null
     c.state = 'closed'
     this.conns.delete(c.id)
+    for (const [id, r] of this.requests) {
+      if (r.connId !== c.id) continue
+      clearTimeout(r.timer)
+      this.requests.delete(id)
+      if (r.ask) this.o.onActionGone?.(id)
+    }
     if (c.deviceId) {
       const device = this.o.data.devices.find((d) => d.id === c.deviceId)
       if (device && wasListed) {
@@ -686,5 +864,29 @@ export class GameHost {
 }
 
 export function emptyHostGameData(port: number): HostGameData {
-  return { devices: [], invites: [], askEveryTime: false, port, addresses: [] }
+  return { devices: [], invites: [], askEveryTime: false, port, addresses: [], controls: normalizeControls(null), shared: [] }
+}
+
+const SHARE_REF_RE = /^[A-Za-z0-9:._-]{1,80}$/
+
+/**
+ * Adds a share (pure, also used while not hosting): the same item with the same player replaces
+ * the old share; sharing with everyone replaces that item's one-player shares.
+ */
+export function withShared(list: readonly SharedRef[], input: { kind: unknown; refId: unknown; characterId: unknown }, at: number, id: string): { list: SharedRef[]; ref: SharedRef } {
+  const kind = input.kind as SharedKind
+  if (!SHARED_KINDS.includes(kind)) throw new Error('Only shops, handouts and maps can be shared.')
+  if (typeof input.refId !== 'string' || !SHARE_REF_RE.test(input.refId)) throw new Error('That item can’t be shared.')
+  const characterId = input.characterId === null || input.characterId === undefined ? null : input.characterId
+  if (characterId !== null && (typeof characterId !== 'string' || !SHARE_REF_RE.test(characterId))) throw new Error('That character can’t be shared with.')
+  const refId = input.refId
+  const rest = list.filter((r) => !(r.kind === kind && r.refId === refId && (characterId === null || r.characterId === characterId)))
+  if (characterId !== null && rest.some((r) => r.kind === kind && r.refId === refId && r.characterId === null)) {
+    // Already shared with everyone.
+    const ref = rest.find((r) => r.kind === kind && r.refId === refId && r.characterId === null)!
+    return { list: rest, ref }
+  }
+  if (rest.length >= MAX_SHARED) throw new Error(`At most ${MAX_SHARED} things can be shared at once. Stop sharing something first.`)
+  const ref: SharedRef = { id, kind, refId, characterId: characterId as string | null, at }
+  return { list: [...rest, ref], ref }
 }

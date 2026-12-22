@@ -761,7 +761,7 @@ export type MapStatePatch = Partial<Pick<MapStateRecord, 'fogEnabled' | 'fog' | 
 
 /* ------------------------------- Handouts ------------------------------- */
 
-export const HANDOUT_KINDS = ['image', 'text'] as const
+export const HANDOUT_KINDS = ['image', 'text', 'video'] as const
 export type HandoutKind = (typeof HANDOUT_KINDS)[number]
 
 /** Something to show the players: a picture (letter, portrait, item) or a text. Scoped like pins. */

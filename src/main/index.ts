@@ -21,7 +21,7 @@ protocol.registerSchemesAsPrivileged([
   // Files of a game joined on another PC (Phase 22a), from memory: `rforge-remote://game/<path>`.
   {
     scheme: REMOTE_SCHEME,
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
   }
 ])
 
@@ -135,7 +135,8 @@ function openPlayerView(): void {
     title: 'RealmForge — Player View',
     backgroundColor: '#000000',
     autoHideMenuBar: true,
-    webPreferences: secureWebPreferences()
+    // A clip handout shown on the table plays without anyone clicking the TV.
+    webPreferences: { ...secureWebPreferences(), autoplayPolicy: 'no-user-gesture-required' }
   })
   playerWindow.on('closed', () => {
     playerWindow = null
@@ -169,7 +170,7 @@ function openJoinWindow(): void {
     title: 'RealmForge — Joined game',
     backgroundColor: '#000000',
     autoHideMenuBar: true,
-    webPreferences: secureWebPreferences()
+    webPreferences: { ...secureWebPreferences(), autoplayPolicy: 'no-user-gesture-required' }
   })
   joinWindow.on('closed', () => {
     joinWindow = null
@@ -194,7 +195,7 @@ function closeJoinWindow(): void {
 
 /** The Player View windows only render frames; they may call nothing else. */
 const PLAYER_VIEW_CHANNELS = new Set(['playerView:current', 'playerView:toggleFullscreen'])
-const JOIN_WINDOW_CHANNELS = new Set(['join:current', 'join:status', 'join:leave', 'playerView:toggleFullscreen'])
+const JOIN_WINDOW_CHANNELS = new Set(['join:current', 'join:status', 'join:leave', 'join:act', 'playerView:toggleFullscreen'])
 function ipcChannelAllowed(event: Electron.IpcMainInvokeEvent, channel: string): boolean {
   const id = event.sender.id
   if (playerWindow && !playerWindow.isDestroyed() && playerWindow.webContents.id === id) return PLAYER_VIEW_CHANNELS.has(channel)
@@ -202,7 +203,28 @@ function ipcChannelAllowed(event: Electron.IpcMainInvokeEvent, channel: string):
   return true
 }
 
-const REMOTE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' }
+const REMOTE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  webm: 'video/webm'
+}
+
+/** A `Range: bytes=a-b` request for part of a clip (the video player seeks with these). */
+function byteRange(header: string | null, size: number): { start: number; end: number } | null {
+  const m = header && /^bytes=(\d*)-(\d*)$/.exec(header.trim())
+  if (!m || (!m[1] && !m[2])) return null
+  let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+  let end = m[1] && m[2] ? Number(m[2]) : size - 1
+  end = Math.min(end, size - 1)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return null
+  start = Math.max(0, start)
+  return { start, end }
+}
 
 /** Serves a joined game's files from memory (fetched from the DM's PC only when frames show them). */
 function registerRemoteProtocol(): void {
@@ -218,9 +240,15 @@ function registerRemoteProtocol(): void {
     const type = REMOTE_TYPES[rel.slice(rel.lastIndexOf('.') + 1).toLowerCase()]
     const data = type ? await game.joinAsset(rel) : null
     if (!data) return new Response('Not found', { status: 404 })
-    return new Response(new Uint8Array(data), {
-      headers: { 'Content-Type': type!, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' }
-    })
+    const headers = { 'Content-Type': type!, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' }
+    const range = type!.startsWith('video/') ? byteRange(request.headers.get('range'), data.length) : null
+    if (range) {
+      return new Response(new Uint8Array(data.subarray(range.start, range.end + 1)), {
+        status: 206,
+        headers: { ...headers, 'Content-Range': `bytes ${range.start}-${range.end}/${data.length}`, 'Content-Length': String(range.end - range.start + 1) }
+      })
+    }
+    return new Response(new Uint8Array(data), { headers })
   })
 }
 

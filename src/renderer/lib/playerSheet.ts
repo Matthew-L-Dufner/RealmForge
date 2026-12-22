@@ -1,4 +1,4 @@
-import type { CharacterRecord, LootItemRecord, XpMode } from '@shared/domain'
+import type { CharacterRecord, EncounterRecord, LootItemRecord, XpMode } from '@shared/domain'
 import type { PlayerSheet } from '@shared/gameProtocol'
 import { normalizeSheet } from '@shared/pcSheet'
 import { normalizeSpellcasting } from '@shared/spellcasting'
@@ -11,9 +11,11 @@ import { normalizeSpellcasting } from '@shared/spellcasting'
 export function buildPlayerSheet(
   c: CharacterRecord,
   loot: LootItemRecord[],
-  opts: { xpMode: XpMode; deathSaves: boolean }
+  opts: { xpMode: XpMode; deathSaves: boolean; /** The running fight (players' own token and turn). */ encounter?: EncounterRecord | null }
 ): PlayerSheet {
   const sc = normalizeSpellcasting(c.spellcasting)
+  const fight = opts.encounter?.status === 'running' ? opts.encounter : null
+  const combatant = fight?.combatants.find((x) => x.kind === 'pc' && x.refId === c.id) ?? null
   const sheet = normalizeSheet(c.sheet)
   const ds = sheet.deathSaves
   return {
@@ -47,6 +49,8 @@ export function buildPlayerSheet(
       .filter((l) => l.ownerId === c.id)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
       .map((l) => ({ name: l.name, qty: l.qty, attuned: l.attuned })),
-    languages: [...sheet.languages]
+    languages: [...sheet.languages],
+    token: combatant?.token && !combatant.hidden ? { id: combatant.id, mapId: combatant.token.mapId } : null,
+    myTurn: !!combatant && fight?.turnId === combatant.id
   }
 }
