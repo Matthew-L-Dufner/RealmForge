@@ -1,5 +1,18 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { PLAYER_FRAME_EVENT, PLAYER_STATUS_EVENT, type IpcArgs, type IpcChannel, type IpcResult, type RealmForgeApi } from './types'
+import {
+  HOST_CHANGED_EVENT,
+  HOST_REQUEST_EVENT,
+  JOIN_CHANGED_EVENT,
+  JOIN_FRAME_EVENT,
+  JOIN_INVITE_EVENT,
+  PLAYER_FRAME_EVENT,
+  PLAYER_STATUS_EVENT,
+  type IpcArgs,
+  type IpcChannel,
+  type IpcResult,
+  type RealmForgeApi
+} from './types'
+import type { HostJoinRequest, HostStatus, JoinStatus, PlayerSheet } from '../shared/gameProtocol'
 import type { PlayerFrame } from '../shared/playerView'
 
 /** Subscribes to an event Main sends this window; returns an unsubscribe function. */
@@ -103,6 +116,36 @@ const api: RealmForgeApi = {
     toggleFullscreen: () => invoke('playerView:toggleFullscreen'),
     onFrame: (cb) => on<PlayerFrame>(PLAYER_FRAME_EVENT, cb),
     onStatus: (cb) => on<boolean>(PLAYER_STATUS_EVENT, cb)
+  },
+  host: {
+    addresses: () => invoke('host:addresses'),
+    status: () => invoke('host:status'),
+    start: (opts) => invoke('host:start', opts),
+    stop: () => invoke('host:stop'),
+    invite: (characterId) => invoke('host:invite', characterId),
+    cancelInvite: (id) => invoke('host:cancelInvite', id),
+    decide: (requestId, allow) => invoke('host:decide', requestId, allow),
+    kick: (deviceId) => invoke('host:kick', deviceId),
+    remove: (deviceId) => invoke('host:remove', deviceId),
+    pause: (paused) => invoke('host:pause', paused),
+    askEveryTime: (ask) => invoke('host:askEveryTime', ask),
+    publish: (frame, sheets) => invoke('host:publish', frame, sheets),
+    onChanged: (cb) => on<HostStatus>(HOST_CHANGED_EVENT, cb),
+    onJoinRequest: (cb) => on<HostJoinRequest>(HOST_REQUEST_EVENT, cb)
+  },
+  join: {
+    read: (text) => invoke('join:read', text),
+    pending: () => invoke('join:pending'),
+    start: (args) => invoke('join:start', args),
+    leave: () => invoke('join:leave'),
+    status: () => invoke('join:status'),
+    current: () => invoke('join:current'),
+    games: () => invoke('join:games'),
+    forget: (id) => invoke('join:forget', id),
+    playerName: () => invoke('join:playerName'),
+    onChanged: (cb) => on<JoinStatus>(JOIN_CHANGED_EVENT, cb),
+    onFrame: (cb) => on<{ frame: PlayerFrame; you: PlayerSheet | null }>(JOIN_FRAME_EVENT, cb),
+    onInvite: (cb) => on<string>(JOIN_INVITE_EVENT, cb)
   },
   mapState: {
     get: (mapId) => invoke('mapState:get', mapId),

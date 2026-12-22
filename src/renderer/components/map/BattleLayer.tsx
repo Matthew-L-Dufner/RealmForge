@@ -1,7 +1,7 @@
 import type Konva from 'konva'
 import { memo } from 'react'
 import { Circle, Group, Image as KImage, Layer, Line, Text } from 'react-konva'
-import { assetUrl } from '@preload/types'
+import { useAssetUrl } from '../assetUrl'
 import type { PlayerHealth } from '@shared/playerView'
 import type { AreaGeometry, BattleTokenView, TokenSide } from '../../lib/battleMap'
 import { useHtmlImage } from './useHtmlImage'
@@ -43,6 +43,7 @@ export const BattleToken = memo(function BattleToken({
   onMove?(id: string, x: number, y: number, free: boolean): void
 }) {
   const inv = 1 / scale
+  const assetUrl = useAssetUrl()
   const [image] = useHtmlImage(t.portraitPath ? assetUrl(t.portraitPath) : null)
   // Small tokens stay big enough to see and grab when zoomed out.
   const r = Math.max(t.size / 2, 9 * inv)

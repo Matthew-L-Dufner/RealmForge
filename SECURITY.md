@@ -1,9 +1,10 @@
 # Security
 
 RealmForge is an offline desktop app. It stores everything in local world folders and makes no
-network requests at runtime, with one opt-in exception: *Analyze with Claude* in the import
-dialog (see below). This file describes how the app is hardened and how to
-report a problem.
+requests to the internet at runtime, with one opt-in exception: *Analyze with Claude* in the import
+dialog (see below). Players can also join a DM's game from their own PCs on the same network or a
+private network app (*Hosting a game*, below); that is off unless the DM turns it on. This file
+describes how the app is hardened and how to report a problem.
 
 ## Reporting a vulnerability
 
@@ -23,6 +24,8 @@ to reproduce and the affected version. You should get a reply within a week.
 **IPC** (`src/main/ipc/handle.ts`)
 - The renderer only reaches Main through the typed `window.api` bridge.
 - Every IPC handler checks that the call comes from one of the app's own pages and rejects anything else.
+- The Player View window and the joined-game window may call only the few channels they need
+  (`setIpcChannelGuard`); anything else is refused.
 - File dialogs are shown by Main, so the renderer never chooses arbitrary paths.
 
 **Local files** (`src/main/services/assetStore.ts`)
@@ -71,6 +74,54 @@ to reproduce and the affected version. You should get a reply within a week.
   the renderer. Without OS encryption it is kept in memory for the session only.
 - Claude's answer is treated as untrusted input and goes through the same validation and review
   screen as any file.
+
+**Hosting a game** (`src/main/services/gameHost.ts`, `gameClient.ts`, `gameWire.ts`, `hostIdentity.ts`,
+`gameStores.ts`, `src/main/ipc/game.ts`, `src/shared/gameProtocol.ts`)
+
+This lets a DM's players watch the campaign from RealmForge on their own Windows PCs, in the same
+room (home network) or online through a private network app such as Tailscale or ZeroTier.
+RealmForge has no servers, relays or accounts and still makes no requests to the internet.
+
+- *Off by default.* Nothing listens until the DM clicks *Start hosting* in the Players panel of an
+  open campaign. The app then listens on one TCP port (default 47610, 1024–65535 allowed) and only
+  on the addresses the DM ticks, never on all interfaces. Hosting stops when the DM stops it, the
+  campaign or world closes, a backup is restored or the app quits. When Windows asks whether
+  RealmForge may use the network, allow it on **private networks** only.
+- *TLS 1.3 only, no web server.* Messages are length-prefixed JSON over TLS 1.3 (key exchange
+  X25519MLKEM768, then X25519 or P-384). There are no HTTP pages, nothing a browser can open.
+- *Certificate pinning.* The host makes a self-signed ECDSA P-384 certificate once (valid for 20
+  years, from 2020 so a PC whose clock runs behind still accepts it). The invite link carries the
+  certificate itself (about 500 characters), and the player's app trusts that certificate and
+  nothing else for the game: it is the only certificate authority for the connection, TLS
+  certificate checks stay on, and in place of the host-name check (an invite names IP addresses,
+  which the certificate doesn't list) the host must show exactly that certificate, byte for byte.
+  The app checks this again when TLS is up, before it sends anything. Any other certificate ends
+  the connection ("That isn't the DM's RealmForge"). Invite links name IP addresses only, so
+  joining never looks anything up in DNS.
+- *Invites and pairing.* Each invite is for one character: a 128-bit random code, valid for 24
+  hours and one use, cancellable. A link never joins by itself: the player's app asks *Join <game>
+  as <character>?* first, and the DM's app asks *Allow / Refuse*. Allowing pairs that PC with
+  its own 256-bit device secret, so it can come back without an invite (*Ask me each time* makes
+  the DM approve every reconnect). *Remove this PC* forgets the pairing; *Disconnect* ends the
+  session.
+- *Secrets at rest.* The host keeps only SHA-256 hashes of invite codes and device secrets and
+  compares them in constant time. Pairings are in the DM's user-data folder
+  (`game-hosting.json`, per world and campaign), never in the world folder, so world files,
+  campaign files and backups never carry them. The host key is encrypted with `safeStorage`
+  (`game-host.bin`); the player's paired games and device secrets too (`joined-games.bin.json`).
+  Without OS encryption both are kept in memory for the session only.
+- *Limits.* At most 8 players. A connection must authenticate within 10 seconds. Five failed
+  joins from one address within a minute and that address is refused for the rest of the minute.
+  Messages from players are capped at 64 KB and rate-limited; a malformed message, or anything but
+  a join before joining, closes the connection. Silent connections time out.
+- *What leaves the DM's PC.* Only the player-safe Player View frame (`buildPlayerFrame`: no DM
+  notes, hidden pins or combatants, monster HP or anything under fog) and that player's own
+  character (`buildPlayerSheet`: stats, HP, conditions, slots, spells, what they carry; never its
+  notes or item notes, or another player's sheet beyond the party bar). While paused, no new
+  frames are sent. Images are sent only when a frame shown to that player names them, and only regular files
+  in the world's `maps/`, `tokens/` and `handouts/` folders.
+- *On the player's PC.* Game images stay in memory and are shown in the joined-game window
+  through `rforge-remote://`; nothing from the game is written to disk except the pairing.
 
 ## For contributors
 

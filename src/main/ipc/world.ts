@@ -32,6 +32,7 @@ export function registerWorldIpc(ctx: MainContext): void {
   /** Lets a running backup or export finish before the connection is closed. */
   const beforeSwitch = async () => {
     ctx.closePlayerView()
+    await ctx.game.stopHosting(null)
     await worlds.settle()
   }
 
@@ -159,6 +160,7 @@ export function registerWorldIpc(ctx: MainContext): void {
   handle('backups:restore', async (_e, file, opts) => {
     if (typeof file !== 'string') throw new Error('Invalid backup')
     ctx.closePlayerView()
+    await ctx.game.stopHosting(null)
     return worlds.restoreBackup(file, { backupFirst: opts?.backupFirst !== false })
   })
   handle('backups:reveal', async (_e, file) => {
@@ -174,13 +176,25 @@ export function registerWorldIpc(ctx: MainContext): void {
   })
 
   handle('campaign:create', (_e, input) => worlds.createCampaign(input))
-  handle('campaign:open', (_e, id) => worlds.openCampaign(id))
-  handle('campaign:leave', () => {
+  handle('campaign:open', async (_e, id) => {
+    const session = worlds.openCampaign(id)
+    await ctx.game.campaignChanged()
+    return session
+  })
+  handle('campaign:leave', async () => {
     ctx.closePlayerView()
-    return worlds.leaveCampaign()
+    const session = worlds.leaveCampaign()
+    await ctx.game.campaignChanged()
+    return session
   })
   handle('campaign:update', (_e, id, patch) => worlds.updateCampaign(id, patch))
-  handle('campaign:delete', (_e, id) => worlds.deleteCampaign(id))
+  handle('campaign:delete', async (_e, id) => {
+    const worldId = worlds.session()?.world.id
+    const session = worlds.deleteCampaign(id)
+    await ctx.game.campaignChanged()
+    if (worldId) ctx.game.forgetCampaign(worldId, id)
+    return session
+  })
 
   /* --------------------------- saves & portability ------------------------ */
 
@@ -232,9 +246,11 @@ export function registerWorldIpc(ctx: MainContext): void {
     return dir
   })
 
-  handle('campaign:copyToWorld', (_e, id, args) => {
+  handle('campaign:copyToWorld', async (_e, id, args) => {
     if (typeof args?.targetDir !== 'string' || !path.isAbsolute(args.targetDir)) throw new Error('Invalid world folder')
     if (args.move && id === worlds.activeCampaignId) ctx.closePlayerView()
-    return worlds.copyCampaignToWorld(id, args.targetDir, { move: !!args.move, wholeWorld: !!args.wholeWorld })
+    const result = await worlds.copyCampaignToWorld(id, args.targetDir, { move: !!args.move, wholeWorld: !!args.wholeWorld })
+    await ctx.game.campaignChanged()
+    return result
   })
 }

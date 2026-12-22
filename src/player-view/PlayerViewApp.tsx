@@ -1,7 +1,8 @@
-import { Check, Circle as CircleIcon, MonitorPlay, Shield, Skull, Sparkles, Swords } from 'lucide-react'
+import { Check, Circle as CircleIcon, Crosshair, MonitorPlay, Pause, Shield, Skull, Sparkles, Swords, UserRound, WifiOff, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Group, Image as KImage, Layer, Stage, Text } from 'react-konva'
-import { assetUrl } from '@preload/types'
+import { remoteAssetUrl } from '@preload/types'
+import type { JoinStatus, PlayerSheet } from '@shared/gameProtocol'
 import {
   BLANK_FRAME,
   type PlayerBoardScene,
@@ -13,6 +14,7 @@ import {
   type PlayerPartyMember,
   type PlayerQuest
 } from '@shared/playerView'
+import { AssetUrlContext, useAssetUrl } from '../renderer/components/assetUrl'
 import { AreaShapeView, BattleToken, MeasureView } from '../renderer/components/map/BattleLayer'
 import { FogLayer } from '../renderer/components/map/FogLayer'
 import { GridOverlay } from '../renderer/components/map/GridLayer'
@@ -23,11 +25,19 @@ import { PIN_META } from '../renderer/lib/pins'
 import { QUEST_META } from '../renderer/lib/quests'
 import { cn } from '../renderer/lib/utils'
 
+/** `?remote=1`: a game joined on another PC (Phase 22a) instead of the DM's own second screen. */
+const REMOTE = new URLSearchParams(window.location.search).get('remote') === '1'
+
 /**
  * Player-facing display (second window, for a TV or external monitor). It only renders the
- * player-safe frames the DM window publishes; it never reads the world database itself.
+ * player-safe frames the DM window publishes; it never reads the world database itself. In
+ * remote mode it shows a game joined on another PC, with the player's own character.
  */
 export default function PlayerViewApp() {
+  return REMOTE ? <JoinedGameApp /> : <TableApp />
+}
+
+function TableApp() {
   const [frame, setFrame] = useState<PlayerFrame>(BLANK_FRAME)
   const idle = useIdleCursor()
 
@@ -40,7 +50,10 @@ export default function PlayerViewApp() {
       off()
     }
   }, [])
+  return <TableView frame={frame} idle={idle} />
+}
 
+function TableView({ frame, idle, map, overlay }: { frame: PlayerFrame; idle: boolean; map?: MapControls; overlay?: React.ReactNode }) {
   const { scene, initiative } = frame
   const party = frame.party && frame.party.length > 0 ? frame.party : null
   const bottom = initiative?.at === 'bottom'
@@ -52,7 +65,7 @@ export default function PlayerViewApp() {
       data-scene={scene.kind}
     >
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-        {scene.kind === 'map' && <MapScene scene={scene} />}
+        {scene.kind === 'map' && <MapScene scene={scene} controls={map} />}
         {scene.kind === 'board' && <BoardScene scene={scene} roomForParty={!!party} />}
         {scene.kind === 'handout' && <HandoutScene scene={scene} roomForParty={!!party} />}
         {scene.kind === 'blank' && <BlankScene message={scene.message} />}
@@ -63,6 +76,7 @@ export default function PlayerViewApp() {
           </div>
         )}
         {party && <PartyBar party={party} />}
+        {overlay}
       </main>
       {initiative && <InitiativeStrip init={initiative} />}
     </div>
@@ -139,10 +153,22 @@ function useGlide(target: StageView | null, key: string): StageView | null {
   return shown
 }
 
-function MapScene({ scene }: { scene: PlayerMapScene }) {
+/** A joined game's map can be panned and zoomed by the player; "Follow the table" goes back to the DM's view. */
+interface MapControls {
+  follow: boolean
+  setFollow(follow: boolean): void
+}
+
+const MIN_SCALE = 0.05
+const MAX_SCALE = 8
+
+function MapScene({ scene, controls }: { scene: PlayerMapScene; controls?: MapControls }) {
   const ref = useRef<HTMLDivElement>(null)
   const size = useSize(ref)
+  const assetUrl = useAssetUrl()
   const [image, status] = useHtmlImage(assetUrl(scene.imagePath))
+  const [local, setLocal] = useState<StageView | null>(null)
+  const drag = useRef<{ x: number; y: number; view: StageView } | null>(null)
 
   const target = useMemo(() => {
     const r = scene.view ?? { x: 0, y: 0, width: scene.width, height: scene.height }
@@ -154,12 +180,54 @@ function MapScene({ scene }: { scene: PlayerMapScene }) {
       y: size.height / 2 - (r.y + r.height / 2) * scale
     }
   }, [scene.view, scene.width, scene.height, size.width, size.height])
-  const view = useGlide(target, `${scene.mapId}:${size.width}x${size.height}`)
+  const glided = useGlide(target, `${scene.mapId}:${size.width}x${size.height}`)
+  const free = !!controls && !controls.follow
+  useEffect(() => {
+    if (!free) setLocal(null)
+  }, [free])
+  useEffect(() => setLocal(null), [scene.mapId])
+  const view = free && local ? local : glided
   const combat = scene.combat ?? []
   const areas = scene.areas ?? []
 
+  const onWheel = (e: React.WheelEvent) => {
+    if (!controls || !view || !ref.current) return
+    const box = ref.current.getBoundingClientRect()
+    const px = e.clientX - box.left
+    const py = e.clientY - box.top
+    const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, view.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))
+    const k = scale / view.scale
+    setLocal({ scale, x: px - (px - view.x) * k, y: py - (py - view.y) * k })
+    controls.setFollow(false)
+  }
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!controls || !view || e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = { x: e.clientX, y: e.clientY, view }
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (!d || !controls) return
+    const dx = e.clientX - d.x
+    const dy = e.clientY - d.y
+    if (Math.abs(dx) + Math.abs(dy) < 3 && controls.follow) return
+    setLocal({ scale: d.view.scale, x: d.view.x + dx, y: d.view.y + dy })
+    controls.setFollow(false)
+  }
+  const endDrag = () => {
+    drag.current = null
+  }
+
   return (
-    <div ref={ref} className="absolute inset-0">
+    <div
+      ref={ref}
+      className={cn('absolute inset-0', controls && 'cursor-grab active:cursor-grabbing')}
+      onWheel={controls ? onWheel : undefined}
+      onPointerDown={controls ? onPointerDown : undefined}
+      onPointerMove={controls ? onPointerMove : undefined}
+      onPointerUp={controls ? endDrag : undefined}
+      onPointerCancel={controls ? endDrag : undefined}
+    >
       {status === 'error' && <p className="grid h-full place-items-center text-sm text-muted-foreground">Map image could not be loaded.</p>}
       {view && (
         <Stage width={size.width} height={size.height} scaleX={view.scale} scaleY={view.scale} x={view.x} y={view.y} listening={false}>
@@ -229,6 +297,7 @@ function MapScene({ scene }: { scene: PlayerMapScene }) {
 }
 
 function HandoutScene({ scene, roomForParty }: { scene: PlayerHandoutScene; roomForParty: boolean }) {
+  const assetUrl = useAssetUrl()
   return (
     <div className={cn('flex h-full flex-col items-center justify-center gap-4 p-10', roomForParty && 'pb-32')}>
       {scene.imagePath ? (
@@ -347,6 +416,7 @@ function QuestCard({ quest: q }: { quest: PlayerQuest }) {
 }
 
 function KnownCard({ entry: e }: { entry: PlayerKnownEntry }) {
+  const assetUrl = useAssetUrl()
   return (
     <article className="flex gap-3 rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3" data-testid="board-known">
       {e.portraitPath && <img src={assetUrl(e.portraitPath)} alt="" className="size-14 shrink-0 rounded-md object-cover" />}
@@ -385,6 +455,7 @@ const HP_COLOR: Record<PlayerPartyMember['health'], string> = {
 }
 
 function PartyMemberCard({ member: m }: { member: PlayerPartyMember }) {
+  const assetUrl = useAssetUrl()
   const pct = m.hp.max > 0 ? Math.max(0, Math.min(100, (m.hp.current / m.hp.max) * 100)) : 0
   const tempPct = m.hp.max > 0 ? Math.min(100 - pct, (m.hp.temp / m.hp.max) * 100) : 0
   return (
@@ -523,6 +594,262 @@ function InitiativeStrip({ init }: { init: NonNullable<PlayerFrame['initiative']
             </span>
           </div>
         ))}
+      </div>
+    </aside>
+  )
+}
+
+/* ---------------------------- A joined game ---------------------------- */
+
+/**
+ * A game joined on another PC (Phase 22a): the same scenes as the TV, the player's own character
+ * beside them, a map the player can pan and zoom, and how the connection is doing.
+ */
+function JoinedGameApp() {
+  const [view, setView] = useState<{ frame: PlayerFrame; you: PlayerSheet | null } | null>(null)
+  const [status, setStatus] = useState<JoinStatus | null>(null)
+  const [follow, setFollow] = useState(true)
+  const [sheetOpen, setSheetOpen] = useState(true)
+
+  useEffect(() => {
+    let alive = true
+    void window.api.join.current().then((v) => alive && v && setView(v))
+    void window.api.join.status().then((s) => alive && setStatus(s))
+    const offs = [window.api.join.onFrame(setView), window.api.join.onChanged(setStatus)]
+    return () => {
+      alive = false
+      for (const off of offs) off()
+    }
+  }, [])
+
+  useEffect(() => {
+    document.title = status?.game ? `${status.game}${status.character ? ` — ${status.character}` : ''}` : 'RealmForge — Joined game'
+  }, [status?.game, status?.character])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey) setSheetOpen((o) => !o)
+      if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) setFollow(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const frame = view?.frame ?? BLANK_FRAME
+  const you = view?.you ?? null
+  const onMap = frame.scene.kind === 'map'
+  const overlay = (
+    <>
+      <div className="absolute left-3 top-3 z-10 flex gap-2" onDoubleClick={(e) => e.stopPropagation()}>
+        <button
+          onClick={() => setSheetOpen((o) => !o)}
+          className={cn('flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur', sheetOpen ? 'border-primary/60 bg-primary/20 text-white' : 'border-white/10 bg-black/70 text-white/80 hover:text-white')}
+          data-testid="sheet-toggle"
+          title="Your character (C)"
+        >
+          <UserRound className="size-3.5" /> {you?.name ?? 'My character'}
+        </button>
+        {onMap && !follow && (
+          <button
+            onClick={() => setFollow(true)}
+            className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-black/70 px-3 py-1.5 text-xs text-white/80 backdrop-blur hover:text-white"
+            data-testid="follow-table"
+            title="Follow the table (F)"
+          >
+            <Crosshair className="size-3.5" /> Follow the table
+          </button>
+        )}
+      </div>
+      {sheetOpen && you && <SheetPanel sheet={you} onClose={() => setSheetOpen(false)} />}
+      {status?.paused && status.state === 'joined' && (
+        <div className="absolute inset-x-0 top-14 z-10 flex justify-center">
+          <span className="flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-black/80 px-4 py-1.5 text-sm text-amber-200" data-testid="join-paused">
+            <Pause className="size-3.5" /> The DM paused the table
+          </span>
+        </div>
+      )}
+      <ConnectionOverlay status={status} hasFrame={!!view} />
+    </>
+  )
+  return (
+    <AssetUrlContext.Provider value={remoteAssetUrl}>
+      <TableView frame={frame} idle={false} map={{ follow, setFollow }} overlay={overlay} />
+    </AssetUrlContext.Provider>
+  )
+}
+
+function ConnectionOverlay({ status, hasFrame }: { status: JoinStatus | null; hasFrame: boolean }) {
+  if (!status || status.state === 'joined') return null
+  if (status.state === 'reconnecting' && hasFrame)
+    return (
+      <div className="absolute inset-x-0 top-14 z-20 flex justify-center">
+        <span className="flex items-center gap-1.5 rounded-full border border-red-400/40 bg-black/85 px-4 py-1.5 text-sm text-red-200" data-testid="join-reconnecting">
+          <WifiOff className="size-3.5" /> Lost the connection to the DM. Trying again…
+        </span>
+      </div>
+    )
+  const ended = status.state === 'ended' || status.state === 'idle'
+  const text =
+    status.state === 'waiting'
+      ? 'Waiting for the DM to let you in…'
+      : status.state === 'connecting'
+        ? 'Connecting to the DM’s PC…'
+        : status.state === 'reconnecting'
+          ? 'Lost the connection to the DM. Trying again…'
+          : status.message ?? 'Not connected.'
+  return (
+    <div className="absolute inset-0 z-20 grid place-items-center bg-black/80 p-8" data-testid="join-overlay" data-state={status.state}>
+      <div className="flex max-w-md flex-col items-center gap-4 text-center">
+        {!ended && <span className="size-3 animate-pulse rounded-full bg-primary" />}
+        <p className="text-lg text-white/90">{text}</p>
+        {ended && (
+          <button onClick={() => void window.api.join.leave()} className="cursor-pointer rounded-md bg-white/10 px-4 py-2 text-sm text-white hover:bg-white/20">
+            Close this window
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const ABILITY_ORDER = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const
+const signed = (n: number) => (n >= 0 ? `+${n}` : String(n))
+const mod = (score: number) => Math.floor((score - 10) / 2)
+
+/** The player's own character: everything on their card, abilities, spells, slots and gear. */
+function SheetPanel({ sheet: s, onClose }: { sheet: PlayerSheet; onClose(): void }) {
+  const assetUrl = useAssetUrl()
+  const pct = s.hp.max > 0 ? Math.max(0, Math.min(100, (s.hp.current / s.hp.max) * 100)) : 0
+  const levels = [...new Set(s.spells.map((x) => x.level))].sort((a, b) => a - b)
+  const coins = (['pp', 'gp', 'ep', 'sp', 'cp'] as const).filter((k) => (s.coins?.[k] ?? 0) > 0)
+  return (
+    <aside
+      className="absolute bottom-3 left-3 top-14 z-10 flex w-80 flex-col overflow-hidden rounded-xl border border-white/10 bg-black/85 text-white shadow-2xl backdrop-blur"
+      data-testid="own-sheet"
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      <header className="flex items-center gap-3 border-b border-white/10 p-3">
+        <div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-full bg-white/10 text-sm font-semibold">
+          {s.portraitPath ? <img src={assetUrl(s.portraitPath)} alt="" className="size-full object-cover" /> : initials(s.name)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-display text-lg font-semibold">{s.name}</p>
+          <p className="truncate text-xs text-white/60">{[s.species, s.classes || `Level ${s.level}`].filter(Boolean).join(' · ')}</p>
+        </div>
+        <button onClick={onClose} className="cursor-pointer rounded p-1 text-white/60 hover:text-white" aria-label="Hide your character">
+          <X className="size-4" />
+        </button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 text-sm">
+        <section>
+          <div className="flex items-baseline justify-between">
+            <span className="text-xs uppercase tracking-wide text-white/50">Hit points</span>
+            <span className="tabular-nums" data-testid="own-hp">
+              {s.hp.current}/{s.hp.max}
+              {s.hp.temp > 0 && <span className="text-sky-300"> +{s.hp.temp}</span>}
+            </span>
+          </div>
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10">
+            <div className={cn('h-full', pct <= 50 ? 'bg-red-500' : 'bg-emerald-500')} style={{ width: `${pct}%` }} />
+          </div>
+          {s.deathSaves && (
+            <p className="mt-1 flex items-center gap-2 text-xs text-white/70">
+              Death saves <Marks n={s.deathSaves.success} on="bg-emerald-400" /> <Marks n={s.deathSaves.fail} on="bg-red-500" />
+              {s.deathSaves.stable && 'Stable'}
+            </p>
+          )}
+        </section>
+        <section className="grid grid-cols-4 gap-1.5 text-center">
+          {[
+            ['AC', String(s.ac)],
+            ['Speed', `${s.speed} ft`],
+            ['Init', signed(s.initiativeBonus)],
+            ['Perc.', String(s.passives.perception)]
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-md bg-white/5 py-1.5">
+              <div className="text-[10px] uppercase tracking-wide text-white/50">{k}</div>
+              <div className="font-semibold tabular-nums">{v}</div>
+            </div>
+          ))}
+        </section>
+        <section className="grid grid-cols-6 gap-1 text-center">
+          {ABILITY_ORDER.map((a) => (
+            <div key={a} className="rounded-md bg-white/5 py-1">
+              <div className="text-[10px] uppercase text-white/50">{a}</div>
+              <div className="font-semibold tabular-nums">{s.abilities?.[a] ?? 10}</div>
+              <div className="text-[11px] text-white/60">{signed(mod(s.abilities?.[a] ?? 10))}</div>
+            </div>
+          ))}
+        </section>
+        {(s.conditions.length > 0 || s.exhaustion > 0 || s.concentration || s.inspiration) && (
+          <section className="flex flex-wrap gap-1">
+            {s.inspiration && <span className="rounded bg-primary/20 px-1.5 text-xs text-primary">Inspiration</span>}
+            {s.concentration && <span className="rounded bg-violet-500/20 px-1.5 text-xs text-violet-200">Concentrating: {s.concentration}</span>}
+            {s.exhaustion > 0 && <span className="rounded bg-amber-400/15 px-1.5 text-xs text-amber-200">Exhaustion {s.exhaustion}</span>}
+            {s.conditions.map((c) => (
+              <span key={c} className="rounded bg-amber-400/15 px-1.5 text-xs text-amber-200">
+                {c}
+              </span>
+            ))}
+          </section>
+        )}
+        {(s.slots.length > 0 || s.pact) && (
+          <section className="flex flex-col gap-1">
+            <h4 className="text-xs uppercase tracking-wide text-white/50">Spell slots</h4>
+            {s.slots.map((sl) => (
+              <div key={sl.level} className="flex items-center gap-2 text-xs">
+                <span className="w-12 text-white/60">Level {sl.level}</span>
+                <span className="flex gap-1">
+                  {Array.from({ length: sl.max }, (_, i) => (
+                    <span key={i} className={cn('size-2.5 rounded-full border border-white/40', i < sl.max - sl.used && 'border-violet-300 bg-violet-400')} />
+                  ))}
+                </span>
+              </div>
+            ))}
+            {s.pact && (
+              <div className="text-xs text-white/70">
+                Pact slots (level {s.pact.level}): {s.pact.max - s.pact.used}/{s.pact.max}
+              </div>
+            )}
+          </section>
+        )}
+        {s.spells.length > 0 && (
+          <section className="flex flex-col gap-1">
+            <h4 className="text-xs uppercase tracking-wide text-white/50">Spells</h4>
+            {levels.map((l) => (
+              <p key={l} className="text-xs leading-relaxed">
+                <span className="text-white/50">{l === 0 ? 'Cantrips' : `Level ${l}`}: </span>
+                {s.spells
+                  .filter((x) => x.level === l)
+                  .map((x) => `${x.name}${x.concentration ? ' (C)' : ''}${l > 0 && !x.prepared ? ' (not prepared)' : ''}`)
+                  .join(', ')}
+              </p>
+            ))}
+          </section>
+        )}
+        {s.items.length > 0 && (
+          <section className="flex flex-col gap-1">
+            <h4 className="text-xs uppercase tracking-wide text-white/50">Carrying</h4>
+            <ul className="text-xs">
+              {s.items.map((it, i) => (
+                <li key={i}>
+                  {it.qty > 1 ? `${it.qty} × ` : ''}
+                  {it.name}
+                  {it.attuned && <span className="text-violet-300"> (attuned)</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {coins.length > 0 && (
+          <p className="text-xs text-white/70">
+            {coins.map((k) => `${s.coins[k]} ${k}`).join(' · ')}
+          </p>
+        )}
+        {s.languages.length > 0 && <p className="text-xs text-white/60">Languages: {s.languages.join(', ')}</p>}
+        {s.xp !== null && <p className="text-xs text-white/60">{s.xp.toLocaleString()} XP</p>}
       </div>
     </aside>
   )
