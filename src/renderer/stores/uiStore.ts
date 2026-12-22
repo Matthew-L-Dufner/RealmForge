@@ -11,6 +11,8 @@ export type DrawerState =
   /** Global random-table roller. */
   | { kind: 'tables' }
   | { kind: 'playerView' }
+  /** Players on their own PCs: hosting, invites, who is connected (Phase 22a). */
+  | { kind: 'players' }
   /** DM quick reference (rules summaries), optionally scrolled to a section or searched. */
   | { kind: 'reference'; section?: string; query?: string }
   /** NPC & monster tracker token: routine, schedule, visibility. */
@@ -47,6 +49,7 @@ interface UiState {
   toggleDice(): void
   toggleTables(): void
   togglePlayerView(): void
+  togglePlayers(): void
   toggleReference(): void
   toggleLore(): void
   /** Edition shown in the quick reference (remembered). */
@@ -88,6 +91,7 @@ export const useUi = create<UiState>((set, get) => ({
   toggleDice: () => set({ drawer: get().drawer?.kind === 'dice' ? null : { kind: 'dice' } }),
   toggleTables: () => set({ drawer: get().drawer?.kind === 'tables' ? null : { kind: 'tables' } }),
   togglePlayerView: () => set({ drawer: get().drawer?.kind === 'playerView' ? null : { kind: 'playerView' } }),
+  togglePlayers: () => set({ drawer: get().drawer?.kind === 'players' ? null : { kind: 'players' } }),
   toggleReference: () => set({ drawer: get().drawer?.kind === 'reference' ? null : { kind: 'reference' } }),
   toggleLore: () => set({ drawer: get().drawer?.kind === 'lore' ? null : { kind: 'lore' } }),
   rulesEdition: ((v): QuickRefEdition => (v === '2014' || v === 'both' || v === '3.5e' ? v : '2024'))(localStorage.getItem('rf.rulesEdition')),

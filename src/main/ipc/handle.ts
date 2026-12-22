@@ -14,6 +14,16 @@ export function setIpcSenderGuard(guard: (url: string) => boolean): void {
 }
 
 /**
+ * Which channels a window may call. The Player View windows (the DM's TV and a joined game's
+ * window) show data from elsewhere, so they only get the few channels they use.
+ */
+let channelGuard: (event: Electron.IpcMainInvokeEvent, channel: string) => boolean = () => true
+
+export function setIpcChannelGuard(guard: (event: Electron.IpcMainInvokeEvent, channel: string) => boolean): void {
+  channelGuard = guard
+}
+
+/**
  * Runs before every handler. Returns `{ value }` to answer the call itself, undefined to let the
  * handler run, or throws to refuse it (used by the campaign past view, see `ipc/timeline.ts`).
  */
@@ -33,6 +43,10 @@ export function handle<C extends IpcChannel>(channel: C, handler: Handler<C>): v
     if (!isTrustedSender(url)) {
       console.warn(`[ipc] blocked ${channel} from untrusted sender: ${url || '(unknown)'}`)
       throw new Error('IPC call rejected: untrusted sender')
+    }
+    if (!channelGuard(event, channel)) {
+      console.warn(`[ipc] blocked ${channel}: not allowed from this window`)
+      throw new Error('IPC call rejected: not allowed from this window')
     }
     try {
       const intercepted = interceptor?.(channel, args)

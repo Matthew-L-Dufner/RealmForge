@@ -1,7 +1,8 @@
-import { BookMarked, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Sparkles, Table2 } from 'lucide-react'
+import { BookMarked, CalendarDays, Check, ChevronDown, ChevronRight, Dices, FileUp, FolderOpen, Globe2, LogOut, MonitorPlay, Plus, Search, Sparkles, Table2, Users } from 'lucide-react'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { useImport } from '../../stores/importStore'
 import { usePlayerView } from '../../stores/playerViewStore'
+import { useHosting } from '../../stores/gameStore'
 import { useUi } from '../../stores/uiStore'
 import { useGameClock } from '../../stores/gameClock'
 import { useSessions } from '../../stores/codexStores'
@@ -24,8 +25,11 @@ export function TopBar() {
   const { openCampaign, leaveCampaign, closeWorld, exitWorld, worldFromCampaign } = useWorld()
   const campaign = useActiveCampaign()
   const toHub = () => void (campaign ? leaveCampaign() : exitWorld())
-  const { setPaletteOpen, toggleDice, toggleTables, togglePlayerView, toggleReference, toggleLore, drawer } = useUi()
+  const { setPaletteOpen, toggleDice, toggleTables, togglePlayerView, togglePlayers, toggleReference, toggleLore, drawer } = useUi()
   const playerOpen = usePlayerView((s) => s.open)
+  const hosting = useHosting((s) => s.status?.hosting === true)
+  const playersOn = useHosting((s) => (s.status?.hosting ? s.status.players.filter((p) => p.state === 'connected').length : 0))
+  const waiting = useHosting((s) => s.requests.length)
   const loreCount = useLore((s) => s.alerts.filter((a) => !a.dismissed).length)
 
   return (
@@ -130,6 +134,18 @@ export function TopBar() {
           >
             <MonitorPlay />
             {playerOpen && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-400" />}
+          </Button>
+        </Tooltip>
+        )}
+        {campaign && (
+        <Tooltip content={hosting ? `Players on their own PCs: ${playersOn} connected` : 'Players on their own PCs: host this game'}>
+          <Button variant={drawer?.kind === 'players' ? 'secondary' : 'ghost'} size="icon-sm" onClick={togglePlayers} aria-label="Players" className="relative" data-testid="players-button">
+            <Users />
+            {waiting > 0 ? (
+              <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">{waiting}</span>
+            ) : (
+              hosting && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-emerald-400" />
+            )}
           </Button>
         </Tooltip>
         )}

@@ -19,6 +19,8 @@ import { TableRollerDrawer } from './components/tables/TableRollerDrawer'
 import { PlayerViewDrawer } from './components/playerView/PlayerViewDrawer'
 import { QuickReferenceDrawer } from './components/reference/QuickReferenceDrawer'
 import { PlayerViewSync } from './components/playerView/PlayerViewSync'
+import { HostWatcher, PlayersDrawer } from './components/players/PlayersDrawer'
+import { JoinWatcher } from './components/players/JoinGame'
 import { LoreAlertCard, LoreInboxDrawer } from './components/lore/LoreInbox'
 import { LoreWatcher } from './components/lore/LoreWatcher'
 import { ArmorSync } from './components/rules/ArmorSync'
@@ -136,6 +138,7 @@ function Shell() {
           {drawer?.kind === 'zone' && <ZoneDrawer key={drawer.zoneId} zoneId={drawer.zoneId} />}
           {drawer?.kind === 'tables' && <TableRollerDrawer />}
           {drawer?.kind === 'playerView' && <PlayerViewDrawer />}
+          {drawer?.kind === 'players' && inCampaign && <PlayersDrawer />}
           {drawer?.kind === 'reference' && <QuickReferenceDrawer key={`${drawer.section ?? ''}:${drawer.query ?? ''}`} section={drawer.section} query={drawer.query} />}
           {drawer?.kind === 'tracker' && <TrackerDrawer key={drawer.trackerId} trackerId={drawer.trackerId} />}
           {drawer?.kind === 'shop' && <ShopCounterDrawer key={drawer.shopId} shopId={drawer.shopId} />}
@@ -147,6 +150,7 @@ function Shell() {
       {inCampaign && (
         <>
           <PlayerViewSync />
+          <HostWatcher />
           <LoreWatcher />
           <ArmorSync />
           <HomebrewSync />
@@ -174,6 +178,7 @@ export default function App() {
   return (
     <TooltipProvider delayDuration={300}>
       {!ready ? null : !session ? <WelcomePage /> : inShell ? <Shell /> : <WorldHubPage key={`${session.world.id}:${restores}`} />}
+      {ready && <JoinWatcher />}
       <Toaster />
     </TooltipProvider>
   )

@@ -1,5 +1,6 @@
 import { Clock, FolderOpen, Globe2, Play, Swords, Upload, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { JoinedGames } from '../components/players/JoinGame'
 import { Button } from '../components/ui/button'
 import { Input, Label } from '../components/ui/input'
 import { useWorld } from '../stores/worldStore'
@@ -166,6 +167,8 @@ export function WelcomePage() {
             </ul>
           )}
         </section>
+
+        <JoinedGames />
       </div>
     </div>
   )

@@ -1,4 +1,5 @@
 import { registerCodexIpc } from './codex'
+import { registerGameIpc } from './game'
 import { registerImportIpc } from './importer'
 import { registerLoreIpc } from './lore'
 import { registerMapIpc } from './maps'
@@ -19,6 +20,7 @@ export function registerIpc(ctx: MainContext): void {
   registerTimelineIpc(ctx)
   registerLoreIpc(ctx)
   registerOverlayIpc()
+  registerGameIpc(ctx.game)
 }
 
 export type { MainContext }

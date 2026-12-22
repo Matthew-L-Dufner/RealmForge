@@ -8,6 +8,16 @@
  */
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
+import type {
+  GameInvite,
+  HostAddressOption,
+  HostInviteView,
+  HostJoinRequest,
+  HostStatus,
+  JoinStatus,
+  JoinedGameView,
+  PlayerSheet
+} from '../shared/gameProtocol'
 import type { HouseRuleCreate, HouseRulePatch, HouseRuleRecord } from '../shared/houseRules'
 import type { OverlayPackResult, SpeciesOverlayRecord } from '../shared/speciesOverlay'
 import type {
@@ -238,6 +248,38 @@ export interface IpcContract {
   'playerView:current': () => PlayerFrame
   /** Toggles full screen on the window that calls it. */
   'playerView:toggleFullscreen': () => void
+
+  /** Hosting the open campaign for players on their own PCs (Phase 22a). */
+  'host:addresses': () => HostAddressOption[]
+  'host:status': () => HostStatus
+  'host:start': (opts: { addresses: string[]; port: number }) => HostStatus
+  'host:stop': () => HostStatus
+  /** A one-time invite link for one character. */
+  'host:invite': (characterId: string) => HostInviteView
+  'host:cancelInvite': (id: string) => HostStatus
+  /** The DM's answer to a join request. */
+  'host:decide': (requestId: string, allow: boolean) => void
+  'host:kick': (deviceId: string) => void
+  /** Forgets a paired PC (it needs a new invite). */
+  'host:remove': (deviceId: string) => void
+  'host:pause': (paused: boolean) => void
+  'host:askEveryTime': (ask: boolean) => void
+  /** DM window → Main: the player frame and the connected characters' own sheets. */
+  'host:publish': (frame: PlayerFrame, sheets: PlayerSheet[]) => void
+
+  /** Joining someone else's game. */
+  'join:read': (text: string) => GameInvite | null
+  /** An invite link the system opened RealmForge with (taken once). */
+  'join:pending': () => string | null
+  'join:start': (args: { link?: string; gameId?: string; name: string }) => JoinStatus
+  'join:leave': () => void
+  'join:status': () => JoinStatus
+  /** Join window → Main: the latest frame and own sheet (on load). */
+  'join:current': () => { frame: PlayerFrame; you: PlayerSheet | null } | null
+  'join:games': () => JoinedGameView[]
+  'join:forget': (id: string) => JoinedGameView[]
+  /** The name this PC joined with last time. */
+  'join:playerName': () => string
 
   /** Fog of war and party token of a map in the active campaign. */
   'mapState:get': (mapId: string) => MapStateRecord
@@ -564,6 +606,37 @@ export interface RealmForgeApi {
     /** DM window: called when the Player View window opens or closes. */
     onStatus(cb: (open: boolean) => void): () => void
   }
+  host: {
+    addresses(): Promise<HostAddressOption[]>
+    status(): Promise<HostStatus>
+    start(opts: { addresses: string[]; port: number }): Promise<HostStatus>
+    stop(): Promise<HostStatus>
+    invite(characterId: string): Promise<HostInviteView>
+    cancelInvite(id: string): Promise<HostStatus>
+    decide(requestId: string, allow: boolean): Promise<void>
+    kick(deviceId: string): Promise<void>
+    remove(deviceId: string): Promise<void>
+    pause(paused: boolean): Promise<void>
+    askEveryTime(ask: boolean): Promise<void>
+    publish(frame: PlayerFrame, sheets: PlayerSheet[]): Promise<void>
+    onChanged(cb: (status: HostStatus) => void): () => void
+    onJoinRequest(cb: (req: HostJoinRequest) => void): () => void
+  }
+  join: {
+    read(text: string): Promise<GameInvite | null>
+    pending(): Promise<string | null>
+    start(args: { link?: string; gameId?: string; name: string }): Promise<JoinStatus>
+    leave(): Promise<void>
+    status(): Promise<JoinStatus>
+    current(): Promise<{ frame: PlayerFrame; you: PlayerSheet | null } | null>
+    games(): Promise<JoinedGameView[]>
+    forget(id: string): Promise<JoinedGameView[]>
+    playerName(): Promise<string>
+    onChanged(cb: (status: JoinStatus) => void): () => void
+    onFrame(cb: (view: { frame: PlayerFrame; you: PlayerSheet | null }) => void): () => void
+    /** DM window: RealmForge was opened with an invite link. */
+    onInvite(cb: (link: string) => void): () => void
+  }
   mapState: {
     get(mapId: string): Promise<MapStateRecord>
     update(mapId: string, patch: MapStatePatch): Promise<MapStateRecord>
@@ -679,6 +752,17 @@ export interface Crud<R, C, P> {
 /** Events Main pushes to windows (not part of the invoke contract). */
 export const PLAYER_FRAME_EVENT = 'playerView:frame'
 export const PLAYER_STATUS_EVENT = 'playerView:status'
+export const HOST_CHANGED_EVENT = 'host:changed'
+export const HOST_REQUEST_EVENT = 'host:joinRequest'
+export const JOIN_CHANGED_EVENT = 'join:changed'
+export const JOIN_FRAME_EVENT = 'join:frame'
+export const JOIN_INVITE_EVENT = 'join:invite'
+
+/** Files of a joined game, served from the player's memory (`rforge-remote://game/<path>`). */
+export const REMOTE_SCHEME = 'rforge-remote'
+export function remoteAssetUrl(relPath: string): string {
+  return `${REMOTE_SCHEME}://game/${relPath.split('/').map(encodeURIComponent).join('/')}`
+}
 
 /** Builds the `rforge-asset://` URL for a portable world-relative path. */
 export const ASSET_SCHEME = 'rforge-asset'
