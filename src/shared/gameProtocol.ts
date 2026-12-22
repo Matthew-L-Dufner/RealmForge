@@ -269,8 +269,11 @@ export interface GameInvite {
   /** Addresses to try in order (home network, private network). */
   addresses: GameAddress[]
   code: string
-  /** SHA-256 of the host's certificate (64 hex digits); the only certificate the player's app accepts. */
-  fingerprint: string
+  /**
+   * The host's self-signed certificate (DER, base64url). The player's app trusts this certificate
+   * and nothing else for the game: it is the only CA and must be the certificate the host shows.
+   */
+  cert: string
 }
 
 const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
@@ -294,8 +297,9 @@ export function parseAddress(text: string): GameAddress | null {
   return { host, port }
 }
 
-export const normalizeFingerprint = (f: string): string => f.replace(/:/g, '').toUpperCase()
-export const isFingerprint = (f: unknown): f is string => typeof f === 'string' && /^[0-9A-F]{64}$/.test(normalizeFingerprint(f))
+/** A host certificate as an invite carries it: DER in base64url (an ECDSA P-384 certificate is ~500 characters). */
+export const HOST_CERT_RE = /^[A-Za-z0-9_-]{200,2400}$/
+export const isHostCertText = (c: unknown): c is string => typeof c === 'string' && HOST_CERT_RE.test(c)
 
 /** `realmforge://join?...`: what the DM sends a player. */
 export function inviteLink(inv: GameInvite): string {
@@ -305,13 +309,13 @@ export function inviteLink(inv: GameInvite): string {
   q.set('as', inv.character.slice(0, GAME_NAME_MAX))
   q.set('at', inv.addresses.map(formatAddress).join(','))
   q.set('code', inv.code)
-  q.set('fp', normalizeFingerprint(inv.fingerprint))
+  q.set('cert', inv.cert)
   return `${INVITE_SCHEME}://join?${q.toString()}`
 }
 
 /** Reads an invite link, also from text pasted around it (a chat message). Null when it isn't a whole, valid invite. */
 export function parseInvite(text: unknown): GameInvite | null {
-  if (typeof text !== 'string' || text.length > 4000) return null
+  if (typeof text !== 'string' || text.length > 8000) return null
   const m = new RegExp(`${INVITE_SCHEME}://join\\?[^\\s<>"']+`, 'i').exec(text)
   if (!m) return null
   let q: URLSearchParams
@@ -322,13 +326,13 @@ export function parseInvite(text: unknown): GameInvite | null {
   }
   const v = Number(q.get('v'))
   const code = q.get('code') ?? ''
-  const fp = q.get('fp') ?? ''
+  const cert = q.get('cert') ?? ''
   const addresses = (q.get('at') ?? '')
     .split(',')
     .map((a) => parseAddress(a.trim()))
     .filter((a): a is GameAddress => !!a)
     .slice(0, 6)
-  if (!Number.isInteger(v) || v < 1 || !INVITE_CODE_RE.test(code) || !isFingerprint(fp) || addresses.length === 0) return null
+  if (!Number.isInteger(v) || v < 1 || !INVITE_CODE_RE.test(code) || !isHostCertText(cert) || addresses.length === 0) return null
   const clean = (s: string | null) => cleanPlayerName((s ?? '').slice(0, GAME_NAME_MAX * 2)).slice(0, GAME_NAME_MAX) || '?'
   return {
     v,
@@ -336,7 +340,7 @@ export function parseInvite(text: unknown): GameInvite | null {
     character: clean(q.get('as')),
     addresses,
     code,
-    fingerprint: normalizeFingerprint(fp)
+    cert
   }
 }
 

@@ -23,7 +23,7 @@ import {
   type RefuseReason
 } from '../../shared/gameProtocol'
 import type { PlayerFrame } from '../../shared/playerView'
-import type { HostIdentity } from './hostIdentity'
+import { certToText, type HostIdentity } from './hostIdentity'
 import { GAME_TLS_CURVES, MessageReader, RateLimit, WireError, encodeMessage } from './gameWire'
 
 /**
@@ -263,7 +263,7 @@ export class GameHost {
       character: character.name,
       addresses: at.map((host) => ({ host, port: this.port })),
       code,
-      fingerprint: this.o.identity.fingerprint
+      cert: certToText(this.o.identity.cert)
     })
     this.o.data.invites.push(invite)
     this.links.set(invite.id, link)

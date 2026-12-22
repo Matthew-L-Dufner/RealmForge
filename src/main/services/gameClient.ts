@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto'
 import tls from 'node:tls'
 import {
   ASSET_MAX_BYTES,
@@ -7,7 +8,6 @@ import {
   REFUSE_TEXT,
   formatAddress,
   isGameAssetPath,
-  normalizeFingerprint,
   readHostMessage,
   type DeviceCredential,
   type GameAddress,
@@ -26,7 +26,8 @@ import { GAME_TLS_CURVES, MessageReader, encodeMessage } from './gameWire'
  */
 export interface GameClientOptions {
   addresses: GameAddress[]
-  fingerprint: string
+  /** The DM's certificate (PEM) from the invite: the only one this client trusts for the game. */
+  cert: string
   name: string
   /** First join; afterwards the device credential. */
   invite?: string
@@ -129,8 +130,9 @@ export class GameClient {
     this.set({ state: this.everJoined ? 'reconnecting' : 'connecting', message: null })
     for (const address of this.o.addresses) {
       if (this.stopped) return
-      const sock = await this.open(address).catch((err: Error) => {
-        if (err.message === 'fingerprint') this.end('That isn’t the DM’s RealmForge: its certificate doesn’t match the invite. Ask the DM for a new invite.')
+      const sock = await this.open(address).catch((err: NodeJS.ErrnoException) => {
+        const why = certProblem(err)
+        if (why) this.end(why)
         return null
       })
       if (this.stopped) {
@@ -153,13 +155,13 @@ export class GameClient {
 
   private open(address: GameAddress): Promise<tls.TLSSocket> {
     return new Promise((resolve, reject) => {
+      const { der, ...pin } = pinnedTls(this.o.cert)
       const sock = tls.connect({
         host: address.host,
         port: address.port,
         minVersion: 'TLSv1.3',
         ecdhCurve: GAME_TLS_CURVES,
-        // The certificate is self-signed: it is checked against the invite's fingerprint below, before anything is sent.
-        rejectUnauthorized: false
+        ...pin
       })
       const timer = setTimeout(() => {
         sock.destroy()
@@ -167,11 +169,11 @@ export class GameClient {
       }, this.timing.connectMs)
       sock.once('secureConnect', () => {
         clearTimeout(timer)
-        const cert = sock.getPeerCertificate(false)
-        const fp = cert && 'fingerprint256' in cert && typeof cert.fingerprint256 === 'string' ? normalizeFingerprint(cert.fingerprint256) : ''
-        if (fp !== normalizeFingerprint(this.o.fingerprint)) {
+        // Checked by TLS already (only CA + exact certificate); checked again before anything is sent.
+        const peer = sock.getPeerCertificate(false)
+        if (!sock.authorized || !peer?.raw || !der.equals(peer.raw)) {
           sock.destroy()
-          reject(new Error('fingerprint'))
+          reject(Object.assign(new Error('The host showed a different certificate.'), { code: CERT_MISMATCH }))
           return
         }
         sock.removeAllListeners('error')
@@ -360,4 +362,31 @@ export class GameClient {
     this.status = { ...this.status, ...patch }
     this.o.onStatus({ ...this.status })
   }
+}
+
+const CERT_MISMATCH = 'ERR_GAME_CERT_MISMATCH'
+
+/**
+ * TLS options that trust the DM's certificate and nothing else. It is the only CA, so the usual
+ * chain checks stay on; and since an invite names IP addresses, which the certificate doesn't
+ * list, the host-name check is replaced by this: the host must show exactly that certificate.
+ */
+export function pinnedTls(certPem: string): Pick<tls.ConnectionOptions, 'ca' | 'checkServerIdentity'> & { der: Buffer } {
+  const der = new X509Certificate(certPem).raw
+  return {
+    der,
+    ca: certPem,
+    checkServerIdentity: (_host, peer) =>
+      peer.raw && der.equals(peer.raw) ? undefined : Object.assign(new Error('The host showed a different certificate.'), { code: CERT_MISMATCH })
+  }
+}
+
+/** What to tell the player when the host's certificate is refused; null for other errors (try the next address). */
+function certProblem(err: NodeJS.ErrnoException): string | null {
+  const code = String(err.code ?? '')
+  if (code === 'CERT_NOT_YET_VALID' || code === 'CERT_HAS_EXPIRED')
+    return 'The DM’s game certificate isn’t valid for this PC’s date. Check the date and time in Windows, then join again.'
+  if (code === CERT_MISMATCH || /CERT|SIGNATURE|ISSUER|SELF_SIGNED|VERIFY|UNTRUSTED|INVALID_CA|REJECTED|REVOKED|HOSTNAME|ALTNAME/.test(code))
+    return 'That isn’t the DM’s RealmForge: its certificate doesn’t match the invite. Ask the DM for a new invite.'
+  return null
 }

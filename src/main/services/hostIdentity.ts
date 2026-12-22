@@ -1,12 +1,14 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { isHostCertText } from '../../shared/gameProtocol'
 import type { SecretCipher } from './secretStore'
 
 /**
  * The DM's game host identity (Phase 22a): an ECDSA P-384 key and a self-signed certificate made
- * once on this PC. Invite links carry the certificate's SHA-256 fingerprint and players' apps accept
- * only that certificate, so no certificate authority (and no internet) is involved.
+ * once on this PC. Invite links carry the certificate itself and players' apps trust that
+ * certificate alone (as the only CA, and it must be exactly the one the host shows), so no public
+ * certificate authority (and no internet) is involved.
  */
 export interface HostIdentity {
   /** PKCS#8 PEM. */
@@ -71,6 +73,8 @@ function time(d: Date): Buffer {
 const ECDSA_SHA384 = '1.2.840.10045.4.3.3'
 const COMMON_NAME = '2.5.4.3'
 const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000
+/** Valid from well before it is made, so a player's PC whose clock runs behind still accepts it. */
+const NOT_BEFORE = Date.UTC(2020, 0, 1)
 
 /** Makes a new key and self-signed certificate (valid 20 years). */
 export function createHostIdentity(name = 'RealmForge game host', now = Date.now()): HostIdentity {
@@ -85,7 +89,7 @@ export function createHostIdentity(name = 'RealmForge game host', now = Date.now
     integer(serial),
     alg,
     subject,
-    seq(time(new Date(now - 24 * 60 * 60 * 1000)), time(new Date(now + 20 * YEAR_MS))),
+    seq(time(new Date(Math.min(NOT_BEFORE, now))), time(new Date(now + 20 * YEAR_MS))),
     subject,
     spki
   )
@@ -101,6 +105,23 @@ export function createHostIdentity(name = 'RealmForge game host', now = Date.now
 
 export function certFingerprint(certDer: Buffer): string {
   return crypto.createHash('sha256').update(certDer).digest('hex').toUpperCase()
+}
+
+/** The certificate as an invite carries it: DER in base64url. */
+export function certToText(pem: string): string {
+  return new crypto.X509Certificate(pem).raw.toString('base64url')
+}
+
+/** An invite's certificate as PEM, or null when the text isn't exactly one certificate. */
+export function certFromText(text: unknown): string | null {
+  if (!isHostCertText(text)) return null
+  try {
+    const der = Buffer.from(text, 'base64url')
+    const x = new crypto.X509Certificate(der)
+    return x.raw.equals(der) ? x.toString() : null
+  } catch {
+    return null
+  }
 }
 
 /** Checks a stored identity: the certificate parses, is ours and matches the key. */

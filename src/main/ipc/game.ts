@@ -10,6 +10,7 @@ import {
   cleanPlayerName,
   isPlayerSheetLike,
   parseInvite,
+  type GameInvite,
   type HostAddressOption,
   type HostStatus,
   type JoinStatus,
@@ -24,7 +25,7 @@ import { resolveAssetPath } from '../services/assetStore'
 import { GameClient } from '../services/gameClient'
 import { GameHost } from '../services/gameHost'
 import { HostDataStore, JoinedGamesStore, joinedView, type JoinedGame } from '../services/gameStores'
-import { HostIdentityStore } from '../services/hostIdentity'
+import { HostIdentityStore, certFromText } from '../services/hostIdentity'
 import type { SecretCipher } from '../services/secretStore'
 import type { WorldManager } from '../services/worldManager'
 import { handle } from './handle'
@@ -210,7 +211,7 @@ export class GameService {
 
   /** An invite link from the system (a clicked `realmforge://` link): the DM window asks first. */
   offerInvite(argv: readonly string[]): void {
-    const link = argv.find((a) => parseInvite(a))
+    const link = argv.find((a) => readInvite(a))
     if (!link) return
     this.pendingInvite = link
     const win = this.d.getMainWindow()
@@ -246,15 +247,18 @@ export class GameService {
     if (!name) throw new Error('Type the name the DM knows you by.')
     fs.mkdirSync(this.d.userData, { recursive: true })
     fs.writeFileSync(path.join(this.d.userData, REMOTE_NAME_FILE), name)
-    const invite = typeof args.link === 'string' ? parseInvite(args.link) : null
+    const invite = readInvite(args.link)
     const saved = typeof args.gameId === 'string' ? this.joined.get(args.gameId) : null
     if (!invite && !saved) throw new Error('That isn’t a RealmForge invite link.')
+    const certText = invite?.cert ?? saved!.cert
+    const cert = certFromText(certText)
+    if (!cert) throw new Error('That invite’s certificate is damaged. Ask the DM for a new invite.')
     this.leave(null)
     this.joinFrame = null
     this.clientGame = saved
     const client = new GameClient({
       addresses: invite?.addresses ?? saved!.addresses,
-      fingerprint: invite?.fingerprint ?? saved!.fingerprint,
+      cert,
       name,
       ...(invite ? { invite: invite.code } : { device: saved!.device }),
       onStatus: (st) => {
@@ -267,7 +271,7 @@ export class GameService {
           game: info.game,
           character: info.character.name,
           addresses: invite?.addresses ?? saved?.addresses ?? [],
-          fingerprint: invite?.fingerprint ?? saved!.fingerprint,
+          cert: certText,
           device: info.device,
           name,
           lastJoined: Date.now()
@@ -354,7 +358,7 @@ export function registerGameIpc(game: GameService): void {
   handle('host:askEveryTime', (_e, ask) => game.requireHost().setAskEveryTime(ask === true))
   handle('host:publish', (_e, frame, sheets) => game.publish(frame, sheets))
 
-  handle('join:read', (_e, text) => parseInvite(text))
+  handle('join:read', (_e, text) => readInvite(text))
   handle('join:pending', () => game.takePendingInvite())
   handle('join:start', (_e, args) => game.join(args ?? {}))
   handle('join:leave', () => game.leave())
@@ -363,4 +367,10 @@ export function registerGameIpc(game: GameService): void {
   handle('join:games', () => game.games())
   handle('join:forget', (_e, id) => game.forgetGame(String(id)))
   handle('join:playerName', () => game.playerName())
+}
+
+/** An invite link whose certificate really is a certificate; null otherwise. */
+function readInvite(text: unknown): GameInvite | null {
+  const invite = parseInvite(text)
+  return invite && certFromText(invite.cert) ? invite : null
 }

@@ -21,12 +21,12 @@ import { BLANK_FRAME, type PlayerFrame } from '../src/shared/playerView'
 import { emptySheet } from '../src/shared/pcSheet'
 import { emptySpellcasting } from '../src/shared/spellcasting'
 import { MessageReader, RateLimit, WireError, encodeMessage } from '../src/main/services/gameWire'
-import { HostIdentityStore, checkHostIdentity, createHostIdentity } from '../src/main/services/hostIdentity'
+import { HostIdentityStore, certFromText, certToText, checkHostIdentity, createHostIdentity } from '../src/main/services/hostIdentity'
 import { HostDataStore, JoinedGamesStore } from '../src/main/services/gameStores'
 import { buildPlayerSheet } from '../src/renderer/lib/playerSheet'
 
 const CODE = 'AAAAAAAAAAAAAAAAAAAAAA'
-const FP = 'AB'.repeat(32)
+const CERT = certToText(createHostIdentity().cert)
 const invite: GameInvite = {
   v: 1,
   game: 'The Salt Road',
@@ -36,7 +36,7 @@ const invite: GameInvite = {
     { host: '100.101.102.103', port: 47610 }
   ],
   code: CODE,
-  fingerprint: FP
+  cert: CERT
 }
 
 describe('invite links', () => {
@@ -48,18 +48,20 @@ describe('invite links', () => {
     expect(parseInvite(`<${link}>`)).toEqual(invite)
   })
 
-  it('accepts colon fingerprints and IPv6 addresses', () => {
-    const fp = FP.match(/../g)!.join(':')
-    const v6 = { ...invite, addresses: [{ host: 'fd7a:115c:a1e0::1', port: 47610 }], fingerprint: fp }
+  it('accepts IPv6 addresses and carries the certificate whole', () => {
+    const v6 = { ...invite, addresses: [{ host: 'fd7a:115c:a1e0::1', port: 47610 }] }
     const parsed = parseInvite(inviteLink(v6))
     expect(parsed?.addresses).toEqual([{ host: 'fd7a:115c:a1e0::1', port: 47610 }])
-    expect(parsed?.fingerprint).toBe(FP)
+    expect(parsed?.cert).toBe(CERT)
+    expect(certFromText(parsed?.cert)).toContain('BEGIN CERTIFICATE')
+    expect(inviteLink(invite).length).toBeLessThan(800)
   })
 
-  it('refuses links with a bad code, fingerprint or addresses, and host names', () => {
+  it('refuses links with a bad code, certificate or addresses, and host names', () => {
     const link = inviteLink(invite)
     expect(parseInvite(link.replace(CODE, 'short'))).toBeNull()
-    expect(parseInvite(link.replace(FP, 'XY'))).toBeNull()
+    expect(parseInvite(link.replace(CERT, 'XY'))).toBeNull()
+    expect(parseInvite(link.replace(/&cert=[^&]+/, ''))).toBeNull()
     expect(parseInvite(link.replace(/at=[^&]+/, 'at=evil.example.com%3A443'))).toBeNull()
     expect(parseInvite(link.replace(/at=[^&]+/, 'at=192.168.1.20%3A80'))).toBeNull()
     expect(parseInvite('https://example.com/?code=x')).toBeNull()
@@ -177,6 +179,18 @@ describe('host identity', () => {
     expect(Date.parse(x.validTo)).toBeGreaterThan(Date.now() + 19 * 365 * 24 * 3600 * 1000)
     expect(checkHostIdentity(id)?.fingerprint).toBe(id.fingerprint)
     expect(checkHostIdentity({ key: createHostIdentity().key, cert: id.cert })).toBeNull()
+    // Valid from long before it is made, for players whose clock runs behind.
+    expect(Date.parse(x.validFrom)).toBeLessThanOrEqual(Date.UTC(2020, 0, 1))
+  })
+
+  it('reads only a whole certificate from an invite', () => {
+    const id = createHostIdentity()
+    const text = certToText(id.cert)
+    expect(new crypto.X509Certificate(certFromText(text)!).fingerprint256.replace(/:/g, '')).toBe(id.fingerprint)
+    expect(certFromText(text.slice(0, -8))).toBeNull()
+    expect(certFromText(`${text}AAAA`)).toBeNull()
+    expect(certFromText('A'.repeat(500))).toBeNull()
+    expect(certFromText(42)).toBeNull()
   })
 
   it('keeps the identity encrypted on disk, or in memory without OS encryption', () => {
@@ -211,16 +225,16 @@ describe('stores', () => {
     const file = path.join(tmp(), 'joined-games.json')
     const s = new JoinedGamesStore(file, testCipher)
     const secret = 'S'.repeat(43)
-    const g = s.put({ game: 'The Salt Road', character: 'Brindle', addresses: invite.addresses, fingerprint: FP, device: { id: 'dev-12345', secret }, name: 'Pip', lastJoined: 5 })
+    const g = s.put({ game: 'The Salt Road', character: 'Brindle', addresses: invite.addresses, cert: CERT, device: { id: 'dev-12345', secret }, name: 'Pip', lastJoined: 5 })
     expect(fs.readFileSync(file, 'utf8')).not.toContain(secret)
     expect(new JoinedGamesStore(file, testCipher).get(g.id)?.device.secret).toBe(secret)
     // The same game and character replaces the old entry.
-    s.put({ game: 'The Salt Road', character: 'Brindle', addresses: invite.addresses, fingerprint: FP, device: { id: 'dev-99999', secret }, name: 'Pip', lastJoined: 6 })
+    s.put({ game: 'The Salt Road', character: 'Brindle', addresses: invite.addresses, cert: CERT, device: { id: 'dev-99999', secret }, name: 'Pip', lastJoined: 6 })
     expect(s.list()).toHaveLength(1)
     s.remove(g.id)
     expect(s.list()).toHaveLength(0)
     const mem = new JoinedGamesStore(path.join(tmp(), 'x.json'), noCipher)
-    mem.put({ game: 'G', character: 'C', addresses: invite.addresses, fingerprint: FP, device: { id: 'dev-12345', secret }, name: '', lastJoined: 0 })
+    mem.put({ game: 'G', character: 'C', addresses: invite.addresses, cert: CERT, device: { id: 'dev-12345', secret }, name: '', lastJoined: 0 })
     expect(mem.list()).toHaveLength(1)
   })
 })

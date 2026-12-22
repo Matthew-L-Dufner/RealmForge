@@ -10,10 +10,10 @@ import {
   type JoinStatus,
   type PlayerSheet
 } from '../src/shared/gameProtocol'
-import { GameClient } from '../src/main/services/gameClient'
+import { GameClient, pinnedTls } from '../src/main/services/gameClient'
 import { GameHost, emptyHostGameData, type JoinRequest } from '../src/main/services/gameHost'
 import { MessageReader, encodeMessage } from '../src/main/services/gameWire'
-import { createHostIdentity } from '../src/main/services/hostIdentity'
+import { certToText, createHostIdentity } from '../src/main/services/hostIdentity'
 
 /**
  * A DM's host and players' clients in one process, over real TLS on 127.0.0.1. Synthetic
@@ -124,7 +124,7 @@ interface Player {
   last(): JoinStatus
 }
 
-function player(s: Setup, cred: { invite?: string; device?: DeviceCredential; fingerprint?: string }, name = 'Sam'): Player {
+function player(s: Setup, cred: { invite?: string; device?: DeviceCredential; cert?: string }, name = 'Sam'): Player {
   const p: Player = {
     client: null as unknown as GameClient,
     statuses: [],
@@ -134,7 +134,7 @@ function player(s: Setup, cred: { invite?: string; device?: DeviceCredential; fi
   }
   p.client = new GameClient({
     addresses: [{ host: LOCAL, port: s.port }],
-    fingerprint: cred.fingerprint ?? identity.fingerprint,
+    cert: cred.cert ?? identity.cert,
     name,
     invite: cred.invite,
     device: cred.device,
@@ -150,9 +150,10 @@ function player(s: Setup, cred: { invite?: string; device?: DeviceCredential; fi
 
 const codeOf = (link: string) => parseInvite(link)!.code
 
-/** A bare TLS connection that sends whatever a test wants. */
+/** A bare TLS connection (trusting the test host's certificate, as players do) that sends whatever a test wants. */
 async function rawConnect(port: number): Promise<{ sock: tls.TLSSocket; got: unknown[]; closed: () => boolean }> {
-  const sock = tls.connect({ host: LOCAL, port, rejectUnauthorized: false, minVersion: 'TLSv1.3' })
+  const { der: _der, ...pin } = pinnedTls(identity.cert)
+  const sock = tls.connect({ host: LOCAL, port, minVersion: 'TLSv1.3', ...pin })
   const got: unknown[] = []
   let closed = false
   const reader = new MessageReader(16 * 1024 * 1024)
@@ -171,7 +172,7 @@ describe('joining a game', () => {
   it('joins with an invite after the DM allows it, then gets frames and only the files they show', async () => {
     const s = await startHost()
     const inv = s.host.createInvite('pc1')
-    expect(inv.link).toContain(`fp=${identity.fingerprint}`)
+    expect(inv.link).toContain(`cert=${certToText(identity.cert)}`)
     const p = player(s, { invite: codeOf(inv.link) })
     await until(() => s.requests.length === 1)
     expect(s.requests[0]).toMatchObject({ name: 'Sam', characterName: 'Brindle', first: true })
@@ -267,7 +268,7 @@ describe('joining a game', () => {
   it('never talks to a host with another certificate', async () => {
     const s = await startHost()
     const inv = s.host.createInvite('pc1')
-    const p = player(s, { invite: codeOf(inv.link), fingerprint: otherIdentity.fingerprint })
+    const p = player(s, { invite: codeOf(inv.link), cert: otherIdentity.cert })
     await until(() => p.last().state === 'ended')
     expect(p.last().message).toMatch(/certificate doesn’t match/)
     await wait(50)

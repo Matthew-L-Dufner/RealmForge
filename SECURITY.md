@@ -89,12 +89,15 @@ RealmForge has no servers, relays or accounts and still makes no requests to the
   RealmForge may use the network, allow it on **private networks** only.
 - *TLS 1.3 only, no web server.* Messages are length-prefixed JSON over TLS 1.3 (key exchange
   X25519MLKEM768, then X25519 or P-384). There are no HTTP pages, nothing a browser can open.
-- *Certificate pinning.* The host makes a self-signed ECDSA P-384 certificate once. The invite
-  link carries its SHA-256 fingerprint, and the player's app checks the certificate the host shows
-  against that fingerprint as soon as TLS is up, before it sends anything. Certificate-authority
-  checks are switched off in the client (`rejectUnauthorized: false`) because the pin replaces
-  them; a different certificate ends the connection ("That isn't the DM's RealmForge"). Invite
-  links name IP addresses only, so joining never looks anything up in DNS.
+- *Certificate pinning.* The host makes a self-signed ECDSA P-384 certificate once (valid for 20
+  years, from 2020 so a PC whose clock runs behind still accepts it). The invite link carries the
+  certificate itself (about 500 characters), and the player's app trusts that certificate and
+  nothing else for the game: it is the only certificate authority for the connection, TLS
+  certificate checks stay on, and in place of the host-name check (an invite names IP addresses,
+  which the certificate doesn't list) the host must show exactly that certificate, byte for byte.
+  The app checks this again when TLS is up, before it sends anything. Any other certificate ends
+  the connection ("That isn't the DM's RealmForge"). Invite links name IP addresses only, so
+  joining never looks anything up in DNS.
 - *Invites and pairing.* Each invite is for one character: a 128-bit random code, valid for 24
   hours and one use, cancellable. A link never joins by itself: the player's app asks *Join <game>
   as <character>?* first, and the DM's app asks *Allow / Refuse*. Allowing pairs that PC with

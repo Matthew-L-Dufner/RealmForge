@@ -6,8 +6,7 @@ import {
   DEVICE_ID_RE,
   DEVICE_SECRET_RE,
   formatAddress,
-  isFingerprint,
-  normalizeFingerprint,
+  isHostCertText,
   parseAddress,
   type DeviceCredential,
   type GameAddress,
@@ -107,7 +106,8 @@ export interface JoinedGame {
   game: string
   character: string
   addresses: GameAddress[]
-  fingerprint: string
+  /** The DM's certificate as the invite carried it (DER, base64url). */
+  cert: string
   device: DeviceCredential
   name: string
   lastJoined: number
@@ -132,7 +132,7 @@ export class JoinedGamesStore {
     const raw = readJson(this.file)
     const games = isObj(raw) && Array.isArray(raw['games']) ? raw['games'] : []
     return games.filter(isObj).flatMap((g) => {
-      const fingerprint = str(g['fingerprint'], 100)
+      const cert = typeof g['cert'] === 'string' ? g['cert'] : ''
       const deviceId = str(g['deviceId'], 64)
       let secret = ''
       try {
@@ -143,14 +143,14 @@ export class JoinedGamesStore {
       const addresses = (Array.isArray(g['addresses']) ? g['addresses'] : [])
         .map((a) => (typeof a === 'string' ? parseAddress(a) : null))
         .filter((a): a is GameAddress => !!a)
-      if (!isFingerprint(fingerprint) || !DEVICE_ID_RE.test(deviceId) || !DEVICE_SECRET_RE.test(secret) || addresses.length === 0) return []
+      if (!isHostCertText(cert) || !DEVICE_ID_RE.test(deviceId) || !DEVICE_SECRET_RE.test(secret) || addresses.length === 0) return []
       return [
         {
           id: str(g['id'], 32),
           game: str(g['game'], 80),
           character: str(g['character'], 80),
           addresses,
-          fingerprint: normalizeFingerprint(fingerprint),
+          cert,
           device: { id: deviceId, secret },
           name: str(g['name'], 40),
           lastJoined: typeof g['lastJoined'] === 'number' ? g['lastJoined'] : 0
@@ -166,7 +166,7 @@ export class JoinedGamesStore {
   /** Adds or replaces the game with the same host certificate and character. */
   put(game: Omit<JoinedGame, 'id'> & { id?: string }): JoinedGame {
     const list = this.list()
-    const same = list.find((g) => g.id === game.id) ?? list.find((g) => g.fingerprint === game.fingerprint && g.character === game.character)
+    const same = list.find((g) => g.id === game.id) ?? list.find((g) => g.cert === game.cert && g.character === game.character)
     const saved: JoinedGame = { ...game, id: same?.id ?? game.id ?? crypto.randomBytes(9).toString('base64url') }
     this.write([saved, ...list.filter((g) => g.id !== saved.id)].slice(0, 30))
     return saved
@@ -195,7 +195,7 @@ export class JoinedGamesStore {
         game: g.game,
         character: g.character,
         addresses: g.addresses.map(formatAddress),
-        fingerprint: g.fingerprint,
+        cert: g.cert,
         deviceId: g.device.id,
         secret: this.cipher.encryptString(g.device.secret).toString('base64'),
         name: g.name,
