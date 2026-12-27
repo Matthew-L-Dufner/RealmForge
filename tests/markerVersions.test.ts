@@ -264,12 +264,16 @@ describe('markers over time in the world database', () => {
     runMigrations(old, all.filter((m) => m.name <= '0019_map_layers'))
     const odb = drizzle(old, { schema })
     repo.ensureWorldRow(odb, 'Old')
-    const m = repo.insertMap(odb, {
-      name: 'Old Map', parentMapId: null, kind: 'image', imagePath: 'maps/o.png', width: 100, height: 100, gridType: 'none',
-      gridVisible: false, gridSize: 50, gridOffsetX: 0, gridOffsetY: 0, gridColor: '#fff', gridOpacity: 0.2, distancePerCell: 5, distanceUnit: 'ft', vtt: null
-    })
+    // Written as that version did: today's repo also writes later columns (floors).
+    const worldId = (old.prepare('SELECT id FROM worlds').get() as { id: string }).id
+    const m = { id: 'old-map' }
+    old
+      .prepare(
+        "INSERT INTO maps (id, world_id, name, kind, image_path, width, height, grid_type, created_at, updated_at) VALUES ('old-map', ?, 'Old Map', 'image', 'maps/o.png', 100, 100, 'none', 0, 0)"
+      )
+      .run(worldId)
     old.prepare("INSERT INTO map_pins (id, map_id, x, y, title, created_at, updated_at) VALUES ('p', ?, 1, 2, 'Old pin', 0, 0)").run(m.id)
-    expect(runMigrations(old, all)).toEqual(['0020_marker_versions'])
+    expect(runMigrations(old, all)).toEqual(['0020_marker_versions', '0021_map_floors'])
     const pins = repo.listPins(odb, m.id, null)
     expect(pins).toHaveLength(1)
     expect(pins[0]).toMatchObject({ title: 'Old pin', baseId: null, validFrom: null, validUntil: null, eraId: null, removed: false })

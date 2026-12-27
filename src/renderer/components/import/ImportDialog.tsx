@@ -746,6 +746,7 @@ function DoneStage() {
     [c.tables, 'random table'],
     [c.maps, 'map'],
     [c.mapUpdates ?? 0, 'map updated', 'maps updated'],
+    [c.floors ?? 0, 'floor joined a building', 'floors joined buildings'],
     [c.pins, 'pin'],
     [c.zones, 'zone'],
     [c.characters, 'player character'],

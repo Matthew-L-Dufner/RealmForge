@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { CalendarConfig } from '../../shared/calendar'
 import type { HistoryKind, HistoryPrecision } from '../../shared/history'
+import type { FloorAlign } from '../../shared/floors'
 import type {
   Attitude,
   LoreContext,
@@ -116,6 +117,13 @@ export const maps = sqliteTable(
     footprint: text('footprint', { mode: 'json' }).$type<MapFootprint>(),
     /** Zoom factor from one layer to the next. */
     layerZoom: real('layer_zoom').notNull().default(2),
+    /** Phase 24: floor number in a building (0 = ground); null = not part of a building. */
+    floor: integer('floor'),
+    /** The building's main floor; null on the main floor. */
+    floorOf: text('floor_of'),
+    floorName: text('floor_name').notNull().default(''),
+    /** Where the floor's image sits in the main floor's pixels. */
+    floorAlign: text('floor_align', { mode: 'json' }).$type<FloorAlign>(),
     name: text('name').notNull(),
     kind: text('kind', { enum: ['image', 'vtt'] }).notNull(),
     imagePath: text('image_path').notNull(),

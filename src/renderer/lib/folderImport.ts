@@ -5,7 +5,8 @@
  */
 import type { FolderSkip } from '@preload/types'
 import { emptyBundle, type DocBlock } from '@shared/importBundle'
-import { handoutFromImage, mapFromImage, toReview, type ExistingNames, type ReviewItem, type ReviewKind } from './importReview'
+import { handoutFromImage, mapFromImage, mapRowState, toReview, type ExistingNames, type ReviewItem, type ReviewKind } from './importReview'
+import { floorsFromNames } from './floorNames'
 
 export interface FolderImage {
   /** Path inside the folder, with `/`. */
@@ -140,6 +141,25 @@ export function combineParts(parts: FolderPart[], bundleImages: Set<string> = ne
     }
   }
   return out
+}
+
+
+/**
+ * Folder images named like the floors of one building ("Old Mill.png", "Old Mill - Loft.png")
+ * become one building (Phase 24); a row that was only a floor word takes the building's name.
+ */
+export function withFloorGuesses(items: ReviewItem[], worldMaps: Set<string>): ReviewItem[] {
+  // Maps already in the world count too: they become updates that join the building.
+  const rows = items.filter((it) => it.kind === 'map' && it.source.map?.image && !it.updates && !it.duplicateOf && (it.include || it.exists))
+  const changes = new Map(floorsFromNames(rows.map((it) => ({ uid: it.uid, name: it.name, file: it.file, map: it.source.map! }))).map((c) => [c.uid, c]))
+  if (!changes.size) return items
+  return items.map((it) => {
+    const c = changes.get(it.uid)
+    if (!c) return it
+    const { exists, updates } = mapRowState(c.map, c.name, worldMaps)
+    const { updates: _old, ...rest } = it
+    return { ...rest, name: c.name, source: { ...it.source, map: c.map }, exists, include: !exists && (it.include || !!updates), ...(updates ? { updates } : {}) }
+  })
 }
 
 /** The folder's document text in one list, each file under a heading with its name (for Claude). */

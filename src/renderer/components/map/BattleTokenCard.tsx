@@ -7,6 +7,9 @@ import { patchCombatantOf, patchToken, removeToken, statsOf } from '../../stores
 import { concentrationCheck } from '../../stores/compendiumActions'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { useUi } from '../../stores/uiStore'
+import { useMaps } from '../../stores/mapStore'
+import { buildingFloors, floorLabel } from '@shared/floors'
+import { openFloor, tokenToFloor } from '../../stores/floorActions'
 import { combatantVitals } from '../combat/CombatantRow'
 import { HpBar, HpInput, TempHpBadge, type HpApplied } from '../party/HpControl'
 import { Button } from '../ui/button'
@@ -37,7 +40,10 @@ export function BattleTokenCard({
 }) {
   const vitals = combatantVitals(c, pc)
   const token = c.token
+  const maps = useMaps((s) => s.maps)
   if (!token) return null
+  // Phase 24: a token on a floor of a building can go to another floor at the same spot.
+  const floors = buildingFloors(maps, token.mapId)
   const auto = c.kind === 'pc' ? 1 : sizeSquares(statsOf(c)?.size)
   const autoLabel = TOKEN_SIZES.find((s) => s.squares === auto && s.id !== 'small')?.label ?? `${auto} squares`
 
@@ -127,6 +133,31 @@ export function BattleTokenCard({
           ))}
         </NativeSelect>
       </label>
+
+      {floors.length > 1 && (
+        <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          Floor
+          <NativeSelect
+            className="h-8 w-40 text-xs"
+            value={token.mapId}
+            disabled={readOnly}
+            aria-label={`Floor of ${c.name}`}
+            onChange={(e) => {
+              const to = floors.find((f) => f.id === e.target.value)
+              if (!to) return
+              tokenToFloor(enc.id, c.id, to.id)
+              onClose()
+              void openFloor(to)
+            }}
+          >
+            {[...floors].reverse().map((f) => (
+              <option key={f.id} value={f.id}>
+                {floorLabel(f)}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
 
       <div className="flex flex-wrap gap-1">
         <Button

@@ -103,6 +103,8 @@ const ENTRY_SHAPES = `{
     "name": "Phandalin", "parent": "<name of a larger map> or null",
     "layer": "world" | "region" | "local" | "place" | "site" or null,   // how close in the map is (site = building, dungeon, room); null = one closer in than its parent
     "footprint": { "x": 1200, "y": 640, "width": 180, "height": 135 } or null,   // where it sits on its parent map, in the parent's pixels: scrolling in there opens it
+    "floorOf": "<name of the building's main floor> (optional)", "floor": 1, "floorName": "Loft",   // floors of a building: 0 = ground, 1 = up one, -1 = the first basement; the main floor has "floor" and no "floorOf"
+    "align": { "x": 0, "y": 0, "scale": 1 } (optional),   // where a floor's image sits on its main floor's, in the main floor's pixels; leave out when the floors share one frame
     "image": { "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"1600\\" height=\\"1200\\" viewBox=\\"0 0 1600 1200\\">…</svg>" },
     "grid": { "type": "square" | "hex" | "none", "size": 50, "visible": true, "distancePerCell": 5, "unit": "ft" } or null,
     "pins": [ { "x": 640, "y": 410, "title": "Stonehill Inn", "category": "location|quest|encounter|npc|shop|trap",
@@ -176,6 +178,7 @@ Rules for the bundle:
 - When I have portraits or handout pictures (I tell you their file names), give NPCs, monsters and player characters "portrait": "<file name>" and handouts "image": "<file name>". An NPC or character I already have, with just its name and "portrait", gets that portrait.
 - Keep the DM's secrets in ">! " callouts or roleplay.secrets, and mark pins/zones the players shouldn't see with "playerVisible": false.
 - When a place changes over the years (a village burns, a fort is built, a forest is cut down), give its pin or zone "from"/"until" dates in my world calendar, or "versions" from the date it changes, with only the fields that change; "removed": true ends it. Leave dates out for things that are always there.
+- A building with several floors (a tavern with a cellar, a tower) is one map per floor: the main floor (usually the ground floor) gets "floor": 0 and the footprint on the town map; each other floor names it in "floorOf" with its own "floor" number and, if it has one, "floorName". Draw every floor in the same frame and pixel size so they line up, put a "Stairs up"/"Stairs down" pin on each floor with "link" to the floor it leads to, and place the stairs at the same spot on both floors.
 - When I give you house rules (a rules document, or changes to the rules), add them as "houseRules": use the kind whose settings match each rule and fill in its params from my wording; a rule none of the kinds covers is "reference" with its text.
 - Homebrew spells, classes, subclasses, species and feats are wiki entries of those types with the fields below; a homebrew class's caster type and hit die give characters spell slots and level-up hit points.
 - Crafting recipes are wiki entries of type "recipe" (or a "recipes" array) with their profession, materials, work blocks, DC, complexity and result; the crafting rule (a "crafting" house rule) sets the block length, complexity levels, criticals and salvage, and the "professions" and "gathering" rules the mastery ranks, gear, study and resource tiers.

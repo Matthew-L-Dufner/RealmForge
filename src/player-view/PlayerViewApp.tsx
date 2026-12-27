@@ -280,6 +280,11 @@ function MapScene({ scene, controls, own }: { scene: PlayerMapScene; controls?: 
       onPointerCancel={controls ? endDrag : undefined}
     >
       {status === 'error' && <p className="grid h-full place-items-center text-sm text-muted-foreground">Map image could not be loaded.</p>}
+      {scene.floor && (
+        <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg bg-black/60 px-3 py-1 text-sm font-semibold text-white shadow" data-testid="pv-floor">
+          {scene.floor}
+        </div>
+      )}
       {view && (
         <Stage width={size.width} height={size.height} scaleX={view.scale} scaleY={view.scale} x={view.x} y={view.y} listening={false}>
           <Layer listening={false}>

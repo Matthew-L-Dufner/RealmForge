@@ -209,6 +209,23 @@ describe('campaign files', () => {
     expect(pin.entityId).toBe(repo.listQuests(dest.db, imported.id)[0]!.id)
   })
 
+  it('carries a whole building when the campaign uses one of its floors', () => {
+    const cellar = repo.insertMap(src.db, {
+      name: 'Underdark cellar', parentMapId: null, kind: 'image', imagePath: 'maps/cellar.png', width: 10, height: 10, gridType: 'square',
+      gridVisible: true, gridSize: 70, gridOffsetX: 0, gridOffsetY: 0, gridColor: '#fff', gridOpacity: 0.25, distancePerCell: 5, distanceUnit: 'ft', vtt: null
+    })
+    fs.writeFileSync(path.join(src.dir, 'maps', 'cellar.png'), 'IMG')
+    // The lonely map's floor below is the used map's building: the lonely map comes along too.
+    repo.changeFloor(src.db, ids.lonely, { op: 'join', mainId: cellar.id, floor: 1 })
+    repo.changeFloor(src.db, ids.map, { op: 'join', mainId: cellar.id, floor: 2 })
+    const pkg = buildCampaignPackage(src.db, src.dir, campaignId)
+    // Phandalin now sits where the building does (no parent), so Sword Coast is no longer needed.
+    expect(pkg.world.maps.map((m) => m.name).sort()).toEqual(['Phandalin', 'Underdark', 'Underdark cellar'])
+    const dest = makeWorld('Eberron')
+    importCampaignPackage(dest.db, dest.dir, pkg)
+    expect(repo.getMap(dest.db, ids.map)).toMatchObject({ floor: 2, floorOf: cellar.id })
+  })
+
   it('can include the whole world', () => {
     const pkg = buildCampaignPackage(src.db, src.dir, campaignId, { wholeWorld: true })
     expect(pkg.world.maps).toHaveLength(3)
@@ -258,7 +275,7 @@ describe('migration 0008', () => {
     old.prepare(`INSERT INTO worlds (id, name) VALUES ('w', 'W')`).run()
     old.prepare(`INSERT INTO campaigns (id, world_id, name) VALUES ('c', 'w', 'Old')`).run()
     old.prepare(`INSERT INTO campaign_saves (id, campaign_id, name, data, size) VALUES ('s', 'c', 'Old save', x'00', 1)`).run()
-    expect(runMigrations(old, all)).toEqual(['0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers', '0020_marker_versions'])
+    expect(runMigrations(old, all)).toEqual(['0008_saves_portability', '0009_phase9_spellcasting', '0010_phase10_party_knowledge', '0011_phase12_xp_shares', '0012_phase14_lore_reactions', '0013_phase15_house_rules', '0014_phase16_variant_rules', '0015_phase17_species_overlays', '0016_phase18_gathering', '0017_phase19_world_calendar', '0018_phase20_crafting', '0019_map_layers', '0020_marker_versions', '0021_map_floors'])
     expect(old.prepare(`SELECT kind FROM campaign_saves`).get()).toEqual({ kind: 'manual' })
     old.close()
   })

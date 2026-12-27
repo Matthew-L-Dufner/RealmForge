@@ -7,6 +7,8 @@ import { useTrackers } from '../../stores/codexStores'
 import { openEntity } from '../../stores/entityIndex'
 import { advanceTime } from '../../stores/gameClock'
 import { useMaps } from '../../stores/mapStore'
+import { buildingFloors, floorLabel } from '@shared/floors'
+import { trackerToFloor } from '../../stores/floorActions'
 import { useNow, useTrackerRuntime } from '../../stores/trackerStore'
 import { useUi } from '../../stores/uiStore'
 import { DeleteButton, Field } from '../codex/common'
@@ -78,6 +80,7 @@ export function TrackerDrawer({ trackerId }: { trackerId: string }) {
   const setRoutine = (patch: Partial<TrackerRoutine>) => set({ routine: { ...r, ...patch } })
   const onThisMap = activeMapId === t.mapId
   const mapName = maps.find((m) => m.id === t.mapId)?.name ?? 'Unknown map'
+  const floors = buildingFloors(maps, t.mapId)
   const here = { x: t.x, y: t.y }
 
   return (
@@ -107,6 +110,18 @@ export function TrackerDrawer({ trackerId }: { trackerId: string }) {
             </button>
           )}
         </div>
+
+        {floors.length > 1 && (
+          <Field label="Floor" htmlFor="tracker-floor">
+            <NativeSelect id="tracker-floor" value={t.mapId} onChange={(e) => trackerToFloor(t.id, e.target.value)}>
+              {[...floors].reverse().map((f) => (
+                <option key={f.id} value={f.id}>
+                  {floorLabel(f)} · {f.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+        )}
 
         <Field label="Name (DM only)" htmlFor="tracker-name">
           <Input id="tracker-name" value={t.name} onChange={(e) => set({ name: e.target.value })} />

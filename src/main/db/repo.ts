@@ -119,6 +119,17 @@ import { normalizeHistoryDates, type HistoryEventCreate, type HistoryEventPatch,
 import { defaultCrafting, newCharacterProfession, normalizeZoneResources, type CraftingParams } from '../../shared/professions'
 import { layerAfter, normalizeFootprint, normalizeLayerZoom, readMapLayer } from '../../shared/mapLayers'
 import {
+  buildingIdOf,
+  defaultAlign,
+  footprintForFloor,
+  freeFloor,
+  nextMainFloor,
+  normalizeAlign,
+  normalizeFloor,
+  rebaseAligns,
+  type FloorChange
+} from '../../shared/floors'
+import {
   clockEventText,
   normalizeOverlayState,
   stepOverlayClock,
@@ -333,7 +344,10 @@ export function deleteCampaign(db: WorldDb, id: string): void {
 
 /* -------------------------------- maps ------------------------------- */
 
-export type MapInsert = Omit<MapRecord, 'id' | 'createdAt' | 'updatedAt' | 'sortOrder' | 'worldId' | 'layer' | 'footprint' | 'layerZoom'> &
+export type MapInsert = Omit<
+  MapRecord,
+  'id' | 'createdAt' | 'updatedAt' | 'sortOrder' | 'worldId' | 'layer' | 'footprint' | 'layerZoom' | 'floor' | 'floorOf' | 'floorName' | 'floorAlign'
+> &
   Partial<Pick<MapRecord, 'layer' | 'footprint' | 'layerZoom'>> & {
     id?: string
   }
@@ -361,6 +375,10 @@ export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
     layer,
     footprint: input.footprint ? normalizeFootprint(input.footprint) : null,
     layerZoom: normalizeLayerZoom(input.layerZoom),
+    floor: null,
+    floorOf: null,
+    floorName: '',
+    floorAlign: null,
     sortOrder: count,
     createdAt: now,
     updatedAt: now
@@ -369,9 +387,9 @@ export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
   return getMap(db, row.id)!
 }
 
-/** The ids of a map's sub-maps, their sub-maps and so on. */
+/** The ids of a map's sub-maps, their sub-maps and so on (for a building's main floor: every floor's too). */
 export function mapDescendants(db: WorldDb, id: string): Set<string> {
-  const all = db.select({ id: maps.id, parentMapId: maps.parentMapId }).from(maps).all()
+  const all = db.select({ id: maps.id, parentMapId: maps.parentMapId, floorOf: maps.floorOf }).from(maps).all()
   const out = new Set<string>()
   const walk = (parent: string) => {
     for (const m of all) {
@@ -382,13 +400,20 @@ export function mapDescendants(db: WorldDb, id: string): Set<string> {
     }
   }
   walk(id)
+  for (const m of all) if (m.floorOf === id) walk(m.id)
   return out
 }
 
 export function updateMap(db: WorldDb, id: string, patch: MapPatch): MapRecord {
-  const current = getMap(db, id)
+  let current = getMap(db, id)
   if (!current) throw new Error(`Map ${id} not found`)
+  // Phase 24: a floor moved under another map leaves its building.
+  if ('parentMapId' in patch && current.floorOf && (patch.parentMapId ?? null) !== current.parentMapId) {
+    leaveBuilding(db, id)
+    current = getMap(db, id)!
+  }
   const set: MapPatch = { ...patch }
+  if ('floorName' in patch) set.floorName = String(patch.floorName ?? '').replace(/\0/g, '').trim().slice(0, 80)
   if ('layer' in patch) set.layer = readMapLayer(patch.layer)
   if ('footprint' in patch) set.footprint = patch.footprint ? normalizeFootprint(patch.footprint) : null
   if ('layerZoom' in patch) set.layerZoom = normalizeLayerZoom(patch.layerZoom)
@@ -410,14 +435,179 @@ export function updateMap(db: WorldDb, id: string, patch: MapPatch): MapRecord {
     .set({ ...set, updatedAt: Date.now() })
     .where(eq(maps.id, id))
     .run()
+  // The other floors of a building take its parent, layer and zoom step.
+  const building = buildingIdOf(current)
+  if (building) {
+    const after = getMap(db, id)!
+    const follow: MapPatch = {}
+    if ('parentMapId' in set && !current.floorOf) follow.parentMapId = after.parentMapId
+    if ('layer' in set) follow.layer = after.layer
+    if ('layerZoom' in set) follow.layerZoom = after.layerZoom
+    if (Object.keys(follow).length > 0) {
+      db.update(maps)
+        .set({ ...follow, updatedAt: Date.now() })
+        .where(and(or(eq(maps.id, building), eq(maps.floorOf, building)), sql`${maps.id} <> ${id}`))
+        .run()
+    }
+  }
   return getMap(db, id)!
 }
 
-/** Deletes a map; pins/zones cascade. Child sub-maps are re-parented to this map's parent. */
+/* ------------------------------ floors ------------------------------- */
+
+/** Every floor of a building, by its main floor's id. */
+export function buildingMaps(db: WorldDb, mainId: string): MapRecord[] {
+  return db
+    .select()
+    .from(maps)
+    .where(or(eq(maps.id, mainId), eq(maps.floorOf, mainId)))
+    .all()
+    .filter((m) => m.floor !== null) as MapRecord[]
+}
+
+const PLAIN_MAP = { floor: null, floorOf: null, floorName: '', floorAlign: null } as const
+
+/**
+ * `newMain` becomes the building's main floor: it takes the building's box on the parent map and
+ * the other floors are re-aligned over it, so nothing moves.
+ */
+function setMainFloor(db: WorldDb, floors: MapRecord[], newMain: MapRecord, oldMain: MapRecord): void {
+  const aligns = rebaseAligns(floors, newMain.id)
+  const footprint = oldMain.footprint ? normalizeFootprint(footprintForFloor(oldMain.footprint, oldMain, newMain)) : null
+  const now = Date.now()
+  for (const m of floors) {
+    if (m.id === newMain.id) continue
+    db.update(maps)
+      .set({ floorOf: newMain.id, floorAlign: aligns.get(m.id) ?? null, ...(m.id === oldMain.id ? { footprint: null } : {}), updatedAt: now })
+      .where(eq(maps.id, m.id))
+      .run()
+  }
+  db.update(maps).set({ floorOf: null, floorAlign: null, footprint, updatedAt: now }).where(eq(maps.id, newMain.id)).run()
+}
+
+/** A building left with one floor is a plain map again. */
+function dissolveIfAlone(db: WorldDb, mainId: string): void {
+  const floors = buildingMaps(db, mainId)
+  if (floors.length === 1) db.update(maps).set({ ...PLAIN_MAP, updatedAt: Date.now() }).where(eq(maps.id, floors[0]!.id)).run()
+}
+
+/** The map leaves its building (a main floor hands the building to the floor nearest the ground). */
+function leaveBuilding(db: WorldDb, id: string): void {
+  const map = getMap(db, id)
+  const mainId = map ? buildingIdOf(map) : null
+  if (!map || !mainId) return
+  const floors = buildingMaps(db, mainId)
+  if (!map.floorOf) {
+    const next = nextMainFloor(floors, map.id)
+    if (next) {
+      setMainFloor(db, floors, next, map)
+      db.update(maps).set({ ...PLAIN_MAP, updatedAt: Date.now() }).where(eq(maps.id, map.id)).run()
+      dissolveIfAlone(db, next.id)
+      return
+    }
+  }
+  db.update(maps).set({ ...PLAIN_MAP, updatedAt: Date.now() }).where(eq(maps.id, map.id)).run()
+  dissolveIfAlone(db, mainId)
+}
+
+/**
+ * Phase 24: changes a map's place in a building (see `FloorChange`). Returns every map of the
+ * buildings involved as they are now, plus the map itself.
+ */
+export function changeFloor(db: WorldDb, id: string, change: FloorChange): MapRecord[] {
+  const touched = new Set<string>([id])
+  db.transaction((raw) => {
+    const tx = raw as unknown as WorldDb
+    const map = getMap(tx, id)
+    if (!map) throw new Error('That map no longer exists')
+    const oldBuilding = buildingIdOf(map)
+    if (oldBuilding) for (const m of buildingMaps(tx, oldBuilding)) touched.add(m.id)
+
+    if (change.op === 'leave') {
+      leaveBuilding(tx, id)
+      return
+    }
+
+    if (change.op === 'join') {
+      const target = getMap(tx, change.mainId)
+      if (!target) throw new Error('That map no longer exists')
+      const main = target.floorOf ? getMap(tx, target.floorOf) ?? target : target
+      if (main.id === id) throw new Error(`${map.name} is already that building's main floor`)
+      if (map.floor !== null && !map.floorOf && buildingMaps(tx, map.id).length > 1) {
+        throw new Error(`${map.name} has floors of its own: take them out of its building first`)
+      }
+      if (mapDescendants(tx, id).has(main.id) || main.parentMapId === id) {
+        throw new Error(`${main.name} sits inside ${map.name}, so ${map.name} can't be one of its floors`)
+      }
+      if (oldBuilding && oldBuilding !== main.id) leaveBuilding(tx, id)
+      const fresh = getMap(tx, id)!
+      const mainNow = getMap(tx, main.id)!
+      if (mainNow.floor === null) {
+        tx.update(maps).set({ floor: 0, floorOf: null, floorAlign: null, updatedAt: Date.now() }).where(eq(maps.id, main.id)).run()
+      }
+      const floors = buildingMaps(tx, main.id).filter((m) => m.id !== id)
+      const mainFloor = mainNow.floor ?? 0
+      const wanted = normalizeFloor(change.floor) ?? mainFloor + 1
+      const floor = freeFloor(
+        floors.map((m) => m.floor!),
+        wanted,
+        wanted >= mainFloor ? 1 : -1
+      )
+      tx.update(maps)
+        .set({
+          floor,
+          floorOf: main.id,
+          floorAlign: fresh.floorOf === main.id ? fresh.floorAlign : defaultAlign(mainNow, fresh),
+          parentMapId: mainNow.parentMapId,
+          layer: mainNow.layer,
+          layerZoom: mainNow.layerZoom,
+          footprint: null,
+          updatedAt: Date.now()
+        })
+        .where(eq(maps.id, id))
+        .run()
+      for (const m of buildingMaps(tx, main.id)) touched.add(m.id)
+      return
+    }
+
+    if (!oldBuilding) throw new Error(`${map.name} is not a floor of a building`)
+    const floors = buildingMaps(tx, oldBuilding)
+
+    if (change.op === 'main') {
+      if (!map.floorOf) return
+      setMainFloor(tx, floors, map, floors.find((m) => m.id === oldBuilding)!)
+      return
+    }
+
+    // edit
+    const set: Partial<MapRecord> = {}
+    if (change.floor !== undefined) {
+      const floor = normalizeFloor(change.floor)
+      if (floor === null) throw new Error('A floor number is a whole number')
+      const other = floors.find((m) => m.id !== id && m.floor === floor)
+      if (other) tx.update(maps).set({ floor: map.floor, updatedAt: Date.now() }).where(eq(maps.id, other.id)).run()
+      set.floor = floor
+    }
+    if (change.floorAlign !== undefined && map.floorOf) set.floorAlign = normalizeAlign(change.floorAlign)
+    if (Object.keys(set).length > 0) tx.update(maps).set({ ...set, updatedAt: Date.now() }).where(eq(maps.id, id)).run()
+  })
+  const out: MapRecord[] = []
+  for (const mid of touched) {
+    const m = getMap(db, mid)
+    if (m) out.push(m)
+  }
+  const now = getMap(db, id)
+  const building = now ? buildingIdOf(now) : null
+  if (building) for (const m of buildingMaps(db, building)) if (!touched.has(m.id)) out.push(m)
+  return out
+}
+
+/** Deletes a map; pins/zones cascade. Child sub-maps are re-parented to this map's parent; a building's main floor hands over the building. */
 export function deleteMap(db: WorldDb, id: string): MapRecord | undefined {
   const row = getMap(db, id)
   if (!row) return undefined
   db.transaction((tx) => {
+    if (row.floor !== null) leaveBuilding(tx as unknown as WorldDb, id)
     // Sub-maps move up to this map's parent; where they sat on this map no longer applies.
     tx.update(maps).set({ parentMapId: row.parentMapId, footprint: null }).where(eq(maps.parentMapId, id)).run()
     tx.delete(maps).where(eq(maps.id, id)).run()

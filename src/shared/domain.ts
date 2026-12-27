@@ -9,6 +9,7 @@ import type { Spellcasting } from './spellcasting'
 import type { PcSheet } from './pcSheet'
 import type { ZoneResource } from './professions'
 import type { MarkerDate } from './markerVersions'
+import type { FloorAlign } from './floors'
 import type { AbilityKey, StatBlock } from './statblock'
 
 export type { EntityKind, EntityRef, RichDoc } from './richtext'
@@ -208,6 +209,14 @@ export interface MapRecord {
   footprint: MapFootprint | null
   /** How much closer one layer is: zooming in this many times shows the next layer's markers. */
   layerZoom: number
+  /** Phase 24: this map's floor in a building (0 = ground floor); null = not part of a building. */
+  floor: number | null
+  /** The building's main floor (the map placed on the parent); null on the main floor itself. */
+  floorOf: string | null
+  /** "Cellar"; empty = a name from the number (`floorLabel`). */
+  floorName: string
+  /** Where this floor's image sits in the main floor's pixels; null = the same pixels. */
+  floorAlign: FloorAlign | null
   name: string
   kind: 'image' | 'vtt'
   /** Path relative to the campaign folder, always using forward slashes (e.g. `maps/abc.png`). */
@@ -239,6 +248,7 @@ export type MapPatch = Partial<
     | 'layer'
     | 'footprint'
     | 'layerZoom'
+    | 'floorName'
     | 'gridType'
     | 'gridVisible'
     | 'gridSize'

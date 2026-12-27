@@ -123,7 +123,16 @@ export function PlayerViewDrawer() {
                   </option>
                 ))}
               </NativeSelect>
+              {settings.mapId && maps.some((m) => m.id === settings.mapId && m.floor != null) && (
+                <p className="text-xs text-muted-foreground">A floor of a building: players see the floor the party is on.</p>
+              )}
               <Toggle id="pv-follow" label="Match my zoom and pan" checked={settings.followView} onChange={(v) => setSettings({ followView: v })} />
+              <Toggle
+                id="pv-floor-name"
+                label="Show the floor's name"
+                checked={!!settings.showFloorName}
+                onChange={(v) => setSettings({ showFloorName: v })}
+              />
               <Toggle id="pv-labels" label="Show pin names" checked={settings.showPinLabels} onChange={(v) => setSettings({ showPinLabels: v })} />
               <p className="text-xs text-muted-foreground">
                 Players see pins marked visible that are outside the fog, the party token and revealed areas only.

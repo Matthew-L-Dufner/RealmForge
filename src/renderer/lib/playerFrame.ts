@@ -40,6 +40,7 @@ import {
 import { isFogged } from './fog'
 import { sortByInitiative } from './encounter'
 import { pinShownAt } from './mapLayers'
+import { buildingFloors, floorLabel, partyFloorId } from '@shared/floors'
 import { areaGeometry, areaLabel, runningEncounter, sideOf, tokenPx, tokenSquares, tokensOn, visionReveals, type BattleArea } from './battleMap'
 
 export type PlayerSceneMode = 'map' | 'board' | 'handout' | 'blank'
@@ -82,6 +83,8 @@ export interface PlayerViewSettings {
   visionFt: number | null
   /** What the party saw stays revealed: the DM map adds it to the fog as tokens move on. */
   visionKeep: boolean
+  /** Phase 24: name the floor of a building on the Player View ("Cellar"). */
+  showFloorName?: boolean
 }
 
 export const DEFAULT_BOARD: BoardSettings = { quests: true, finished: false, places: true, people: true, lore: true }
@@ -103,7 +106,8 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerViewSettings = {
   followTurn: false,
   followSquares: 16,
   visionFt: null,
-  visionKeep: false
+  visionKeep: false,
+  showFloorName: false
 }
 
 export interface ViewRect {
@@ -206,16 +210,47 @@ function playerAreas(inp: FrameInputs, map: MapRecord): PlayerArea[] {
     .map((a) => ({ ...areaGeometry(a, map), id: a.id, color: a.color, label: areaLabel(a), labelX: a.x, labelY: a.y }))
 }
 
+/** A map's fog as players see it: the DM's edits, then the party's vision cut away (null = fog off). */
+function playerFog(inp: FrameInputs, map: MapRecord): FogShape[] | null {
+  const state = inp.mapStates[map.id]
+  if (!state?.fogEnabled) return null
+  const s = inp.settings
+  // Vision: the fog is cut away around the party (after the DM's own edits, so it always shows what they see).
+  const vision = s.visionFt ? visionReveals(map, partyEyes(inp, map.id), s.visionFt) : []
+  return [...state.fog, ...vision]
+}
+
+/**
+ * The map the Player View shows: the chosen one, else the DM's. Phase 24: in a building, while
+ * following turns it goes to the floor of the active combatant's token when players can see that
+ * token there; a view pinned to one of the building's floors shows the floor the party is on.
+ */
+export function playerMapId(inp: FrameInputs): string | null {
+  const base = inp.settings.mapId ?? inp.activeMapId
+  if (!base) return null
+  const floors = buildingFloors(inp.maps, base)
+  if (floors.length === 0) return base
+  const s = inp.settings
+  if (s.followTurn && s.showTokens) {
+    const enc = runningEncounter(inp.encounters, inp.selectedEncounterId)
+    const cur = enc?.combatants.find((c) => c.id === enc.turnId)
+    const floor = cur?.token ? floors.find((f) => f.id === cur.token!.mapId) : undefined
+    // Only when the token shows there: a monster's floor under the fog stays unknown.
+    if (floor && battleTokens(inp, floor, playerFog(inp, floor)).some((t) => t.current)) return floor.id
+  }
+  if (s.mapId) return partyFloorId(floors, inp.mapStates) ?? base
+  return base
+}
+
 function mapScene(inp: FrameInputs): PlayerScene {
-  const mapId = inp.settings.mapId ?? inp.activeMapId
+  const mapId = playerMapId(inp)
   const map = inp.maps.find((m) => m.id === mapId)
   if (!map) return { kind: 'blank', message: inp.settings.blankMessage }
   const state = inp.mapStates[map.id]
-  const fogOn = !!state?.fogEnabled
   const s = inp.settings
-  // Vision: the fog is cut away around the party (after the DM's own edits, so it always shows what they see).
-  const vision = fogOn && s.visionFt ? visionReveals(map, partyEyes(inp, map.id), s.visionFt) : []
-  const fog = fogOn ? [...state!.fog, ...vision] : []
+  const fogShapes = playerFog(inp, map)
+  const fogOn = fogShapes !== null
+  const fog = fogShapes ?? []
   const dmView = inp.dmViews[map.id]
   const combat = s.showTokens ? battleTokens(inp, map, fogOn ? fog : null) : []
   let view: ViewRect | null = s.followView ? (dmView ?? null) : null
@@ -260,7 +295,8 @@ function mapScene(inp: FrameInputs): PlayerScene {
     combat,
     areas: playerAreas(inp, map),
     measure: inp.measure && inp.measure.mapId === map.id && inp.measure.points.length >= 4 ? { points: inp.measure.points, label: inp.measure.label } : null,
-    view: view ? { x: view.x, y: view.y, width: view.width, height: view.height } : null
+    view: view ? { x: view.x, y: view.y, width: view.width, height: view.height } : null,
+    floor: s.showFloorName && map.floor != null ? floorLabel(map) : null
   }
 }
 

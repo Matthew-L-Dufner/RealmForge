@@ -6,6 +6,7 @@
  */
 import { MAP_LAYERS, type MapLayer, type MapRecord, type PinRecord } from '@shared/domain'
 import { DEFAULT_LAYER_ZOOM, layerAfter, layerIndex, normalizeLayerZoom } from '@shared/mapLayers'
+import { viewOnFloor } from '@shared/floors'
 import { MAX_ZOOM, fitToView, screenToWorld, type Vec } from './mapMath'
 
 export const LAYER_LABEL: Record<MapLayer, string> = {
@@ -191,12 +192,24 @@ export function parentView(child: MapRecord, view: View, pointer: Vec): View {
  * sub-map's layer (one `layerZoom` step per layer) with the pointer on the pin.
  * `pins` are the markers showing on this map.
  */
-export function zoomInJump(map: MapRecord, maps: MapRecord[], pins: PinRecord[], next: View, pointer: Vec, viewport: Viewport): LayerJump | null {
+export function zoomInJump(
+  map: MapRecord,
+  maps: MapRecord[],
+  pins: PinRecord[],
+  next: View,
+  pointer: Vec,
+  viewport: Viewport,
+  /** Phase 24: the floor to go into when the sub-map is a building (the party's floor); the map itself otherwise. */
+  enterFloor: (m: MapRecord) => MapRecord = (m) => m
+): LayerJump | null {
   const w = screenToWorld(pointer, next.scale, next.position)
   const child = childAt(map, maps, w)
   if (child) {
     if (next.scale < enterScale(child, viewport) * (1 - 1e-9)) return null
-    return { mapId: child.id, view: childView(child, next, pointer), via: 'footprint' }
+    const view = childView(child, next, pointer)
+    const floor = enterFloor(child)
+    if (floor.id !== child.id) return { mapId: floor.id, view: viewOnFloor(child, floor, view), via: 'footprint' }
+    return { mapId: child.id, view, via: 'footprint' }
   }
   let best: { pin: PinRecord; target: MapRecord; d: number } | null = null
   for (const pin of pins) {
@@ -209,7 +222,9 @@ export function zoomInJump(map: MapRecord, maps: MapRecord[], pins: PinRecord[],
   if (!best) return null
   const needed = Math.pow(zoomStep(map), levelGap(map, best.target, maps))
   if (relativeZoom(map, next.scale, viewport) < needed * (1 - 1e-9)) return null
-  return { mapId: best.target.id, view: fitToView(best.target.width, best.target.height, viewport.width, viewport.height), via: 'pin' }
+  // A pin that opens a building's main floor leads to the party's floor; a pin to one floor goes to that floor.
+  const target = best.target.floorOf ? best.target : enterFloor(best.target)
+  return { mapId: target.id, view: fitToView(target.width, target.height, viewport.width, viewport.height), via: 'pin' }
 }
 
 /**
@@ -220,6 +235,13 @@ export function zoomInJump(map: MapRecord, maps: MapRecord[], pins: PinRecord[],
  */
 export function zoomOutJump(map: MapRecord, maps: MapRecord[], links: PinRecord[], next: View, pointer: Vec, viewport: Viewport): LayerJump | null {
   if (next.scale >= fitScale(map, viewport) * (1 - 1e-9)) return null
+  // Phase 24: every floor of a building leaves through the main floor's box on the parent.
+  const main = map.floorOf ? maps.find((m) => m.id === map.floorOf && m.id !== map.id) : undefined
+  if (main) return outOf(main, maps, links, viewOnFloor(map, main, next), pointer, viewport)
+  return outOf(map, maps, links, next, pointer, viewport)
+}
+
+function outOf(map: MapRecord, maps: MapRecord[], links: PinRecord[], next: View, pointer: Vec, viewport: Viewport): LayerJump | null {
   const parent = map.parentMapId ? maps.find((m) => m.id === map.parentMapId && m.id !== map.id) : undefined
   if (parent && map.footprint) return { mapId: parent.id, view: parentView(map, next, pointer), via: 'footprint' }
   const others = links.filter((p) => p.mapId !== map.id && maps.some((m) => m.id === p.mapId))
@@ -233,7 +255,7 @@ export function zoomOutJump(map: MapRecord, maps: MapRecord[], links: PinRecord[
   return null
 }
 
-/** The ids of a map's sub-maps, theirs and so on. */
+/** The ids of a map's sub-maps, theirs and so on (for a building's main floor: every floor's too). */
 export function descendantIds(maps: MapRecord[], id: string): Set<string> {
   const out = new Set<string>()
   const walk = (parent: string) => {
@@ -245,6 +267,7 @@ export function descendantIds(maps: MapRecord[], id: string): Set<string> {
     }
   }
   walk(id)
+  for (const m of maps) if (m.floorOf === id) walk(m.id)
   return out
 }
 

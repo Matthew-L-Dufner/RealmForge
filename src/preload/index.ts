@@ -96,7 +96,8 @@ const api: RealmForgeApi = {
     importDialog: (opts) => invoke('maps:importDialog', opts),
     importPaths: (paths, opts) => invoke('maps:importPaths', paths, opts),
     update: (id, patch) => invoke('maps:update', id, patch),
-    delete: (id) => invoke('maps:delete', id)
+    delete: (id) => invoke('maps:delete', id),
+    floor: (id, change) => invoke('maps:floor', id, change)
   },
   pins: {
     list: (mapId, at) => invoke('pins:list', mapId, at ?? null),

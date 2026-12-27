@@ -234,6 +234,13 @@ function usedWorld(db: WorldDb, snapshots: CampaignSnapshot[], handoutRefs: { en
   for (let changed = true; changed; ) {
     const before = ids.map.size + ids.wiki.size + ids.creature.size + ids.table.size
     for (const id of [...ids.map]) add('map', allMaps.get(id)?.parentMapId)
+    // A building travels whole: every floor of a used floor's building.
+    for (const id of [...ids.map]) {
+      const m = allMaps.get(id)
+      if (!m || m.floor === null) continue
+      const main = m.floorOf ?? m.id
+      for (const x of allMaps.values()) if (x.id === main || x.floorOf === main) add('map', x.id)
+    }
     for (const id of [...ids.wiki]) add('wiki', allWiki.get(id)?.parentId)
     for (const p of worldPins) {
       if (!ids.map.has(p.mapId)) continue

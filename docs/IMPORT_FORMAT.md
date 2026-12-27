@@ -881,6 +881,53 @@ closer layer's markers in turn and carries on into the sub-maps placed on it.
 ]
 ```
 
+### Floors of a building
+
+A building with several floors is one map per floor. The **main floor** (usually the ground floor)
+sits on the town or region map like any sub-map, with its `parent` and `footprint`; the other floors
+belong to it and take its parent and layer (their own `parent`, `layer` and `footprint` are not
+used). The DM moves between floors with the floor buttons on the map, `PageUp`/`PageDown` or stairs.
+
+- `floorOf` (also `building`): the name of the building's main floor, a map in this bundle or
+  already in the world. A map that names a main floor becomes one of its floors.
+- `floor` (also `storey`): the floor's number, -20 to 50: `0` the ground floor, `1` the floor above,
+  `-1` the first basement. Words work too: `"ground"`, `"G"`, `"basement"`, `"basement 2"`, `"B1"`,
+  `"cellar"`, `"floor 3"`, `"level -1"`, `"2nd floor"`. Give it to the main floor as well when it
+  isn't the ground floor. A number given twice stays with the first map; the other moves to a free number, with a warning.
+  Without a number a floor goes above the highest one.
+- `floorName` (also `floorLabel`): what the floor is called (`"Loft"`, `"Wine cellar"`). Without
+  one it reads "Ground floor", "Floor 2", "Basement" or "Basement 2".
+- `align` (also `floorAlign`): where the floor's image sits on the main floor's, in the main floor's
+  pixels: `{ "x", "y", "scale" }` (`scale` = main-floor pixels per floor pixel). Leave it out when
+  every floor is drawn in the same frame at the same size, which is easiest: the floors then line up
+  pixel for pixel. The DM can also line floors up on the map (*Line up* in the Layers panel).
+- `floors`: instead of separate entries, the main floor may list its floors inside it, each a map
+  entry of its own (`floor`, `floorName`, `align`, `image`, `pins`, `zones`…) without `floorOf`. A
+  floor with no `name` is called after the building, as "Old Mill – Loft". A floor can't list floors.
+- Stairs are pins with `link` to the floor they lead to. Following them keeps the spot on the map:
+  a stairs pin on the other floor that links back is where the party lands.
+- A map with `floor` that no other map names in `floorOf` stays a map of its own, with a warning.
+  So does a floor whose main floor isn't found.
+- Importing the bundle again changes nothing: floors already in that building keep their place and
+  only take the numbers, names and alignment the entries give.
+- Folder import: images named like the floors of one building, such as `Old Mill.png`,
+  `Old Mill - Loft.png`, `Old Mill (Cellar).png`, `Tower_L2.png` or `Tower B1.png`, or a folder
+  `Old Mill/` holding `Ground.png` and `Upstairs.png`, are suggested as one building in the review
+  (the floor nearest the ground leads). Renaming the main floor's row keeps its floors with it.
+
+```json
+"maps": [
+  { "name": "Old Mill", "parent": "Hilltop", "image": { "file": "old-mill.png" },
+    "footprint": { "x": 410, "y": 300, "width": 60, "height": 48 }, "floor": 0,
+    "pins": [{ "title": "Stairs up", "x": 820, "y": 140, "link": "Mill loft" },
+             { "title": "Trapdoor", "x": 200, "y": 600, "link": "Mill cellar" }] },
+  { "name": "Mill loft", "floorOf": "Old Mill", "floor": 1, "floorName": "Loft", "image": { "file": "old-mill-loft.png" },
+    "pins": [{ "title": "Stairs down", "x": 820, "y": 140, "link": "Old Mill" }] },
+  { "name": "Mill cellar", "floorOf": "Old Mill", "floor": "basement", "image": { "file": "old-mill-cellar.png" },
+    "pins": [{ "title": "Ladder up", "x": 200, "y": 600, "link": "Old Mill" }] }
+]
+```
+
 ## Scope
 
 World content goes to the world: wiki pages, creatures, tables, maps, house rules, (unless

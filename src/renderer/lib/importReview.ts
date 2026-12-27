@@ -3,6 +3,7 @@
  * change (a "lore" guess can become an NPC), a name, an include checkbox and the body text.
  * `fromReview()` turns the rows back into a bundle, converting entries whose kind changed.
  */
+import { defaultFloorName } from '@shared/floors'
 import { emptyRoleplay, type WikiType } from '@shared/domain'
 import { CASTER_LABELS, homebrewSpell, isOn, parseCasterProgression } from '@shared/homebrew'
 import { describeParams, HOUSE_RULE_META, isAutomated, type HouseRuleKind } from '@shared/houseRules'
@@ -219,7 +220,8 @@ export function houseRuleUpdates(rule: { kind: HouseRuleKind; title: string }, e
 const norm = (s: string) => s.trim().toLowerCase()
 
 /** A bundle map entry that says where the map sits or what is on it (more than a bare image). */
-const placesMap = (m: BundleMap) => !!(m.parent || m.layer || m.footprint || m.layerZoom || m.grid || m.pins.length || m.zones.length)
+const placesMap = (m: BundleMap) =>
+  !!(m.parent || m.layer || m.footprint || m.layerZoom || m.grid || m.pins.length || m.zones.length || m.floorOf || m.floor != null || m.floorName || m.align)
 
 /**
  * How a map row imports, by its name. An entry without an image updates the world's map of that
@@ -430,6 +432,8 @@ export function reviewSummary(it: ReviewItem): string {
     return [
       !map.image && (it.updates ? 'updates the map' : 'no image'),
       map.parent && `in ${map.parent}`,
+      map.floorOf && `${map.floorName || (map.floor != null ? defaultFloorName(map.floor) : 'a floor')} of ${map.floorOf}`,
+      !map.floorOf && map.floor != null && `floor ${map.floor}`,
       map.layer && `${LAYER_LABEL[map.layer]} layer`,
       map.footprint && 'placed',
       `${map.pins.length} pin${map.pins.length === 1 ? '' : 's'}`,

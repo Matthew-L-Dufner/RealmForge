@@ -36,6 +36,7 @@ export function registerMapIpc(ctx: MainContext): void {
   )
 
   handle('maps:update', (_e, id, patch) => repo.updateMap(connection.db, id, patch))
+  handle('maps:floor', (_e, id, change) => repo.changeFloor(connection.db, id, change))
 
   handle('maps:delete', (_e, id) => {
     const removed = repo.deleteMap(connection.db, id)
