@@ -33,11 +33,95 @@ common alternatives:
   `crafting recipe` (recipe); `history`, `legend` (lore). `guild`,
   `religion`, `church`, `region`, `city`, `town`, `village`, `dungeon`, `history` and `legend` also
   set the page's kind or category.
-- A table entry `range` such as `"3-4"` in place of `weight`.
+- A table entry `range` such as `"3-4"` in place of `weight` (see *Random tables*).
 - Zone `points` given as `[[x,y], …]` or `[{x,y}, …]`.
 - `pcs` or `party` for `characters`, `calendarEvents` for `events`, `loreReactions` for `reactions`,
   `rules` for `houseRules`, `speciesOverlays` for `overlays`, `timeline`, `worldHistory`, `eras` and
   `holidays` for `history`.
+
+## NPCs and monsters
+
+```json
+{ "npcs": [{ "name": "Mira Thatch", "roleplay": { "role": "Smith of Hilltop", "species": "Human" },
+             "notes": "Runs the forge by the market in [[Hilltop]].", "tags": ["Hilltop"] }],
+  "monsters": [{ "name": "Bog wolf", "stats": { "size": "Medium", "type": "beast", "ac": 13, "hp": 11, "cr": "1/4", "…": "…" } }] }
+```
+
+- `npcs` and `monsters` set the kind; in `creatures` each entry has `"kind": "npc"` or `"monster"`
+  (an entry with a stat block and no `roleplay` is a monster, any other an NPC).
+- `roleplay` (all optional text): `role`, `species`, `status` (`alive`, `dead`, `missing` or
+  `unknown`), `appearance`, `personality`, `voice`, `ideals`, `bonds`, `flaws`, `motivation` and
+  `secrets` (DM-only).
+- `notes` (or `description`) is light markdown (see *Text*); `tags` is a list of words.
+- `stats` (or `statBlock`) is a stat block, below. Leave it out for a roleplay-only NPC.
+- `portrait` names an image file (see *Portraits and handout images*); `overlay` gives a species
+  adjustment overlay (see *Species adjustment overlays*); `loreReactions` lists how the creature
+  reacts to the party (see *Lore reactions*).
+- NPCs and monsters are world content. One whose name the world already has starts unticked in
+  the review (unless it only brings a portrait).
+
+### Stat blocks (5e)
+
+```json
+"stats": {
+  "size": "Medium", "type": "beast", "alignment": "unaligned",
+  "ac": 13, "acNote": "natural armor", "hp": 11, "hpFormula": "2d8 + 2", "speed": "40 ft.",
+  "abilities": { "str": 12, "dex": 15, "con": 12, "int": 3, "wis": 12, "cha": 6 },
+  "saves": { "dex": 4 },
+  "skills": "Perception +5, Stealth +4",
+  "vulnerabilities": "", "resistances": "", "immunities": "", "conditionImmunities": "",
+  "senses": "passive Perception 15", "languages": "", "cr": "1/4",
+  "traits": [{ "name": "Pack Tactics", "desc": "Advantage on attacks when an ally is within 5 ft. of the target." }],
+  "actions": ["Bite. Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 7 (2d4 + 2) piercing damage."],
+  "bonusActions": [], "reactions": [], "legendaryActions": [], "legendaryCount": 3
+}
+```
+
+- Numbers are numbers: `ac`, `hp` (at least 1), the six `abilities`, the `saves` bonuses and
+  `legendaryCount` (0–10). `cr` is `"0"`–`"30"` or `"1/8"`, `"1/4"`, `"1/2"` (a number works too;
+  `challenge` is read as `cr`).
+- `abilities` takes `str`…`cha` or the full names (`strength`…); scores may also sit directly in
+  `stats`. 5e scores go to 30; scores up to 999 are kept for worlds whose ability score maximum
+  rule allows more.
+- `saves` lists proficient saves only, as bonuses: `{ "dex": 4 }`.
+- `size` is `Tiny`, `Small`, `Medium`, `Large`, `Huge` or `Gargantuan`. `speed`, `skills`,
+  damage and condition lists, `senses` and `languages` are text as printed.
+- `traits`, `actions`, `bonusActions`, `reactions` and `legendaryActions` are lists of
+  `{ "name", "desc" }` (`description` or `text` work for `desc`), or strings `"Name. Text"`.
+- Anything left out takes the blank block's value: Medium humanoid, neutral, AC 10, 4 HP, 30 ft.,
+  every score 10, passive Perception 10, Common, CR 0, 3 legendary actions.
+- 3.5e stat blocks add a `d35` object; see *Campaign sections*.
+
+## Random tables
+
+```json
+"tables": [
+  { "name": "Brindle Vale Wilds", "dice": "1d6", "folder": "Encounters",
+    "description": "Roll once per day of travel.",
+    "entries": [
+      { "text": "{1d4} wolves watching from the treeline", "weight": 2 },
+      { "text": "A lost shepherd looking for her flock", "range": "3-4" },
+      "Bandits at the old ford",
+      "Roll on {@Weather}"
+    ] }
+]
+```
+
+- `name` (or `title`) and at least one entry are required; a table without entries is skipped
+  with a warning. Up to 1,000 entries.
+- An entry is `{ "text", "weight" }` (`result` works for `text`), `{ "text", "range": "3-4" }`
+  for a printed range (here weight 2), or a plain string (weight 1). `weight` is how many faces of
+  the die it takes, 1–1000.
+- `dice` is a die such as `"1d6"`, `"d20"` or `"1d100"`; anything else is ignored. Without it the
+  table rolls 1d(total of the weights), so weights adding up to 6 roll 1d6. Entries cover the die
+  in order from its lowest face.
+- Entry text can roll dice inline (`{1d4}`, `{2d6}`) and roll another table by its name
+  (`{@Weather}`, in the bundle or already in the world), up to 5 tables deep.
+- `folder` (up to 80 characters) groups tables on the Random Tables page; `description` is up to
+  600 characters.
+- A zone rolls the table named in its `table` field, and a pin can link to a table by name (see
+  *Maps*). A table whose name the world already has starts unticked in the review.
+- Tables are world content.
 
 ## Deities and kinds of groups
 
@@ -623,7 +707,7 @@ Entries refer to each other by **exact name** (case-insensitive):
 - quest `giver`
 - wiki `parent`
 - map `parent`
-- pin `link` (a wiki page, NPC, quest or map)
+- pin `link` (a wiki page, NPC, quest, table or map)
 - zone `table`
 - `[[Name]]` links inside `content` / `notes`
 

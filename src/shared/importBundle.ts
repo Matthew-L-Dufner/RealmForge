@@ -101,7 +101,7 @@ export interface BundleQuest {
 
 export interface BundleTable {
   name: string
-  /** e.g. "1d6"; empty = the smallest standard die that covers the weights. */
+  /** e.g. "1d6"; empty = 1d(total of the weights). */
   dice: string
   folder: string
   description: string
