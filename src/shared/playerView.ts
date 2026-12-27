@@ -85,6 +85,8 @@ export interface PlayerMapScene {
   measure: PlayerMeasure | null
   /** Map rectangle to frame (the DM's view or the active token); null = fit the whole map. */
   view: { x: number; y: number; width: number; height: number } | null
+  /** Phase 24: the floor's name when the DM shows it ("Cellar"); never the map's other floors. */
+  floor?: string | null
 }
 
 export interface PlayerHandoutScene {

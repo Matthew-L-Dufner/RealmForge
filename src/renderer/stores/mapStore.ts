@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { MapLayer, MapPatch, MapRecord, MarkerKind, PinCategory, PinPatch, PinRecord, ZonePatch, ZoneRecord } from '@shared/domain'
 import type { MarkerDate } from '@shared/markerVersions'
+import type { FloorAlign, FloorChange } from '@shared/floors'
 import { isWorldCategory } from '../lib/pins'
 import type { MapImportResult } from '@preload/types'
 import { createDebouncedSaver } from '../lib/debounce'
@@ -70,6 +71,12 @@ interface MapState {
   showRegions: boolean
   /** Sub-map being placed on its parent (the parent is the active map meanwhile). */
   placing: { childId: string; returnTo: string | null } | null
+  /** Phase 24: a floor whose image is being lined up on its building's main floor (shown on the main floor). */
+  aligning: { floorId: string; returnTo: string | null } | null
+  /** Draw the floor below faintly under this one (DM only, `rf.floorBelow`). */
+  floorBelow: boolean
+  /** The open map's zoom and pan and the canvas size, kept by the canvas (stairs keep the view). */
+  liveView: { mapId: string; view: ViewState; size: { width: number; height: number } } | null
   /** The Layers panel stays open while moving from map to map. */
   layersOpen: boolean
   /** *Map over time* (H) stays open too. */
@@ -102,6 +109,16 @@ interface MapState {
   finishPlacing(footprint: MapRecord['footprint'] | null): Promise<void>
   /** Moves a map under another (null = top level); refused by Main for loops. */
   moveMap(id: string, parentMapId: string | null): Promise<boolean>
+  /** Phase 24: joins, leaves or edits a building's floors (Main does it; the map list is read again). */
+  changeFloor(id: string, change: FloorChange): Promise<boolean>
+  /** Imports images as new floors of `mainId`'s building, from `start` on in direction `dir`. */
+  importFloors(mainId: string, start: number, dir: 1 | -1): Promise<void>
+  /** Opens the building's main floor to line `floorId`'s image up on it. */
+  startAligning(floorId: string): Promise<void>
+  /** Ends aligning; with an alignment, stores it. */
+  finishAligning(align: FloorAlign | null | undefined): Promise<void>
+  setFloorBelow(on: boolean): void
+  setLiveView(v: MapState['liveView']): void
 
   /** `layer` = the map layer the new marker shows at (null = every zoom). */
   createPin(x: number, y: number, layer?: MapLayer | null): Promise<PinRecord | null>
@@ -155,6 +172,9 @@ export const useMaps = create<MapState>((set, get) => {
     zoomThrough: readFlag('rf.zoomThrough', true),
     showRegions: readFlag('rf.showRegions', true),
     placing: null,
+    aligning: null,
+    floorBelow: readFlag('rf.floorBelow', false),
+    liveView: null,
     layersOpen: false,
     timeOpen: false,
 
@@ -167,7 +187,8 @@ export const useMaps = create<MapState>((set, get) => {
       if (first) await get().selectMap(first.id)
     },
 
-    reset: () => set({ maps: [], activeMapId: null, pins: [], zones: [], pinRows: [], zoneRows: [], tool: 'select', pathTrackerId: null, views: {}, placing: null, layersOpen: false, timeOpen: false }),
+    reset: () =>
+      set({ maps: [], activeMapId: null, pins: [], zones: [], pinRows: [], zoneRows: [], tool: 'select', pathTrackerId: null, views: {}, placing: null, aligning: null, layersOpen: false, timeOpen: false }),
 
     flushAll: async () => {
       await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
@@ -192,7 +213,10 @@ export const useMaps = create<MapState>((set, get) => {
       // Placing a sub-map ends when its parent is left.
       const placing = get().placing
       const keepPlacing = placing && get().maps.find((m) => m.id === placing.childId)?.parentMapId === id
-      set({ activeMapId: id, pins, zones, pinRows, zoneRows, ...(keepPlacing ? {} : { placing: null }) })
+      // Aligning a floor ends when its main floor is left.
+      const aligning = get().aligning
+      const keepAligning = aligning && get().maps.find((m) => m.id === aligning.floorId)?.floorOf === id
+      set({ activeMapId: id, pins, zones, pinRows, zoneRows, ...(keepPlacing ? {} : { placing: null }), ...(keepAligning ? {} : { aligning: null }) })
     },
 
     importDialog: async (parentMapId = null) => {
@@ -212,20 +236,27 @@ export const useMaps = create<MapState>((set, get) => {
     },
 
     updateMap: (id, patch) => {
-      set({ maps: get().maps.map((m) => (m.id === id ? { ...m, ...patch } : m)) })
+      // A building follows its main floor's layer and zoom step (Main does the same).
+      const follows: Partial<MapRecord> = {}
+      if ('layer' in patch) follows.layer = patch.layer ?? null
+      if ('layerZoom' in patch && patch.layerZoom !== undefined) follows.layerZoom = patch.layerZoom
+      set({
+        maps: get().maps.map((m) => (m.id === id ? { ...m, ...patch } : m.floorOf === id && Object.keys(follows).length ? { ...m, ...follows } : m))
+      })
       mapSaver.schedule(id, patch)
     },
 
     deleteMap: async (id) => {
       mapSaver.cancel(id)
       try {
-        await window.api.maps.delete(id)
+        await mapSaver.flush()
         const target = get().maps.find((m) => m.id === id)
-        const maps = get()
-          .maps.filter((m) => m.id !== id)
-          .map((m) => (m.parentMapId === id ? { ...m, parentMapId: target?.parentMapId ?? null, footprint: null } : m))
+        await window.api.maps.delete(id)
+        // Sub-maps move up and a building may hand its main floor on: read the list again.
+        const maps = await window.api.maps.list()
         set({ maps })
-        if (get().activeMapId === id) await get().selectMap(target?.parentMapId ?? maps[0]?.id ?? null)
+        const nextInBuilding = target?.floor != null ? maps.find((m) => m.floor != null && (m.id === target.floorOf || m.floorOf === (target.floorOf ?? id))) : undefined
+        if (get().activeMapId === id) await get().selectMap(nextInBuilding?.id ?? target?.parentMapId ?? maps[0]?.id ?? null)
         else set({ pins: get().pins.map((p) => (p.linkedMapId === id ? { ...p, linkedMapId: null } : p)) })
       } catch (err) {
         useUi.getState().toast(errorMessage(err), 'error')
@@ -275,15 +306,75 @@ export const useMaps = create<MapState>((set, get) => {
 
     moveMap: async (id, parentMapId) => {
       try {
-        await mapSaver.flush(id)
+        await mapSaver.flush()
         const rec = await window.api.maps.update(id, { parentMapId })
-        set({ maps: get().maps.map((m) => (m.id === id ? rec : m)) })
+        // A building's floors follow its main floor; a floor moved elsewhere leaves its building.
+        const inBuilding = get().maps.some((m) => m.id === id && m.floor != null)
+        set({ maps: inBuilding ? await window.api.maps.list() : get().maps.map((m) => (m.id === id ? rec : m)) })
         return true
       } catch (err) {
         useUi.getState().toast(errorMessage(err), 'error')
         return false
       }
     },
+
+    changeFloor: async (id, change) => {
+      try {
+        await mapSaver.flush()
+        await window.api.maps.floor(id, change)
+        set({ maps: await window.api.maps.list() })
+        return true
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+        return false
+      }
+    },
+
+    importFloors: async (mainId, start, dir) => {
+      const main = get().maps.find((m) => m.id === mainId)
+      if (!main) return
+      try {
+        const res = await window.api.maps.importDialog({ parentMapId: main.parentMapId })
+        for (const e of res.errors) useUi.getState().toast(`${e.file}: ${e.message}`, 'error')
+        if (res.imported.length === 0) return
+        set({ maps: [...get().maps, ...res.imported] })
+        let floor = start
+        for (const rec of res.imported) {
+          await window.api.maps.floor(rec.id, { op: 'join', mainId, floor })
+          floor += dir
+        }
+        set({ maps: await window.api.maps.list() })
+        const n = res.imported.length
+        useUi.getState().toast(`Added ${n} floor${n === 1 ? '' : 's'} to ${main.name}`, 'success')
+      } catch (err) {
+        useUi.getState().toast(errorMessage(err), 'error')
+        set({ maps: await window.api.maps.list() })
+      }
+    },
+
+    startAligning: async (floorId) => {
+      const floor = get().maps.find((m) => m.id === floorId)
+      if (!floor?.floorOf) return
+      set({ aligning: { floorId, returnTo: get().activeMapId }, placing: null, tool: 'select' })
+      if (get().activeMapId !== floor.floorOf) await get().selectMap(floor.floorOf)
+    },
+
+    finishAligning: async (align) => {
+      const aligning = get().aligning
+      set({ aligning: null })
+      if (!aligning || align === undefined) return
+      const floor = get().maps.find((m) => m.id === aligning.floorId)
+      if (!floor) return
+      if (await get().changeFloor(floor.id, { op: 'edit', floorAlign: align })) {
+        useUi.getState().toast(`${floor.name} lined up with the main floor`, 'success')
+      }
+    },
+
+    setFloorBelow: (floorBelow) => {
+      writeFlag('rf.floorBelow', floorBelow)
+      set({ floorBelow })
+    },
+    setLiveView: (liveView) => set({ liveView }),
 
     createPin: async (x, y, layer = null) => {
       const mapId = get().activeMapId
@@ -442,7 +533,9 @@ export function mapAncestry(maps: MapRecord[], mapId: string | null): MapRecord[
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id)
     chain.unshift(cur)
-    cur = cur.parentMapId ? byId.get(cur.parentMapId) : undefined
+    // A building's other floors sit inside its main floor.
+    const up = cur.floorOf ?? cur.parentMapId
+    cur = up ? byId.get(up) : undefined
   }
   return chain
 }

@@ -22,6 +22,7 @@ import {
 } from '../../shared/importBundle'
 import { markdownToDoc, type LinkResolver } from '../../shared/markdown'
 import { layerAfter } from '../../shared/mapLayers'
+import { buildingIdOf } from '../../shared/floors'
 import { compareMarkerDates, formatMarkerDate, splitWindow, windowOf, type MarkerDate } from '../../shared/markerVersions'
 import type { StatBlock } from '../../shared/statblock'
 import { abilityMod, levelFromClasses } from '../../renderer/lib/dnd'
@@ -223,7 +224,7 @@ function applyMarkerTime<V extends BundlePinVersion | BundleZoneVersion>(
  */
 export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
   const result: BundleApplyResult = {
-    counts: { wiki: 0, creatures: 0, portraits: 0, quests: 0, tables: 0, maps: 0, mapUpdates: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
+    counts: { wiki: 0, creatures: 0, portraits: 0, quests: 0, tables: 0, maps: 0, mapUpdates: 0, floors: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
     created: [],
     warnings: []
   }
@@ -760,6 +761,7 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
         })
       }
 
+      applyFloors(db, maps, mapNamed, result)
       applyReactions(db, campaignId, bundle, { wiki, creatures, quests, characters }, result)
       applyHouseRules(db, bundle, result)
 
@@ -802,6 +804,70 @@ function applyHouseRules(db: WorldDb, bundle: ImportBundle, result: BundleApplyR
       result.warnings.push(`House rule "${r.title}" updated the world's existing "${same.title}".`)
     } else existing.push(repo.createHouseRule(db, { kind: r.kind, title: r.title, text: r.text, params: r.params, editions: r.editions }))
     result.counts.houseRules++
+  }
+}
+
+/**
+ * Phase 24: bundle maps that are floors of a building join it (`floorOf` names the main floor:
+ * this bundle's map first, then the world's). A map already in that building only takes a new
+ * number, so a bundle imported again changes nothing. Names, alignments and a main floor's own
+ * number come after, once every floor is in.
+ */
+function applyFloors(
+  db: WorldDb,
+  entries: { src: BundleMap; rec: MapRecord }[],
+  mapNamed: (name: string | null) => string | null,
+  result: BundleApplyResult
+): void {
+  const fail = (name: string, err: unknown) => result.warnings.push(`Map "${name}": ${err instanceof Error ? err.message : String(err)}`)
+  for (const { src, rec } of entries) {
+    if (!src.floorOf) continue
+    const mainId = mapNamed(src.floorOf)
+    if (!mainId || mainId === rec.id) {
+      result.warnings.push(`Map "${src.name}": the building's main floor "${src.floorOf}" was not found, so it stays a map of its own.`)
+      continue
+    }
+    try {
+      const now = repo.getMap(db, rec.id)
+      const main = repo.getMap(db, mainId)
+      if (!now || !main) continue
+      const building = buildingIdOf(main) ?? main.id
+      if (buildingIdOf(now) !== building) {
+        const used = repo
+          .listMaps(db)
+          .filter((m) => m.floor != null && buildingIdOf(m) === building)
+          .map((m) => m.floor!)
+        repo.changeFloor(db, rec.id, { op: 'join', mainId, floor: src.floor ?? (used.length ? Math.max(0, ...used) + 1 : 1) })
+        result.counts.floors = (result.counts.floors ?? 0) + 1
+        if (src.footprint) result.warnings.push(`Map "${src.name}": a floor's box on the map above is its main floor's, so its footprint was left out.`)
+      }
+    } catch (err) {
+      fail(src.name, err)
+    }
+  }
+  // Numbers as the bundle gives them, main floors first (a number already taken swaps with it).
+  // A number two entries give stays with the first.
+  const ordered = [...entries.filter((e) => !e.src.floorOf), ...entries.filter((e) => e.src.floorOf)]
+  const claimed = new Map<string, string>()
+  for (const { src, rec } of ordered) {
+    const now = repo.getMap(db, rec.id)
+    if (!now || now.floor == null) continue
+    try {
+      if (src.floorName && src.floorName !== now.floorName) repo.updateMap(db, rec.id, { floorName: src.floorName })
+      const slot = `${buildingIdOf(now) ?? now.id}:${src.floor}`
+      if (src.floor != null && claimed.has(slot)) result.warnings.push(`Map "${src.name}": floor ${src.floor} is "${claimed.get(slot)}", so it is floor ${now.floor}.`)
+      else if (src.floor != null) {
+        claimed.set(slot, src.name)
+        if (src.floor !== now.floor) repo.changeFloor(db, rec.id, { op: 'edit', floor: src.floor })
+      }
+      if (src.align !== undefined && now.floorOf) repo.changeFloor(db, rec.id, { op: 'edit', floorAlign: src.align })
+    } catch (err) {
+      fail(src.name, err)
+    }
+  }
+  for (const { src, rec } of entries) {
+    if (src.floorOf || (src.floor == null && !src.floorName)) continue
+    if (repo.getMap(db, rec.id)?.floor == null) result.warnings.push(`Map "${src.name}": it has a floor but no other floor names it in "floorOf", so it stays a map of its own.`)
   }
 }
 

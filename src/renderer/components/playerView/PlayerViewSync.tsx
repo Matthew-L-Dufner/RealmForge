@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { runningEncounter } from '../../lib/battleMap'
-import { buildPlayerFrame } from '../../lib/playerFrame'
+import type { PinRecord } from '@shared/domain'
+import { buildPlayerFrame, playerMapId, type FrameInputs } from '../../lib/playerFrame'
+import { markerAt } from '../../stores/markerTime'
 import { buildPlayerSheet } from '../../lib/playerSheet'
 import { xpModeFor } from '../../lib/variantRules'
 import { useCreatures, useEncounters, useHandouts, useHouseRules, useKnowledge, useLoot, useParty, useQuests, useTrackers, useWiki } from '../../stores/codexStores'
@@ -26,6 +28,30 @@ const PUBLISH_DELAY_MS = 80
 export function PlayerViewSync() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
+    /**
+     * Pins of the map players see when it isn't the one open on the DM's screen (a pinned map, or
+     * the party's floor of a building), read once per map and marker day.
+     */
+    let otherPins: { mapId: string; key: string; pins: PinRecord[] } | null = null
+    let loadingPins: string | null = null
+    const pinsFor = (mapId: string): PinRecord[] => {
+      const key = `${mapId}|${JSON.stringify(markerAt() ?? null)}`
+      if (otherPins?.key === key) return otherPins.pins
+      if (loadingPins !== key) {
+        loadingPins = key
+        window.api.pins
+          .list(mapId, markerAt())
+          .then((pins) => {
+            otherPins = { mapId, key, pins }
+            schedule()
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (loadingPins === key) loadingPins = null
+          })
+      }
+      return []
+    }
 
     const publish = () => {
       timer = null
@@ -40,7 +66,7 @@ export function PlayerViewSync() {
       const battle = useBattle.getState()
       const campaign = session?.campaigns.find((c) => c.id === session.activeCampaignId) ?? null
       const rules = currentRules()
-      const frame = buildPlayerFrame({
+      const inputs: FrameInputs = {
         settings: pv.settings,
         activeMapId: maps.activeMapId,
         maps: maps.maps,
@@ -61,7 +87,13 @@ export function PlayerViewSync() {
         hideDeathSaves: rules.deathSaves?.hidden === true,
         rolls: usePlayerActions.getState().rolls,
         campaign
-      })
+      }
+      const shown = pv.settings.mode === 'map' ? playerMapId(inputs) : null
+      if (shown && shown !== maps.activeMapId) {
+        inputs.pins = pinsFor(shown)
+        if (!useMapState.getState().states[shown]) void useMapState.getState().load(shown)
+      }
+      const frame = buildPlayerFrame(inputs)
       if (tv) void window.api.playerView.publish(frame).catch(() => undefined)
       if (connected.length > 0) {
         const loot = useLoot.getState().items

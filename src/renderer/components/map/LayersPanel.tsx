@@ -9,6 +9,7 @@ import { Button } from '../ui/button'
 import { Input, Label, NativeSelect } from '../ui/input'
 import { Switch } from '../ui/switch'
 import { FloatingPanel } from './FloatingPanel'
+import { FloorsSection } from './FloorsSection'
 
 /**
  * The map's layer (world › region › local › place › site), the zoom from one layer to the next,
@@ -39,6 +40,8 @@ export function LayersPanel({
   const choices = map.layer ? MAP_LAYERS.slice(layerIndex(map.layer)) : []
   const [bulk, setBulk] = useState<MapLayer | ''>('')
   const bulkLayer = bulk && choices.includes(bulk) ? bulk : (map.layer ?? '')
+  // A building's other floors take the main floor's layer, zoom step and place.
+  const mainFloor = map.floorOf ? maps.find((m) => m.id === map.floorOf) : undefined
 
   return (
     <FloatingPanel id="layers" title="Layers" icon={<Layers className="size-4 shrink-0 text-primary" />} onClose={onClose} closeLabel="Close layers" testId="layers-panel">
@@ -48,6 +51,7 @@ export function LayersPanel({
           <NativeSelect
             id="map-layer"
             value={map.layer ?? ''}
+            disabled={!!mainFloor}
             onChange={(e) => updateMap(map.id, { layer: (e.target.value || null) as MapLayer | null })}
           >
             <option value="">— No layer (markers show at every zoom) —</option>
@@ -58,7 +62,9 @@ export function LayersPanel({
             ))}
           </NativeSelect>
           <p className="text-[11px] text-muted-foreground">
-            {map.layer
+            {mainFloor
+              ? `A floor of ${mainFloor.name}: it follows the main floor's layer.`
+              : map.layer
               ? `${LAYER_HINT[map.layer]}. Zooming in shows the markers of each closer layer in turn.`
               : 'Give the map a layer to show markers by zoom: world markers at world zoom, region markers closer in, and so on.'}
           </p>
@@ -77,6 +83,7 @@ export function LayersPanel({
                   min={LAYER_ZOOM_MIN}
                   max={LAYER_ZOOM_MAX}
                   value={zoomStep(map)}
+                  disabled={!!mainFloor}
                   onChange={(e) => {
                     const v = parseFloat(e.target.value)
                     if (Number.isFinite(v) && v >= LAYER_ZOOM_MIN && v <= LAYER_ZOOM_MAX) updateMap(map.id, { layerZoom: v })
@@ -132,7 +139,12 @@ export function LayersPanel({
 
         <div className="flex flex-col gap-1.5 border-t border-border pt-3">
           <Label>Sits inside</Label>
-          {parent ? (
+          {mainFloor ? (
+            <p className="text-xs">
+              {parent ? <span className="font-medium">{parent.name}</span> : 'Nothing'}
+              <span className="text-muted-foreground"> · with the rest of {mainFloor.name}: scrolling out lands on the main floor's box</span>
+            </p>
+          ) : parent ? (
             <div className="flex flex-col gap-1.5">
               <p className="text-xs">
                 <span className="font-medium">{parent.name}</span>
@@ -158,6 +170,8 @@ export function LayersPanel({
             Move under…
           </Button>
         </div>
+
+        <FloorsSection map={map} />
 
         {(children.length > 0 || viaPins.length > 0) && (
           <div className="flex flex-col gap-1.5 border-t border-border pt-3">

@@ -2,6 +2,7 @@ import { ChevronRight, FolderInput, ImagePlus, Layers, Pencil, Trash2 } from 'lu
 import { useMemo, useState } from 'react'
 import type { MapRecord } from '@shared/domain'
 import { LAYER_LABEL } from '../../lib/mapLayers'
+import { floorLabel, floorShort } from '@shared/floors'
 import { cn } from '../../lib/utils'
 import { MoveMapDialog } from './MoveMapDialog'
 import { useMaps } from '../../stores/mapStore'
@@ -21,9 +22,18 @@ function buildTree(maps: MapRecord[]): TreeNode[] {
   const nodes = new Map(maps.map((m) => [m.id, { map: m, children: [] as TreeNode[] }]))
   const roots: TreeNode[] = []
   for (const node of nodes.values()) {
-    const parent = node.map.parentMapId ? nodes.get(node.map.parentMapId) : undefined
+    // A building's other floors sit under its main floor (they share its parent).
+    const parentId = node.map.floorOf ?? node.map.parentMapId
+    const parent = parentId ? nodes.get(parentId) : undefined
     if (parent && parent !== node) parent.children.push(node)
     else roots.push(node)
+  }
+  // Floors first, top floor first, then the sub-maps in their order.
+  const isFloorOf = (n: TreeNode, id: string) => n.map.floorOf === id
+  for (const node of nodes.values()) {
+    if (!node.children.some((c) => isFloorOf(c, node.map.id))) continue
+    const floors = node.children.filter((c) => isFloorOf(c, node.map.id)).sort((a, b) => (b.map.floor ?? 0) - (a.map.floor ?? 0))
+    node.children = [...floors, ...node.children.filter((c) => !isFloorOf(c, node.map.id))]
   }
   return roots
 }
@@ -77,8 +87,13 @@ export function MapSidebar() {
               {m.name}
             </button>
           )}
-          {m.layer && renaming !== m.id && (
-            <span className="shrink-0 text-[10px] text-muted-foreground group-hover:hidden">{LAYER_LABEL[m.layer]}</span>
+          {m.floor != null && renaming !== m.id ? (
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground group-hover:hidden" title={floorLabel(m)} data-testid="sidebar-floor">
+              {floorShort(m.floor)}
+            </span>
+          ) : (
+            m.layer &&
+            renaming !== m.id && <span className="shrink-0 text-[10px] text-muted-foreground group-hover:hidden">{LAYER_LABEL[m.layer]}</span>
           )}
           <div className="hidden items-center group-hover:flex">
             <Tooltip content="Import sub-map">
@@ -137,7 +152,7 @@ export function MapSidebar() {
           <DialogHeader>
             <DialogTitle>Delete “{toDelete?.name}”?</DialogTitle>
             <DialogDescription>
-              Its pins and zones are deleted and the image is removed from the campaign folder. Sub-maps move up one
+              Its pins and zones are deleted and the image is removed from the campaign folder. In a building, the floor nearest the ground takes over as the main floor. Sub-maps move up one
               level. This cannot be undone.
             </DialogDescription>
           </DialogHeader>

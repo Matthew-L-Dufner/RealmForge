@@ -54,6 +54,9 @@ import { dayKey } from '@shared/markerVersions'
 import { markerAt, useMarkerDay } from '../../stores/markerTime'
 import { MoveMapDialog } from './MoveMapDialog'
 import { PlacementLayer, RegionLayer } from './RegionLayer'
+import { FloorStrip } from './FloorStrip'
+import { buildingFloors, floorLabel, floorTransform, nextFloor, partyFloorId, viewOnFloor } from '@shared/floors'
+import { enterFloor, isStairs, loadFloorStates, moveParty, takeStairs } from '../../stores/floorActions'
 import {
   LAYER_LABEL,
   defaultFootprint,
@@ -110,6 +113,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const placing = useMaps((s) => s.placing)
   const enterMap = useMaps((s) => s.enterMap)
   const finishPlacing = useMaps((s) => s.finishPlacing)
+  const aligning = useMaps((s) => s.aligning)
+  const finishAligning = useMaps((s) => s.finishAligning)
+  const floorBelow = useMaps((s) => s.floorBelow)
   const drawer = useUi((s) => s.drawer)
   const openDrawer = useUi((s) => s.openDrawer)
   const mapState = useMapState((s) => s.states[map.id])
@@ -137,6 +143,33 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   useEffect(() => {
     if (inCampaign) void useMapState.getState().load(map.id)
   }, [map.id, inCampaign])
+
+  // Phase 24: the building's floors, and where the party is in it (and in buildings placed on this map).
+  const floors = useMemo(() => buildingFloors(maps, map.id), [maps, map.id])
+  const allStates = useMapState((s) => s.states)
+  const partyFloor = useMemo(() => (inCampaign ? partyFloorId(floors, allStates) : null), [inCampaign, floors, allStates])
+  useEffect(() => {
+    if (!inCampaign) return
+    const placed = maps.filter((m) => m.parentMapId === map.id && m.footprint && m.floor != null).map((m) => m.id)
+    void loadFloorStates(maps, [map.id, ...placed])
+  }, [inCampaign, maps, map.id])
+  /** The floor below, drawn faintly under this one when the switch is on. */
+  const below = floorBelow ? nextFloor(maps, map.id, -1) : null
+  const [belowImage] = useHtmlImage(below ? assetUrl(below.imagePath) : null)
+  const belowAt = below ? floorTransform(below, map) : null
+  /** A floor being lined up on this (main) floor, and its box so far. */
+  const alignFloor = aligning ? maps.find((m) => m.id === aligning.floorId && m.floorOf === map.id) : undefined
+  const [alignBox, setAlignBox] = useState<MapFootprint | null>(null)
+  useEffect(() => {
+    if (!alignFloor) {
+      setAlignBox(null)
+      return
+    }
+    const a = alignFloor.floorAlign ?? { x: 0, y: 0, scale: 1 }
+    setAlignBox({ x: a.x, y: a.y, width: alignFloor.width * a.scale, height: alignFloor.height * a.scale })
+    // Only when aligning starts or moves to another floor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alignFloor?.id])
   useEffect(() => {
     if (!inCampaign && CAMPAIGN_TOOLS.includes(tool)) setTool('select')
   }, [inCampaign, tool, setTool])
@@ -221,6 +254,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         height: size.height / view.scale,
         layer: zoomLayer
       })
+      useMaps.getState().setLiveView({ mapId: map.id, view, size })
     }, 120)
     return () => clearTimeout(t)
   }, [view, size.width, size.height, map.id, zoomLayer])
@@ -272,6 +306,14 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     [size.width, size.height]
   )
 
+  /** Shows another floor of the building with the same part of it in view; `takeParty` moves the party along. */
+  const goToFloor = async (target: MapRecord, takeParty: boolean) => {
+    if (takeParty && inCampaign && !viewingPast) await moveParty(target.id)
+    const v = viewRef.current
+    if (v) await enterMap(target.id, viewOnFloor(map, target, v))
+    else await selectMap(target.id)
+  }
+
   /* ----------------------------- keyboard ----------------------------- */
 
   useEffect(() => {
@@ -288,6 +330,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         if (placingChild) {
           e.stopImmediatePropagation()
           void finishPlacing(null)
+          return
+        }
+        if (alignFloor) {
+          e.stopImmediatePropagation()
+          void finishAligning(undefined)
           return
         }
         if (tool === 'path') {
@@ -329,6 +376,14 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         return
       }
       const k = e.key.toLowerCase()
+      if (k === 'pageup' || k === 'pagedown') {
+        const target = nextFloor(maps, map.id, k === 'pageup' ? 1 : -1)
+        if (target && !placingChild && !alignFloor) {
+          e.preventDefault()
+          void goToFloor(target, e.shiftKey)
+        }
+        return
+      }
       if (tool === 'fog' && (k === '1' || k === '2' || k === '3')) {
         useMaps.getState().setFogOptions({ fogBrush: k === '1' ? 'rect' : k === '2' ? 'brush' : 'poly' })
         return
@@ -366,7 +421,8 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   /** Drawing something or placing a sub-map: the wheel only zooms this map. */
   const busy = () =>
-    !!placingChild || tool === 'path' || ruler.points.length > 0 || !!calStart || zoneDraft.length > 0 || !!fogDraft || !!areaDraft
+    !!placingChild ||
+    !!alignFloor || tool === 'path' || ruler.points.length > 0 || !!calStart || zoneDraft.length > 0 || !!fogDraft || !!areaDraft
 
   const onWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault()
@@ -382,7 +438,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (cross) {
       const jump =
         factor > 1
-          ? zoomInJump(map, maps, pinsLeadingIn(pins, map, zoomLayer), next, pointer, size)
+          ? zoomInJump(map, maps, pinsLeadingIn(pins, map, zoomLayer), next, pointer, size, (m) => enterFloor(maps, m))
           : zoomOutJump(map, maps, links, next, pointer, size)
       if (jump) {
         crossPauseUntil = Date.now() + CROSS_PAUSE_MS
@@ -685,7 +741,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   )
   const onOpenLinked = useCallback(
     (pin: PinRecord) => {
-      if (pin.linkedMapId) void selectMap(pin.linkedMapId)
+      if (!pin.linkedMapId) return
+      // Stairs to another floor keep the building in view.
+      if (isStairs(useMaps.getState().maps, pin)) void takeStairs(pin, false)
+      else void selectMap(pin.linkedMapId)
     },
     [selectMap]
   )
@@ -834,6 +893,16 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           <Layer listening={false}>
             <Rect width={map.width} height={map.height} fill="#151821" shadowColor="black" shadowBlur={30} shadowOpacity={0.6} />
             {image && <KImage image={image} width={map.width} height={map.height} />}
+            {below && belowImage && belowAt && (
+              <KImage
+                image={belowImage}
+                x={belowAt.offset.x}
+                y={belowAt.offset.y}
+                width={below.width * belowAt.factor}
+                height={below.height * belowAt.factor}
+                opacity={0.3}
+              />
+            )}
             <GridOverlay map={map} scale={scale} />
             {showWalls && map.vtt && <VttOverlay vtt={map.vtt} scale={scale} />}
           </Layer>
@@ -943,6 +1012,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           )}
 
           {placingChild && placeBox && <PlacementLayer child={placingChild} box={placeBox} scale={scale} onChange={setPlaceBox} />}
+          {alignFloor && alignBox && <PlacementLayer child={alignFloor} box={alignBox} scale={scale} onChange={setAlignBox} />}
 
           <Layer listening={false}>
             {tool === 'fog' && <FogDraftOutline draft={fogDraft} scale={scale} />}
@@ -1045,6 +1115,44 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         </div>
       )}
 
+      {alignFloor && alignBox && (
+        <div
+          className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-primary/50 bg-card/95 px-3 py-2 text-sm shadow-xl"
+          data-testid="aligning-bar"
+        >
+          <span>
+            Drag <span className="font-semibold">{alignFloor.name}</span> ({floorLabel(alignFloor)}) over this floor and pull a corner to size it.
+          </span>
+          <button
+            className="cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground"
+            onClick={() => void finishAligning({ x: alignBox.x, y: alignBox.y, scale: alignBox.width / Math.max(1, alignFloor.width) })}
+          >
+            Save
+          </button>
+          <button
+            className="cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+            title="The floor's image matches this one pixel for pixel"
+            onClick={() => void finishAligning(null)}
+          >
+            Same pixels
+          </button>
+          <button className="cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => void finishAligning(undefined)}>
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {floors.length > 0 && !placingChild && !alignFloor && (
+        <FloorStrip
+          floors={floors}
+          current={map}
+          partyFloorId={partyFloor}
+          canMoveParty={inCampaign && !viewingPast}
+          onGo={(f, takeParty) => void goToFloor(f, takeParty)}
+          onMoveParty={() => void moveParty(map.id)}
+        />
+      )}
+
       <MapToolbar
         hasVtt={!!map.vtt}
         gridOpen={gridOpen}
@@ -1082,7 +1190,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           }}
         />
       )}
-      {layersOpen && !placingChild && (
+      {layersOpen && !placingChild && !alignFloor && (
         <LayersPanel
           map={map}
           layer={zoomLayer}

@@ -16,6 +16,9 @@ import { useUi } from '../../stores/uiStore'
 import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { SlideOverDrawer } from '../layout/SlideOverDrawer'
 import { MarkerTimeSection } from './MarkerTime'
+import { floorDirection, floorLabel } from '@shared/floors'
+import { isStairs, takeStairs } from '../../stores/floorActions'
+import { usePastLock } from '../../stores/pastLock'
 import { Button } from '../ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../ui/input'
 import { Switch } from '../ui/switch'
@@ -62,6 +65,7 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
   const wikiPages = useWiki((s) => s.items)
   const shopIds = useMemo(() => new Set(wikiPages.filter((p) => p.type === 'shop').map((p) => p.id)), [wikiPages])
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const viewingPast = usePastLock((s) => !!s.view)
   const campaign = useActiveCampaign()
   const worldName = useWorld((s) => s.session?.world.name)
 
@@ -69,6 +73,10 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
   const meta = PIN_META[pin.category]
   const set = (patch: Parameters<typeof updatePin>[1]) => updatePin(pin.id, patch)
   const linkable = maps.filter((m) => m.id !== pin.mapId)
+  // A pin that opens another floor of its building is a stair, ladder or lift.
+  const stairsTo = isStairs(maps, pin) ? maps.find((m) => m.id === pin.linkedMapId) : undefined
+  const stairsFrom = stairsTo ? maps.find((m) => m.id === pin.mapId) : undefined
+  const stairsWay = stairsTo && stairsFrom ? floorDirection(stairsFrom, stairsTo) : null
   const pinMap = maps.find((m) => m.id === pin.mapId)
   const layers = pinMap?.layer ? MAP_LAYERS.slice(layerIndex(pinMap.layer)) : []
 
@@ -230,8 +238,25 @@ export function PinDetailDrawer({ pinId }: { pinId: string }) {
               </option>
             ))}
           </NativeSelect>
+          {stairsTo && stairsWay && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-background/40 p-2" data-testid="pin-stairs">
+              <p className="text-[11px] text-muted-foreground">
+                Stairs to {floorLabel(stairsTo)}: going {stairsWay} lands on a pin there that leads back here, else on the same spot.
+              </p>
+              <div className="flex gap-2">
+                <Button variant="secondary" size="sm" className="flex-1" onClick={() => void takeStairs(pin, false)}>
+                  Go {stairsWay} to {floorLabel(stairsTo)}
+                </Button>
+                {campaign && (
+                  <Button size="sm" className="flex-1" disabled={viewingPast} onClick={() => void takeStairs(pin, true)}>
+                    Take the party {stairsWay}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
           <div className="flex gap-2">
-            {pin.linkedMapId && (
+            {pin.linkedMapId && !stairsTo && (
               <Button variant="secondary" size="sm" className="flex-1" onClick={() => void selectMap(pin.linkedMapId!)}>
                 <MapIcon /> Open sub-map
               </Button>

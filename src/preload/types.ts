@@ -9,6 +9,7 @@
 import type { BundleApplyResult, DocBlock, ImportBundle } from '../shared/importBundle'
 import type { PlayerFrame } from '../shared/playerView'
 import type { MarkerDate } from '../shared/markerVersions'
+import type { FloorChange } from '../shared/floors'
 import type {
   ActStatus,
   GameInvite,
@@ -233,6 +234,8 @@ export interface IpcContract {
   'maps:importPaths': (paths: string[], opts?: { parentMapId?: string | null }) => MapImportResult
   'maps:update': (id: string, patch: MapPatch) => MapRecord
   'maps:delete': (id: string) => void
+  /** Phase 24: a map joins or leaves a building, or changes its floor; returns the maps that changed. */
+  'maps:floor': (id: string, change: FloorChange) => MapRecord[]
 
   /** The pins shown on a map: the versions in effect on the open campaign's day, or (no campaign) on `at`. */
   'pins:list': (mapId: string, at?: MarkerDate | null) => PinRecord[]
@@ -613,6 +616,7 @@ export interface RealmForgeApi {
     importPaths(paths: string[], opts?: { parentMapId?: string | null }): Promise<MapImportResult>
     update(id: string, patch: MapPatch): Promise<MapRecord>
     delete(id: string): Promise<void>
+    floor(id: string, change: FloorChange): Promise<MapRecord[]>
   }
   pins: {
     list(mapId: string, at?: MarkerDate | null): Promise<PinRecord[]>

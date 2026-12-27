@@ -7,7 +7,7 @@ import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
 import { fromReview, mapRowState, pictureUrl, portraitRowState, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { claudeHint, contentChoice, nextChoices, withChoices } from '../lib/contentChoice'
-import { combineParts, findFolderImage, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
+import { combineParts, withFloorGuesses, findFolderImage, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useHistory, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
@@ -265,7 +265,7 @@ export const useImport = create<ImportState>((set, get) => {
       }
     }
     if (token !== loadToken) return
-    const items = combineParts(parts, bundleImages)
+    const items = withFloorGuesses(combineParts(parts, bundleImages), existing.map)
     if (pcs && !hasCampaign) warnings.unshift(NO_CAMPAIGN)
     if (items.length === 0) warnings.unshift('Nothing recognisable was found in this folder.')
     set({
@@ -374,7 +374,13 @@ export const useImport = create<ImportState>((set, get) => {
     update: (uid, patch) =>
       set((s) => ({
         items: s.items.map((it) => {
-          if (it.uid !== uid) return it
+          if (it.uid !== uid) {
+            // Floors of a renamed main floor follow it.
+            const was = s.items.find((x) => x.uid === uid)
+            const m = it.source.map
+            if (patch.name === undefined || !was || was.kind !== 'map' || !m?.floorOf || m.floorOf.trim().toLowerCase() !== was.name.trim().toLowerCase()) return it
+            return { ...it, source: { ...it.source, map: { ...m, floorOf: patch.name } } }
+          }
           const next = { ...it, ...patch }
           if (patch.name === undefined) return next
           // A renamed map row updates the world's map of its new name, or none; a renamed NPC or

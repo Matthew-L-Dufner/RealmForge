@@ -35,6 +35,7 @@ import { ABILITY_SCORE_LIMIT, HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind
 import { normalizeCharacterProfessions, normalizeZoneResources, type CharacterProfession, type ZoneResource } from './professions'
 import { OVERLAY_SCHEMA, isOverlayPack, newOverlayState, normalizeOverlayState, readOverlayPack, type CharacterOverlayState, type SpeciesOverlayDefinition } from './speciesOverlay'
 import { normalizeFootprint, normalizeLayerZoom, readMapLayer } from './mapLayers'
+import { defaultFloorName, FLOOR_MAX, FLOOR_MIN, normalizeAlign, readFloor, type FloorAlign } from './floors'
 
 export const BUNDLE_FORMAT = 'realmforge'
 export const BUNDLE_VERSION = 1
@@ -101,7 +102,7 @@ export interface BundleQuest {
 
 export interface BundleTable {
   name: string
-  /** e.g. "1d6"; empty = the smallest standard die that covers the weights. */
+  /** e.g. "1d6"; empty = 1d(total of the weights). */
   dice: string
   folder: string
   description: string
@@ -280,6 +281,17 @@ export interface BundleMap {
   footprint?: MapFootprint | null
   /** Zoom from one layer to the next (default 2). */
   layerZoom?: number | null
+  /**
+   * Phase 24: the map is a floor of a building: the name of the building's main floor (a map in
+   * this bundle or the world). The floor takes the main floor's parent and layer.
+   */
+  floorOf?: string | null
+  /** Floor number (0 = ground, 1 = the floor above, -1 = the first basement); also on a main floor. */
+  floor?: number | null
+  /** What the floor is called ("Loft", "Wine cellar"); empty = "Floor 1", "Basement"… */
+  floorName?: string
+  /** Where the floor's image sits on the main floor's, in the main floor's pixels; null = the same pixels. */
+  align?: FloorAlign | null
   grid: { type: GridType; size: number; visible: boolean; distancePerCell: number; unit: string } | null
   pins: BundlePin[]
   zones: BundleZone[]
@@ -482,6 +494,8 @@ export interface BundleApplyResult {
     maps: number
     /** Maps already in the world that bundle entries updated (parent, layer, footprint, markers). */
     mapUpdates: number
+    /** Maps that became floors of a building. */
+    floors?: number
     pins: number
     zones: number
     characters: number
@@ -814,6 +828,46 @@ function historyEntry(h: unknown): BundleHistoryEntry | string {
   return { title, kind, precision, year, month, day, endYear, era, content: longText(h.content ?? h.description ?? h.text ?? h.notes ?? h.summary) }
 }
 
+/**
+ * Phase 24: a map's `floors` list (each a map entry of its own) becomes entries after it that name
+ * it in `floorOf`. A floor with no name is called after the building and its floor.
+ */
+function withNestedFloors(maps: unknown[], warnings: string[]): unknown[] {
+  const out: unknown[] = []
+  for (const m of maps) {
+    out.push(m)
+    if (!isObj(m) || !Array.isArray(m.floors)) continue
+    const building = str(m.name, 200) || 'Imported map'
+    for (const f of m.floors.slice(0, FLOOR_MAX - FLOOR_MIN)) {
+      if (!isObj(f)) continue
+      if (f.floors !== undefined) warnings.push(`Map "${building}": a floor can't have floors of its own, so its "floors" were left out.`)
+      const n = readFloor(f.floor ?? f.storey ?? f.story)
+      const label = typeof f.floorName === 'string' && f.floorName.trim() ? f.floorName.trim() : n !== null ? defaultFloorName(n) : 'Floor'
+      const { floors: _floors, ...rest } = f
+      out.push({ ...rest, name: str(f.name, 200) || `${building} – ${label}`, floorOf: building })
+    }
+  }
+  return out
+}
+
+/** Phase 24: a bundle map's floor fields (`floorOf` / `building`, `floor` / `storey`, `floorName`, `align`). */
+function floorFieldsOf(m: Record<string, unknown>, name: string, warnings: string[]): Pick<BundleMap, 'floorOf' | 'floor' | 'floorName' | 'align'> {
+  const out: Pick<BundleMap, 'floorOf' | 'floor' | 'floorName' | 'align'> = {}
+  const of = m.floorOf ?? m.building ?? m.floorsOf
+  if (typeof of === 'string' && of.trim()) out.floorOf = of.trim().slice(0, 200)
+  const given = m.floor ?? m.storey ?? m.story
+  if (given !== undefined && given !== null && given !== '') {
+    const n = readFloor(given)
+    if (n === null) warnings.push(`Map "${name}": floor "${String(given).slice(0, 40)}" is not a floor number (0 = ground, 1 = up one, -1 = the first basement).`)
+    else out.floor = n
+  }
+  const label = m.floorName ?? m.floorLabel
+  if (typeof label === 'string' && label.trim()) out.floorName = label.trim().slice(0, 80)
+  const align = m.align ?? m.floorAlign ?? m.alignment
+  if (align !== undefined) out.align = normalizeAlign(align)
+  return out
+}
+
 export function normalizeBundle(raw: unknown): NormalizeResult {
   // An overlay file (one definition or a list of them) is a bundle of overlays; `{ overlays }`
   // is read below like any bundle.
@@ -951,7 +1005,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     })
   }
 
-  for (const m of arr(raw.maps)) {
+  for (const m of withNestedFloors(arr(raw.maps), warnings)) {
     if (!isObj(m)) continue
     const name = str(m.name, 200) || 'Imported map'
     const img = isObj(m.image) ? m.image : {}
@@ -977,6 +1031,7 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       layer: readMapLayer(m.layer ?? m.scale ?? m.level),
       footprint: normalizeFootprint(m.footprint ?? m.placement ?? m.area),
       layerZoom: m.layerZoom === undefined && m.zoomPerLayer === undefined ? null : normalizeLayerZoom(m.layerZoom ?? m.zoomPerLayer),
+      ...floorFieldsOf(m, name, warnings),
       grid: g
         ? {
             type: oneOf(g.type, ['square', 'hex', 'none'] as const, 'square'),
