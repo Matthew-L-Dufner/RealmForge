@@ -10,7 +10,8 @@ import type { Coins } from './domain'
 import { isPlayerFrame, type PlayerFrame } from './playerView'
 
 /** Bumped on incompatible changes: a mismatch refuses the join with "Update RealmForge". */
-export const GAME_PROTOCOL_VERSION = 2
+/** 3 (Phase 25): moving maps (`PlayerMapScene.media`, shared map videos); older apps can't show them. */
+export const GAME_PROTOCOL_VERSION = 3
 export const INVITE_SCHEME = 'realmforge'
 export const DEFAULT_GAME_PORT = 47610
 /** Players connected at once. */
@@ -268,7 +269,17 @@ export interface SharedShopItem {
 export type SharedView =
   | { kind: 'shop'; id: string; title: string; items: SharedShopItem[] }
   | { kind: 'handout'; id: string; title: string; text: string; imagePath: string | null; videoPath: string | null }
-  | { kind: 'map'; id: string; title: string; imagePath: string; width: number; height: number }
+  | {
+      kind: 'map'
+      id: string
+      title: string
+      /** The picture: a video map's still frame. */
+      imagePath: string
+      width: number
+      height: number
+      /** Phase 25: a video map's video (only when it's small enough to send; never on older hosts). */
+      videoPath?: string | null
+    }
 
 /** Shape check for shared items (from our own renderer, or from the host). */
 export function isSharedView(v: unknown): v is SharedView {
@@ -292,7 +303,7 @@ export function isSharedView(v: unknown): v is SharedView {
     case 'handout':
       return isStr(v['text'], 20_000) && okPath(v['imagePath']) && okPath(v['videoPath'])
     case 'map':
-      return isGameAssetPath(v['imagePath']) && isCoord(v['width']) && isCoord(v['height'])
+      return isGameAssetPath(v['imagePath']) && isCoord(v['width']) && isCoord(v['height']) && (v['videoPath'] === undefined || okPath(v['videoPath']))
     default:
       return false
   }
@@ -302,7 +313,7 @@ export function isSharedView(v: unknown): v is SharedView {
 export function sharedAssetPaths(views: readonly SharedView[]): string[] {
   const out = new Set<string>()
   for (const v of views) {
-    const paths = v.kind === 'handout' ? [v.imagePath, v.videoPath] : v.kind === 'map' ? [v.imagePath] : []
+    const paths = v.kind === 'handout' ? [v.imagePath, v.videoPath] : v.kind === 'map' ? [v.imagePath, v.videoPath] : []
     for (const p of paths) if (p && isGameAssetPath(p)) out.add(p)
   }
   return [...out]
@@ -507,7 +518,9 @@ export function frameAssetPaths(frame: PlayerFrame, you: PlayerSheet | null = nu
   }
   const s = frame.scene
   if (s.kind === 'map') {
-    add(s.imagePath)
+    // Phase 25: a video sent as a still frame is never served, only its still.
+    if (!(s.media?.kind === 'video' && s.media.still)) add(s.imagePath)
+    add(s.posterPath)
     for (const t of s.combat) add(t.portraitPath)
   } else if (s.kind === 'handout') {
     add(s.imagePath)
@@ -517,6 +530,26 @@ export function frameAssetPaths(frame: PlayerFrame, you: PlayerSheet | null = nu
   for (const m of frame.party ?? []) add(m.portraitPath)
   add(you?.portraitPath)
   return [...out]
+}
+
+/**
+ * Phase 25: a joined game fetches files of at most `ASSET_MAX_BYTES`, so a map video larger than that
+ * reaches players as its still frame. `sizeOf` gives a world file's size (null when it's missing).
+ */
+export function sharedWithStills(views: readonly SharedView[], sizeOf: (rel: string) => number | null): SharedView[] {
+  return views.map((v) => {
+    if (v.kind !== 'map' || !v.videoPath) return v
+    const size = sizeOf(v.videoPath)
+    return size != null && size <= ASSET_MAX_BYTES ? v : { ...v, videoPath: null }
+  })
+}
+
+export function withRemoteStills(frame: PlayerFrame, sizeOf: (rel: string) => number | null): PlayerFrame {
+  const s = frame.scene
+  if (s.kind !== 'map' || s.media?.kind !== 'video' || s.media.still) return frame
+  const size = sizeOf(s.imagePath)
+  if (size != null && size <= ASSET_MAX_BYTES) return frame
+  return { ...frame, scene: { ...s, media: { ...s.media, still: true, tooBig: true } } }
 }
 
 /* --------------------------------- Invites -------------------------------- */
@@ -692,6 +725,8 @@ export interface HostStatus {
   takenOver: string[]
   /** What is shared with players. */
   shared: SharedRef[]
+  /** Phase 25: maps players see as a still frame because their video is too large to send. */
+  stillMaps?: string[]
 }
 
 /** A player's action handed to the DM's window to check and apply (or to ask the DM about). */

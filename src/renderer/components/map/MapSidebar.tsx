@@ -1,4 +1,4 @@
-import { ChevronRight, FolderInput, ImagePlus, Layers, Pencil, Trash2 } from 'lucide-react'
+import { ChevronRight, Film, FolderInput, ImagePlus, Layers, Pencil, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { MapRecord } from '@shared/domain'
 import { LAYER_LABEL } from '../../lib/mapLayers'
@@ -87,6 +87,13 @@ export function MapSidebar() {
               {m.name}
             </button>
           )}
+          {m.media && renaming !== m.id && (
+            <Film
+              className="size-3 shrink-0 text-muted-foreground group-hover:hidden"
+              aria-label={m.media === 'video' ? 'Video map' : 'Animated GIF'}
+              data-testid="sidebar-animated"
+            />
+          )}
           {m.floor != null && renaming !== m.id ? (
             <span className="shrink-0 font-mono text-[10px] text-muted-foreground group-hover:hidden" title={floorLabel(m)} data-testid="sidebar-floor">
               {floorShort(m.floor)}
@@ -131,7 +138,7 @@ export function MapSidebar() {
     <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-card/30">
       <div className="flex h-11 items-center gap-2 border-b border-border px-3">
         <h2 className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Maps</h2>
-        <Tooltip content="Import map (image, .dd2vtt, .uvtt)">
+        <Tooltip content="Import map (image, video, .dd2vtt, .uvtt)">
           <Button variant="ghost" size="icon-sm" onClick={() => void importDialog(null)} aria-label="Import map">
             <ImagePlus />
           </Button>

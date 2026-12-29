@@ -8,6 +8,7 @@ import { useWorld } from '../../stores/worldStore'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Input, Label, NativeSelect } from '../ui/input'
+import { Switch } from '../ui/switch'
 
 /**
  * The open world's backups: back up now (with a note), automatic schedule and how many to keep,
@@ -95,6 +96,20 @@ export function WorldBackups() {
           </NativeSelect>
         </div>
       </div>
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor="backup-videos" className="flex flex-col items-start gap-0.5">
+          <span>Map videos in automatic backups</span>
+          <span className="text-xs font-normal text-muted-foreground">
+            Off: automatic backups keep their still frames only, to save space. Manual backups and exports always include videos.
+          </span>
+        </Label>
+        <Switch
+          id="backup-videos"
+          checked={settings.videos}
+          disabled={!!busy}
+          onCheckedChange={(v) => void useWorldBackups.getState().setSchedule({ videos: v })}
+        />
+      </div>
       <p className="text-xs text-muted-foreground" data-testid="backup-status">
         {settings.intervalHours === 0
           ? 'Automatic backups are off.'
@@ -157,7 +172,8 @@ export function WorldBackups() {
                   </span>
                   <span className="truncate text-[11px] text-muted-foreground">
                     {BACKUP_KIND_LABELS[b.kind]} · {timeAgo(b.createdAt, now)} · {b.campaigns.length} {b.campaigns.length === 1 ? 'campaign' : 'campaigns'}
-                    {b.kind === 'legacy' ? ' · database only, no images' : ` · ${b.fileCount} ${b.fileCount === 1 ? 'file' : 'files'}`} · {formatBytes(b.bytes)}
+                    {b.kind === 'legacy' ? ' · database only, no images' : ` · ${b.fileCount} ${b.fileCount === 1 ? 'file' : 'files'}`}
+                    {b.stillsOnly && <span data-testid="backup-stills"> · map videos as still frames</span>} · {formatBytes(b.bytes)}
                   </span>
                 </div>
                 <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => setRestoring(b)} aria-label={`Restore the backup of ${formatStamp(b.createdAt)}`}>

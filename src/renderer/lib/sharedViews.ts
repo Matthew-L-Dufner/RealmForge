@@ -52,7 +52,11 @@ export function buildSharedViews(i: SharedInputs): SharedView[] {
       })
     } else {
       const m = i.maps.find((x) => x.id === ref.refId)
-      if (m?.imagePath) out.push({ kind: 'map', id: ref.id, title: m.name.slice(0, 200), imagePath: m.imagePath, width: m.width, height: m.height })
+      if (!m?.imagePath) continue
+      // Phase 25: a video map is shared as its still frame and its video (Main drops a video too large to send).
+      const video = m.media === 'video'
+      const still = video ? m.posterPath : m.imagePath
+      if (still) out.push({ kind: 'map', id: ref.id, title: m.name.slice(0, 200), imagePath: still, width: m.width, height: m.height, ...(video ? { videoPath: m.imagePath } : {}) })
     }
   }
   return out

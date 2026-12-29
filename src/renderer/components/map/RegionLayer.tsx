@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Group, Image as KImage, Layer, Rect, Text, Transformer } from 'react-konva'
 import { assetUrl } from '@preload/types'
 import type { MapFootprint, MapRecord } from '@shared/domain'
+import { stillPath } from '../../lib/mapMedia'
 import { useHtmlImage } from './useHtmlImage'
 
 const setCursor = (e: Konva.KonvaEventObject<MouseEvent>, cursor: string) => {
@@ -97,7 +98,9 @@ export function PlacementLayer({
   scale: number
   onChange(box: MapFootprint): void
 }) {
-  const [image] = useHtmlImage(assetUrl(child.imagePath))
+  // A video sub-map is placed by its still frame (one video plays per window).
+  const still = stillPath(child)
+  const [image] = useHtmlImage(still ? assetUrl(still) : null)
   const nodeRef = useRef<Konva.Image>(null)
   const trRef = useRef<Konva.Transformer>(null)
 

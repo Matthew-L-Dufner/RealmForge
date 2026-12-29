@@ -529,7 +529,7 @@ export function SharedPanel({
         {!open && <p className="grid h-full place-items-center text-sm text-white/50">Pick something above.</p>}
         {open?.kind === 'shop' && <ShopView view={open} sheet={sheet} rule={ruleOf(controls, 'buy')} act={act} />}
         {open?.kind === 'handout' && <HandoutView view={open} />}
-        {open?.kind === 'map' && <ImagePanZoom key={open.id} path={open.imagePath} title={open.title} />}
+        {open?.kind === 'map' && <ImagePanZoom key={open.id} path={open.imagePath} title={open.title} videoPath={open.videoPath} />}
       </div>
     </div>
   )
@@ -626,7 +626,7 @@ function HandoutView({ view }: { view: Extract<SharedView, { kind: 'handout' }> 
 }
 
 /** An image the player can zoom (wheel) and pan (drag); double-click fits it again. */
-function ImagePanZoom({ path, title, caption }: { path: string; title: string; caption?: string }) {
+function ImagePanZoom({ path, title, caption, videoPath }: { path: string; title: string; caption?: string; videoPath?: string | null }) {
   const assetUrl = useAssetUrl()
   const [v, setV] = useState({ scale: 1, x: 0, y: 0 })
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
@@ -655,13 +655,29 @@ function ImagePanZoom({ path, title, caption }: { path: string; title: string; c
         onPointerUp={() => (drag.current = null)}
         onDoubleClick={() => setV({ scale: 1, x: 0, y: 0 })}
       >
-        <img
-          src={assetUrl(path)}
-          alt={title}
-          draggable={false}
-          className="absolute inset-0 size-full object-contain"
-          style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.scale})` }}
-        />
+        {videoPath ? (
+          // Phase 25: a video map plays muted on a loop, its still frame showing until it starts.
+          <video
+            src={assetUrl(videoPath)}
+            poster={assetUrl(path)}
+            aria-label={title}
+            muted
+            loop
+            autoPlay
+            playsInline
+            className="absolute inset-0 size-full object-contain"
+            style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.scale})` }}
+            data-testid="shared-map-video"
+          />
+        ) : (
+          <img
+            src={assetUrl(path)}
+            alt={title}
+            draggable={false}
+            className="absolute inset-0 size-full object-contain"
+            style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.scale})` }}
+          />
+        )}
       </div>
       {caption && <p className="border-t border-white/10 px-4 py-2 text-center font-serif text-sm whitespace-pre-wrap text-white/80">{caption}</p>}
     </div>

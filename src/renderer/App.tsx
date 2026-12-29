@@ -24,6 +24,7 @@ import { JoinWatcher } from './components/players/JoinGame'
 import { LoreAlertCard, LoreInboxDrawer } from './components/lore/LoreInbox'
 import { LoreWatcher } from './components/lore/LoreWatcher'
 import { ArmorSync } from './components/rules/ArmorSync'
+import { PosterMaker } from './components/map/PosterMaker'
 import { HomebrewSync } from './components/homebrew/HomebrewSync'
 import { MarkerDateSync } from './components/map/MarkerDateSync'
 import { TooltipProvider } from './components/ui/tooltip'
@@ -149,6 +150,7 @@ function Shell() {
       </div>
       <CommandPalette />
       <MarkerDateSync />
+      <PosterMaker />
       {inCampaign && (
         <>
           <PlayerViewSync />

@@ -1,5 +1,5 @@
 import type Konva from 'konva'
-import { Loader2, TriangleAlert } from 'lucide-react'
+import { Film, Loader2, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Group, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
@@ -46,6 +46,9 @@ import { PinLayer } from './PinLayer'
 import { translatePolygon } from '../../lib/zones'
 import { cn } from '../../lib/utils'
 import { useHtmlImage } from './useHtmlImage'
+import { useDocumentVisible, useMapPicture } from './useMapPicture'
+import { mediaOf, stillPath } from '../../lib/mapMedia'
+import { clockOf, useMediaClocks } from '../../stores/mapMediaStore'
 import { VttOverlay } from './VttOverlay'
 import { ZoneLayer } from './ZoneLayer'
 import { LayersPanel } from './LayersPanel'
@@ -85,7 +88,22 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Konva.Stage>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
-  const [image, imageStatus] = useHtmlImage(assetUrl(map.imagePath))
+  // Phase 25: the picture moves (a video or animated GIF) while the Maps page and the window are shown.
+  const mediaLayerRef = useRef<Konva.Layer>(null)
+  const mapsShown = useUi((s) => s.page === 'maps')
+  const windowShown = useDocumentVisible()
+  const animate = useMediaClocks((s) => s.animate)
+  const mediaClock = useMediaClocks((s) => clockOf(s.clocks, map.id))
+  const togglePause = useMediaClocks((s) => s.togglePause)
+  const media = mediaOf(map)
+  const picture = useMapPicture(map, {
+    play: mapsShown && windowShown && animate,
+    clock: mediaClock,
+    still: !animate,
+    onFrame: () => mediaLayerRef.current?.batchDraw()
+  })
+  const image = picture.image
+  const imageStatus = picture.status
 
   const pins = useMaps((s) => s.pins)
   const zones = useMaps((s) => s.zones)
@@ -155,7 +173,8 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   }, [inCampaign, maps, map.id])
   /** The floor below, drawn faintly under this one when the switch is on. */
   const below = floorBelow ? nextFloor(maps, map.id, -1) : null
-  const [belowImage] = useHtmlImage(below ? assetUrl(below.imagePath) : null)
+  const belowStill = below ? stillPath(below) : null
+  const [belowImage] = useHtmlImage(belowStill ? assetUrl(belowStill) : null)
   const belowAt = below ? floorTransform(below, map) : null
   /** A floor being lined up on this (main) floor, and its box so far. */
   const alignFloor = aligning ? maps.find((m) => m.id === aligning.floorId && m.floorOf === map.id) : undefined
@@ -386,6 +405,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       }
       if (tool === 'fog' && (k === '1' || k === '2' || k === '3')) {
         useMaps.getState().setFogOptions({ fogBrush: k === '1' ? 'rect' : k === '2' ? 'brush' : 'poly' })
+        return
+      }
+      if (k === 'm' && media) {
+        togglePause(map.id)
         return
       }
       if (k === 'v') setTool('select')
@@ -890,9 +913,12 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           }}
           onContextMenu={onContextMenu}
         >
-          <Layer listening={false}>
+          {/* The picture has its own layer: a moving map redraws only this one on each new frame. */}
+          <Layer listening={false} ref={mediaLayerRef}>
             <Rect width={map.width} height={map.height} fill="#151821" shadowColor="black" shadowBlur={30} shadowOpacity={0.6} />
             {image && <KImage image={image} width={map.width} height={map.height} />}
+          </Layer>
+          <Layer listening={false}>
             {below && belowImage && belowAt && (
               <KImage
                 image={belowImage}
@@ -1077,7 +1103,18 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       )}
       {imageStatus === 'error' && (
         <div className="absolute inset-x-0 top-16 mx-auto flex w-fit items-center gap-2 rounded-lg border border-destructive/50 bg-card px-3 py-2 text-sm">
-          <TriangleAlert className="size-4 text-destructive" /> Could not load map image ({map.imagePath})
+          <TriangleAlert className="size-4 text-destructive" />
+          {picture.note === 'unplayable'
+            ? 'This video can’t play here (its codec isn’t supported): convert it to MP4 (H.264) or WebM.'
+            : `Could not load map image (${map.imagePath})`}
+        </div>
+      )}
+      {picture.note === 'unplayable' && imageStatus !== 'error' && (
+        <div
+          className="absolute inset-x-0 top-16 mx-auto flex w-fit items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+          data-testid="video-unplayable"
+        >
+          <Film className="size-4 text-primary" /> This video can’t play here, so its still frame shows. Convert it to MP4 (H.264) or WebM to see it move.
         </div>
       )}
 
@@ -1155,6 +1192,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
       <MapToolbar
         hasVtt={!!map.vtt}
+        animation={media ? { paused: mediaClock.pausedAt != null, onToggle: () => togglePause(map.id) } : null}
         gridOpen={gridOpen}
         onToggleGrid={() => setGridOpen((o) => !o)}
         layersOpen={layersOpen}

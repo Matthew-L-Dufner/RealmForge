@@ -730,10 +730,11 @@ plain text.
 ## Maps
 
 - `image` is one of:
-  - `{ "file": "Maps/Brindle Vale.png" }`: an image file next to the bundle (PNG, JPEG, WebP or SVG).
-    See *Image files* below.
+  - `{ "file": "Maps/Brindle Vale.png" }`: an image file next to the bundle (PNG, JPEG, WebP, GIF or
+    SVG), or a map video (MP4 or WebM). See *Image files* and *Animated maps* below.
   - `{ "svg": "<svg …>" }`: SVG markup.
-  - `{ "dataUrl": "data:image/png;base64,…" }`: an embedded PNG, JPEG or WebP.
+  - `{ "dataUrl": "data:image/png;base64,…" }`: an embedded PNG, JPEG, WebP or GIF. A GIF with more
+    than one frame becomes an animated map.
   - A plain string is read as whichever of the three it is: `"image": "Brindle Vale.png"`.
     `imageFile` (or `file`) on the map is read as `{ "file": … }`, and `svg` or `dataUrl` on the map
     as the same object.
@@ -816,14 +817,44 @@ A bundle can name its map images instead of embedding them, so it stays small an
   top. The import notes name the file used.
 - The search skips hidden folders, `node_modules` and links (shortcuts), and looks 6 folders deep at
   most. Only files inside the folder are read, never through a link.
-- PNG, JPEG, WebP and SVG files are read. Each image may be up to 40 MB, and one bundle's images up to
-  300 MB together. GIFs and files that aren't images are refused.
+- PNG, JPEG, WebP, GIF and SVG files are read. Each image may be up to 40 MB, and one bundle's images
+  up to 300 MB together. Files that aren't images are refused. When the name is found only with
+  another extension, a still picture is preferred to a GIF (and a GIF to a still when a GIF is named).
+- MP4 and WebM files are map videos: see *Animated maps* below.
 - A file that can't be found or read leaves the map without an image, with a note in the review that
   names it. That map then updates a world map of the same name, or is unticked.
 - In a folder import, the image files a bundle uses also show up as image rows of their own. They
   start unticked ("Another file in this folder uses this image"), so the map isn't imported twice.
   Tick one to import the picture on its own as well.
 - Portraits and handout images name their files the same way; see *Portraits and handout images*.
+
+### Animated maps
+
+A map's picture can move: an **MP4** (H.264) or **WebM** (VP8, VP9, AV1) video, or an **animated
+GIF**. It plays muted and on a loop on the DM's map and the Player View, under the same grid, fog,
+pins, zones and tokens as any map.
+
+```json
+"maps": [
+  { "name": "Mill Race", "image": { "file": "Maps/Mill Race.webm" }, "parent": "Brindle Vale Map" },
+  { "name": "Torchlit Crypt", "image": "Crypt.gif" }
+]
+```
+
+- A video is named by `file` like an image (the same search, with `.mp4`, `.m4v` and `.webm`), but it
+  is never embedded in the bundle: RealmForge checks it and copies it into the world when you import.
+  Videos may be up to 1 GB each.
+- AVI, MKV, MOV, WMV and other video files are refused with a note: convert them to MP4 (H.264) or
+  WebM first. A video this PC can't play (for example an HEVC MP4 without an HEVC decoder) is still
+  imported, and the map says why it doesn't move.
+- **Video and VTT pairs:** a `.dd2vtt`, `.uvtt` or `.df2vtt` file with the same name next to a video
+  (`Mill Race.webm` and `Mill Race.dd2vtt`) gives that map its grid, walls and lights; the VTT's own
+  picture isn't used. This works on the Maps page (pick or drop both files) and in folder imports,
+  where the VTT is listed as skipped with the reason.
+- In a folder import, videos are listed as map rows without being read; the review shows their size,
+  length and picture size.
+- The map's still frame (for the floor below, placing it on its parent, players whose copy of a video
+  over 60 MB can't be sent) is made after the import.
 
 ### Updating maps already in the world
 

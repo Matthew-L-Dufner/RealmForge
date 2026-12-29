@@ -31,9 +31,10 @@ export const MAP_MIN_SIDE = 2000
  * take PNG, JPEG or WebP).
  */
 export function guessImageKind(img: Pick<FolderImage, 'path' | 'format' | 'width' | 'height'>): 'map' | 'handout' {
-  if (img.format === 'gif') return 'handout'
   const parts = img.path.split('/')
   const names = [fileTitle(img.path), ...parts.slice(0, -1).reverse()].map((p) => p.replace(/[_-]+/g, ' '))
+  // A GIF is a handout unless its name or folder says map (an animated GIF map moves on the map).
+  if (img.format === 'gif') return names.some((n) => MAP_WORDS.test(n) && !HANDOUT_WORDS.test(n)) ? 'map' : 'handout'
   for (const n of names) {
     if (HANDOUT_WORDS.test(n)) return 'handout'
     if (MAP_WORDS.test(n)) return 'map'
@@ -49,6 +50,38 @@ export function imageReview(img: FolderImage, existing: ExistingNames, kind = gu
   else bundle.handouts.push(handoutFromImage(name, img.dataUrl))
   const reason = kind === 'map' ? `${img.width} × ${img.height} image: imported as a map` : `${img.width} × ${img.height} image: imported as a handout`
   return toReview(bundle, [], existing).map((it) => ({ ...it, reason }))
+}
+
+/** Phase 25: a map video in a folder (or a single file): Main checked it and keeps it under `token`. */
+export interface FolderVideo {
+  /** Path inside the folder (or the file's name), with `/`. */
+  path: string
+  token: string
+  format: 'mp4' | 'webm'
+  width: number | null
+  height: number | null
+  duration: number | null
+  size: number
+  /** A VTT export of the same name gives it a grid, walls and lights. */
+  vtt: boolean
+}
+
+const sizeText = (bytes: number) => (bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 ** 2).toFixed(1)} MB`)
+const lengthText = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+/** What the review says about a map video: its size, length and VTT grid. */
+export function videoReason(v: Omit<FolderVideo, 'path' | 'token'>): string {
+  const dims = v.width && v.height ? `${v.width} × ${v.height} ` : ''
+  const parts = [`${dims}${v.format === 'webm' ? 'WebM' : 'MP4'} video`, sizeText(v.size), v.duration ? lengthText(v.duration) : null].filter(Boolean)
+  return `${parts.join(' · ')}: imported as a moving map${v.vtt ? ' with the grid, walls and lights of its VTT file' : ''}`
+}
+
+/** Review rows for a map video (always a map: it is copied from disk at import). */
+export function videoReview(v: FolderVideo, existing: ExistingNames): ReviewItem[] {
+  const name = fileTitle(v.path)
+  const bundle = emptyBundle(name)
+  bundle.maps.push({ name, image: { video: v.token }, parent: null, grid: null, pins: [], zones: [] })
+  return toReview(bundle, [], existing).map((it) => ({ ...it, reason: videoReason(v) }))
 }
 
 /** File names of the images notes show (`![[Map.png]]`, `![alt](img/Map.png)`), lower case. */

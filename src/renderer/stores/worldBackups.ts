@@ -17,7 +17,7 @@ interface WorldBackupsState {
   restores: number
   load(): Promise<void>
   backupNow(label?: string): Promise<boolean>
-  setSchedule(patch: Partial<Pick<BackupSettings, 'intervalHours' | 'keep'>>): Promise<void>
+  setSchedule(patch: Partial<Pick<BackupSettings, 'intervalHours' | 'keep' | 'videos'>>): Promise<void>
   chooseDir(reset?: boolean): Promise<void>
   remove(file: string): Promise<void>
   restore(file: string, backupFirst: boolean): Promise<boolean>

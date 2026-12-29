@@ -188,7 +188,9 @@ describe('folder import: images', () => {
     expect(g('dungeon_level_2.png')).toBe('map')
     expect(g('Cragmaw.png', 3000, 2400)).toBe('map')
     expect(g('Cragmaw.png', 1200, 900)).toBe('handout')
-    expect(g('Maps/Spinning map.gif', 4000, 4000, 'gif')).toBe('handout')
+    // Phase 25: a GIF is a map only when its name or folder says so.
+    expect(g('Maps/Spinning map.gif', 4000, 4000, 'gif')).toBe('map')
+    expect(g('Spinning.gif', 4000, 4000, 'gif')).toBe('handout')
   })
 
   it('makes a row that can switch between map and handout', () => {
@@ -204,9 +206,10 @@ describe('folder import: images', () => {
     const asMap = fromReview([{ ...h!, kind: 'map' }], 'x')
     expect(asMap.maps).toEqual([{ name: 'Letter', image: { dataUrl: PNG_URL }, parent: null, grid: null, pins: [], zones: [] }])
     expect(normalizeBundle(asMap).bundle.maps).toHaveLength(1)
-    // GIFs stay handouts; maps with pins stay maps.
+    // A GIF starts as a handout and may become a (moving) map; maps with pins stay maps.
     const [gif] = imageReview({ path: 'Spell.gif', format: 'gif', width: 64, height: 64, dataUrl: GIF_URL }, noNames())
-    expect(kindOptions(gif!.kind, gif!.source)).toEqual(['handout'])
+    expect(gif!.kind).toBe('handout')
+    expect(kindOptions(gif!.kind, gif!.source)).toEqual(['map', 'handout'])
     expect(kindOptions('map', { map: { name: 'M', image: { dataUrl: PNG_URL }, parent: null, grid: null, pins: [{ x: 1, y: 1, kind: 'location', label: 'A', notes: '', entity: null, playerVisible: true, campaignOnly: false } as never], zones: [] } })).toEqual(['map'])
   })
 

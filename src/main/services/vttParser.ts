@@ -53,6 +53,31 @@ function normaliseColor(raw: unknown): string {
 }
 
 export function parseVtt(input: string | Buffer): ParsedVtt {
+  const json = readVttJson(input)
+  if (!isObj(json.resolution)) throw new VttParseError('Missing "resolution" block')
+  const embedded = embeddedImage(json)
+  if (!embedded) throw new VttParseError('Missing embedded "image" data')
+  const { image, info } = embedded
+  return { image, imageFormat: info.format, width: info.width, height: info.height, ...vttGeometry(json, info.width, info.width) }
+}
+
+/**
+ * Phase 25: a VTT file's grid, walls, portals and lights fitted to another picture (an animated map's
+ * video, named like the VTT). Its own image, if any, is only used to scale when the VTT gives no map size.
+ */
+export function parseVttFor(input: string | Buffer, picture: { width: number; height: number }): Omit<ParsedVtt, 'image' | 'imageFormat'> {
+  const json = readVttJson(input)
+  const embedded = (() => {
+    try {
+      return embeddedImage(json)
+    } catch {
+      return null
+    }
+  })()
+  return { width: picture.width, height: picture.height, ...vttGeometry(json, picture.width, embedded?.info.width ?? null) }
+}
+
+function readVttJson(input: string | Buffer): Record<string, unknown> {
   let json: unknown
   try {
     json = JSON.parse(typeof input === 'string' ? input : input.toString('utf8'))
@@ -60,7 +85,23 @@ export function parseVtt(input: string | Buffer): ParsedVtt {
     throw new VttParseError('File is not valid JSON')
   }
   if (!isObj(json)) throw new VttParseError('Root must be an object')
+  return json
+}
 
+function embeddedImage(json: Record<string, unknown>): { image: Buffer; info: { format: ImageFormat; width: number; height: number } } | null {
+  if (typeof json.image !== 'string' || json.image.length === 0) return null
+  const base64 = json.image.replace(/^data:[^;]+;base64,/, '')
+  const image = Buffer.from(base64, 'base64')
+  const info = readImageInfo(image)
+  if (!info || info.format === 'svg') throw new VttParseError('Embedded image is not a PNG, JPEG, WebP or GIF')
+  return { image, info: { format: info.format, width: info.width, height: info.height } }
+}
+
+/**
+ * The grid and geometry in the pixels of a picture `pictureWidth` wide. VTT coordinates are in grid
+ * cells: the map's size in cells (or, without one, the width of `refWidth`'s image) gives the scale.
+ */
+function vttGeometry(json: Record<string, unknown>, pictureWidth: number, refWidth: number | null): { gridSize: number; data: VttData } {
   const resolution = json.resolution
   if (!isObj(resolution)) throw new VttParseError('Missing "resolution" block')
   const ppg = Number(resolution.pixels_per_grid)
@@ -68,17 +109,10 @@ export function parseVtt(input: string | Buffer): ParsedVtt {
   const origin = toPoint(resolution.map_origin) ?? { x: 0, y: 0 }
   const size = toPoint(resolution.map_size)
 
-  if (typeof json.image !== 'string' || json.image.length === 0) {
-    throw new VttParseError('Missing embedded "image" data')
-  }
-  const base64 = json.image.replace(/^data:[^;]+;base64,/, '')
-  const image = Buffer.from(base64, 'base64')
-  const info = readImageInfo(image)
-  if (!info || info.format === 'svg') throw new VttParseError('Embedded image is not a PNG, JPEG, WebP or GIF')
-
   // Some exporters downscale the embedded image; derive the effective pixels-per-grid
-  // from the real image width so geometry still lines up.
-  const scale = size && size.x > 0 && info.width > 0 ? info.width / (size.x * ppg) : 1
+  // from the real picture width so geometry still lines up.
+  const scale =
+    size && size.x > 0 && pictureWidth > 0 ? pictureWidth / (size.x * ppg) : refWidth && refWidth > 0 && pictureWidth > 0 ? pictureWidth / refWidth : 1
   const gridPx = ppg * scale
   const toPx = (p: RawPoint): Point => ({ x: (p.x - origin.x) * gridPx, y: (p.y - origin.y) * gridPx })
 
@@ -128,10 +162,6 @@ export function parseVtt(input: string | Buffer): ParsedVtt {
   }
 
   return {
-    image,
-    imageFormat: info.format,
-    width: info.width,
-    height: info.height,
     gridSize: gridPx,
     data: {
       format: Number(json.format) || 0,

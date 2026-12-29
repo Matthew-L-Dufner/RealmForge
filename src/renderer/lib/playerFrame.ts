@@ -32,12 +32,14 @@ import {
   type PlayerFrame,
   type PlayerInitiative,
   type PlayerKnownEntry,
+  type PlayerMapScene,
   type PlayerPartyMember,
   type PlayerQuest,
   type PlayerRoll,
   type PlayerScene
 } from '@shared/playerView'
 import { isFogged } from './fog'
+import { mediaOf, PLAYING, type MediaClock } from './mapMedia'
 import { sortByInitiative } from './encounter'
 import { pinShownAt } from './mapLayers'
 import { buildingFloors, floorLabel, partyFloorId } from '@shared/floors'
@@ -85,6 +87,8 @@ export interface PlayerViewSettings {
   visionKeep: boolean
   /** Phase 24: name the floor of a building on the Player View ("Cellar"). */
   showFloorName?: boolean
+  /** Phase 25: video maps and animated GIFs move on the table's screen (off = their still frame). */
+  animateMaps?: boolean
 }
 
 export const DEFAULT_BOARD: BoardSettings = { quests: true, finished: false, places: true, people: true, lore: true }
@@ -107,7 +111,8 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerViewSettings = {
   followSquares: 16,
   visionFt: null,
   visionKeep: false,
-  showFloorName: false
+  showFloorName: false,
+  animateMaps: true
 }
 
 export interface ViewRect {
@@ -149,6 +154,8 @@ export interface FrameInputs {
   measure?: { mapId: string; points: number[]; label: string } | null
   /** Players' latest rolls (rolled in the DM's app) for the roll feed. */
   rolls?: PlayerRoll[]
+  /** Phase 25: each moving map's loop clock (a pause by the DM); missing = playing from the shared epoch. */
+  mediaClocks?: Record<string, MediaClock>
 }
 
 /**
@@ -296,7 +303,19 @@ function mapScene(inp: FrameInputs): PlayerScene {
     areas: playerAreas(inp, map),
     measure: inp.measure && inp.measure.mapId === map.id && inp.measure.points.length >= 4 ? { points: inp.measure.points, label: inp.measure.label } : null,
     view: view ? { x: view.x, y: view.y, width: view.width, height: view.height } : null,
-    floor: s.showFloorName && map.floor != null ? floorLabel(map) : null
+    floor: s.showFloorName && map.floor != null ? floorLabel(map) : null,
+    ...playerMedia(inp, map)
+  }
+}
+
+/** Phase 25: how a moving map plays for the players, and its still frame. */
+function playerMedia(inp: FrameInputs, map: MapRecord): Pick<PlayerMapScene, 'media' | 'posterPath'> {
+  const kind = mediaOf(map)
+  if (!kind) return { media: null, posterPath: null }
+  const clock = inp.mediaClocks?.[map.id] ?? PLAYING
+  return {
+    media: { kind, epoch: clock.epoch, pausedAt: clock.pausedAt, still: inp.settings.animateMaps === false },
+    posterPath: map.media === 'video' ? map.posterPath : null
   }
 }
 

@@ -162,6 +162,12 @@ function Hosting() {
           <Label htmlFor="host-ask">Ask me each time a player reconnects</Label>
           <Switch id="host-ask" checked={status.askEveryTime} onCheckedChange={(v) => void run(() => window.api.host.askEveryTime(v))} />
         </div>
+        {!!status.stillMaps?.length && (
+          <p className="text-xs text-muted-foreground" data-testid="host-still-maps">
+            Players see {status.stillMaps.join(', ')} as a still picture: its video is larger than 60 MB, too large to send. A smaller
+            video (a shorter loop or a lower resolution) will play for them.
+          </p>
+        )}
       </section>
 
       <section className="flex flex-col gap-2">

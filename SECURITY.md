@@ -144,6 +144,22 @@ RealmForge has no servers, relays or accounts and still makes no requests to the
   same checked chunks as images.
 - *On the player's PC.* Game images and clips stay in memory and are shown in the joined-game
   window through `rforge-remote://`; nothing from the game is written to disk except the pairing.
+- *Animated maps.* A map video is sent to a player only when it is 60 MB or less (larger ones go
+  as their still frame), checked by its header like clips; animated GIF maps are images.
+
+### Animated maps (map videos)
+
+- Map videos are MP4 or WebM files checked by their header (QuickTime refused), up to 1 GB, copied
+  into the world's `maps/` folder as they are. Other video formats are refused, never converted.
+- An import never sends a video through the renderer: Main checks the file and keeps its path under
+  a random token for that session (`services/videoStage.ts`); the review only carries the token,
+  and the import copies the file Main checked. A token Main didn't issue names nothing.
+- Each video's still frame is drawn by the DM's window and sent back as a PNG, which Main checks
+  before saving it.
+- `rforge-asset://` and `rforge-remote://` answer byte ranges for videos, streamed from disk. Videos
+  and GIFs are served with `Access-Control-Allow-Origin: *` so the app's own windows can draw their
+  frames on a canvas; the schemes are registered only inside the app and still resolve paths
+  inside the open world (or the joined game's memory) only.
 
 ## For contributors
 

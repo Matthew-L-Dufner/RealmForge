@@ -93,13 +93,12 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
 /** Kinds with their own structure: a row of one of these can't be switched to another kind. */
 const FIXED_KINDS: readonly ReviewKind[] = ['table', 'map', 'pc', 'encounter', 'event', 'handout', 'reaction', 'houseRule', 'overlay', 'calendar', 'history']
 
-const isGif = (dataUrl: string) => /^data:image\/gif[;,]/i.test(dataUrl)
-
 /** An image-only map (no pins, zones or grid) can become a handout, a non-GIF image handout a map. */
 function imageSwitchable(source: ReviewItem['source']): boolean {
   const { map, handout } = source
-  if (map) return !!map.image && 'dataUrl' in map.image && !placesMap(map) && !isGif(map.image.dataUrl)
-  return !!handout && handout.kind === 'image' && !!handout.image && 'dataUrl' in handout.image && !isGif(handout.image.dataUrl)
+  // Phase 25: GIFs work as maps too (animated ones move); a video map stays a map.
+  if (map) return !!map.image && 'dataUrl' in map.image && !placesMap(map)
+  return !!handout && handout.kind === 'image' && !!handout.image && 'dataUrl' in handout.image
 }
 
 /** A portrait or handout image as a data URL (files are read when the bundle is opened), else null. */
@@ -364,7 +363,7 @@ export function fromReview(items: ReviewItem[], name: string): ImportBundle {
       case 'map':
         // Updating a world map keeps its image, so the bundle's copy is not sent.
         if (map) out.maps.push({ ...map, name: title, image: it.updates && norm(it.updates) === norm(title) ? null : map.image })
-        else if (pictureUrl(handout?.image) && !isGif(pictureUrl(handout?.image)!)) out.maps.push(mapFromImage(title, pictureUrl(handout?.image)!))
+        else if (pictureUrl(handout?.image)) out.maps.push(mapFromImage(title, pictureUrl(handout?.image)!))
         break
       case 'pc':
         if (character) {
@@ -431,6 +430,7 @@ export function reviewSummary(it: ReviewItem): string {
   if (it.kind === 'map' && map) {
     return [
       !map.image && (it.updates ? 'updates the map' : 'no image'),
+      map.image && 'video' in map.image && 'video',
       map.parent && `in ${map.parent}`,
       map.floorOf && `${map.floorName || (map.floor != null ? defaultFloorName(map.floor) : 'a floor')} of ${map.floorOf}`,
       !map.floorOf && map.floor != null && `floor ${map.floor}`,

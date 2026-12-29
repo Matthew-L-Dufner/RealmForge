@@ -14,7 +14,7 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { bundledMigrations } from '../db/migrate'
 import { ASSET_FOLDERS, resolveAssetPath } from './assetStore'
-import { writeZipAsync, ZipFile, type ZipInput } from './zip'
+import { fitsInZip, tooLargeForZip, writeZipAsync, ZipFile, type ZipInput } from './zip'
 
 export const WORLD_FILE_EXTENSION = '.rfworld'
 export const WORLD_FORMAT = 'realmforge-world'
@@ -44,6 +44,8 @@ export interface WorldFileManifest {
   /** World-relative paths of the files under files/. */
   files: string[]
   fileBytes: number
+  /** Phase 25: map videos left out (an automatic backup of still frames only); restoring keeps the world's own. */
+  leftOut: string[]
 }
 
 /** A world-relative asset path (`maps/x.png`) that is safe to write under the world folder. */
@@ -137,7 +139,38 @@ export interface WriteWorldOptions {
   appVersion?: string | null
   /** When the new fingerprint equals this one, nothing is written and `null` is returned. */
   skipIfFingerprint?: string | null
+  /** Phase 25: leave map videos out (their still frames stay in). */
+  stillsOnly?: boolean
   now?: number
+}
+
+/** Each map picture's (and still frame's) map name, by world-relative path, read from a database file. */
+function mapNames(dbFile: string): Map<string, string> {
+  const db = new Database(dbFile, { readonly: true, fileMustExist: true })
+  try {
+    const cols = (db.prepare(`PRAGMA table_info(maps)`).all() as { name: string }[]).map((c) => c.name)
+    const rows = db.prepare(`SELECT name, image_path AS p${cols.includes('poster_path') ? ', poster_path AS still' : ''} FROM maps`).all() as { name: string; p: string; still?: string | null }[]
+    const out = new Map<string, string>()
+    for (const r of rows) {
+      out.set(r.p, r.name)
+      if (r.still) out.set(r.still, `${r.name} (still frame)`)
+    }
+    return out
+  } finally {
+    db.close()
+  }
+}
+
+/** World-relative paths of the world's map videos, read from a database file. */
+function mapVideoPaths(dbFile: string): Set<string> {
+  const db = new Database(dbFile, { readonly: true, fileMustExist: true })
+  try {
+    const cols = (db.prepare(`PRAGMA table_info(maps)`).all() as { name: string }[]).map((c) => c.name)
+    if (!cols.includes('media')) return new Set()
+    return new Set((db.prepare(`SELECT image_path AS p FROM maps WHERE media = 'video'`).all() as { p: string }[]).map((r) => r.p))
+  } finally {
+    db.close()
+  }
 }
 
 /**
@@ -160,9 +193,13 @@ export async function writeWorldFile(sqlite: Database.Database, worldDir: string
     }
     const facts = inspectDatabase(snapshot, WHAT)
     const db = await fs.promises.readFile(snapshot)
-    const files = listWorldFiles(worldDir)
+    const videos = opts.stillsOnly ? mapVideoPaths(snapshot) : new Set<string>()
+    const all = listWorldFiles(worldDir)
+    const files = all.filter((f) => !videos.has(f.rel))
+    const leftOut = all.filter((f) => videos.has(f.rel)).map((f) => f.rel)
     const hash = crypto.createHash('sha256').update(db)
     for (const f of files) hash.update(`\n${f.rel}:${f.bytes}`)
+    if (leftOut.length) hash.update(`\nstills:${leftOut.join('\n')}`)
     const fingerprint = hash.digest('hex')
     if (opts.skipIfFingerprint && opts.skipIfFingerprint === fingerprint) return null
 
@@ -179,13 +216,24 @@ export async function writeWorldFile(sqlite: Database.Database, worldDir: string
       fingerprint,
       dbBytes: db.length,
       files: files.map((f) => f.rel),
-      fileBytes: files.reduce((n, f) => n + f.bytes, 0)
+      fileBytes: files.reduce((n, f) => n + f.bytes, 0),
+      leftOut
     }
     const entries: ZipInput[] = [
       { name: MANIFEST_ENTRY, data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') },
       { name: DB_ENTRY, data: db },
       ...files.map((f) => ({ name: `files/${f.rel}`, file: f.abs, store: true }))
     ]
+    // Phase 25: map videos can make a world too large for one file: say which maps before writing.
+    if (!fitsInZip([{ name: DB_ENTRY, bytes: db.length + 1024 * 1024 }, ...files.map((f) => ({ name: `files/${f.rel}`, bytes: f.bytes }))])) {
+      const names = mapNames(snapshot)
+      const maps = files.filter((f) => names.has(f.rel)).map((f) => ({ label: names.get(f.rel)!, bytes: f.bytes }))
+      const hint =
+        opts.kind === 'auto'
+          ? 'Turn off “Map videos in automatic backups” in the backup settings, or make those videos smaller (a shorter loop or a lower resolution).'
+          : 'Make those videos smaller (a shorter loop or a lower resolution).'
+      throw new Error(tooLargeForZip(opts.kind === 'export' ? 'world file' : 'backup', maps, hint))
+    }
     await writeZipAsync(part, entries, WHAT)
     await fs.promises.rename(part, dest)
     return manifest
@@ -226,7 +274,8 @@ function parseManifest(zip: ZipFile): WorldFileManifest {
     fingerprint: typeof m.fingerprint === 'string' ? m.fingerprint : '',
     dbBytes: typeof m.dbBytes === 'number' ? m.dbBytes : 0,
     files: Array.isArray(m.files) ? m.files.filter(isAssetPath) : [],
-    fileBytes: typeof m.fileBytes === 'number' ? m.fileBytes : 0
+    fileBytes: typeof m.fileBytes === 'number' ? m.fileBytes : 0,
+    leftOut: Array.isArray(m.leftOut) ? m.leftOut.filter(isAssetPath) : []
   }
 }
 
@@ -258,10 +307,9 @@ function writeAssets(zip: ZipFile, worldDir: string): string[] {
     if (!abs) continue
     const size = zip.sizeOf(name)
     if (fs.existsSync(abs) && fs.statSync(abs).size === size) continue
-    const data = zip.read(name)
-    if (!data) continue
     fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.writeFileSync(`${abs}.part`, data)
+    // Copied in parts, so a map video never sits in memory whole.
+    if (!zip.extractTo(name, `${abs}.part`)) continue
     fs.renameSync(`${abs}.part`, abs)
     written.push(abs)
   }

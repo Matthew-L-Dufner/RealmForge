@@ -9,11 +9,15 @@
  * written. Found images go into the bundle as data URLs (SVG map files as markup), so the review
  * and the import see an ordinary bundle. Maps may be PNG, JPEG, WebP or SVG; portraits and handouts
  * PNG, JPEG, WebP or GIF.
+ * Phase 25: a map may name an MP4/WebM video; it is checked and staged (`videoStage.ts`), not read,
+ * and the map gets `{ video: token }`, copied from disk at import.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { MAX_BUNDLE_IMAGE_BYTES, bundleImageFile, type BundleHandout, type BundleMap, type BundlePicture, type ImportBundle } from '../../shared/importBundle'
 import { readImageInfo, type ImageFormat } from './imageInfo'
+import { VIDEO_EXTENSIONS } from './videoInfo'
+import { stageVideoFile, videoStage, type VideoStage } from './videoStage'
 
 /** Limits on reading a bundle's images and on looking for them by name. */
 export const BUNDLE_IMAGE_LIMITS = {
@@ -25,9 +29,10 @@ export const BUNDLE_IMAGE_LIMITS = {
   entries: 20_000
 }
 
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'])
+const VIDEO_EXTS = new Set<string>(VIDEO_EXTENSIONS)
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif', ...VIDEO_EXTS])
 /** File extensions looked for by name, for map images and for portraits / handout images. */
-const MAP_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg'])
+const MAP_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'])
 const PICTURE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
 
@@ -109,17 +114,22 @@ function findFile(ref: string, bundleDir: string, root: string, realRoot: string
   if (!matches.length) matches = all.filter((p) => lower(stem(p.split('/').pop()!)) === lower(stem(name)))
   if (!matches.length) return null
   const tail = lower(ref)
+  // A still picture asked for is found as a still before a GIF (and a GIF as a GIF).
+  const moving = (p: string) => (extOf(p) === 'gif' ? 1 : 0)
+  const wanted = moving(name)
   matches.sort((a, b) => {
     const ta = lower(a).endsWith(tail) ? 0 : 1
     const tb = lower(b).endsWith(tail) ? 0 : 1
-    return ta - tb || a.split('/').length - b.split('/').length || a.localeCompare(b)
+    const ka = moving(a) === wanted ? 0 : 1
+    const kb = moving(b) === wanted ? 0 : 1
+    return ta - tb || ka - kb || a.split('/').length - b.split('/').length || a.localeCompare(b)
   })
   const full = path.join(root, ...matches[0]!.split('/'))
   return inside(root, realRoot, full) && isPlainFile(full) ? { full, others: matches.length - 1 } : null
 }
 
 /** A bundle entry names an image by file. */
-const byFile = (img: { file: string } | { dataUrl: string } | { svg: string } | null | undefined): img is { file: string } => !!img && 'file' in img
+const byFile = (img: { file: string } | { dataUrl: string } | { svg: string } | { video: string } | null | undefined): img is { file: string } => !!img && 'file' in img
 
 /**
  * Reads the images a bundle names by file: map images, portraits and handout images. `bundleFile`
@@ -128,7 +138,7 @@ const byFile = (img: { file: string } | { dataUrl: string } | { svg: string } | 
  * world's map of that name if there is one; an NPC or character keeps no portrait; a handout
  * keeps its text (or is skipped when it has none).
  */
-export function resolveBundleImages(bundle: ImportBundle, bundleFile: string, root = path.dirname(bundleFile)): BundleImagesResult {
+export function resolveBundleImages(bundle: ImportBundle, bundleFile: string, root = path.dirname(bundleFile), stage: VideoStage = videoStage): BundleImagesResult {
   const warnings: string[] = []
   const files: string[] = []
   const named =
@@ -190,9 +200,28 @@ export function resolveBundleImages(bundle: ImportBundle, bundleFile: string, ro
   const maps = bundle.maps.map((m): BundleMap => {
     if (!byFile(m.image)) return m
     const label = `Map "${m.name}"`
+    if (VIDEO_EXTS.has(extOf(m.image.file))) {
+      // A map video: found like an image, checked and staged (never read into the bundle).
+      const ref = bundleImageFile(m.image.file)
+      const found = ref ? findFile(ref, bundleDir, root, realRoot, images, VIDEO_EXTS) : null
+      if (!ref || !found) {
+        warnings.push(`${label}: the video "${ref ?? m.image.file}" was not found in "${where}" or the folders inside it.`)
+        return { ...m, image: null }
+      }
+      const rel = path.relative(root, found.full).split(path.sep).join('/')
+      if (found.others) warnings.push(`${label}: ${found.others + 1} files match "${ref}"; used ${rel}.`)
+      try {
+        const staged = stageVideoFile(found.full, stage)
+        files.push(rel)
+        return { ...m, image: { video: staged.token } }
+      } catch (err) {
+        warnings.push(`${label}: ${err instanceof Error ? err.message : String(err)}`)
+        return { ...m, image: null }
+      }
+    }
     const got = load(label, m.image.file, MAP_EXTS)
-    let why = 'error' in got ? got.error : got.format === 'gif' ? `${got.rel} is a GIF; map images must be PNG, JPEG, WebP or SVG.` : ''
-    if (why === NOT_IMAGE) why = `${relOf(m.image.file)} is not a PNG, JPEG, WebP or SVG image.`
+    let why = 'error' in got ? got.error : ''
+    if (why === NOT_IMAGE) why = `${relOf(m.image.file)} is not a PNG, JPEG, WebP, GIF or SVG image.`
     else if ('error' in got && /larger than 40 MB/.test(why)) why = `${why} Import big maps on the Maps page.`
     if (why || 'error' in got) {
       warnings.push(`${label}: ${why}`)

@@ -40,6 +40,7 @@ import type {
   GridType,
   MapFootprint,
   MapLayer,
+  MapMedia,
   PinCategory,
   QuestStage,
   QuestStatus,
@@ -124,6 +125,10 @@ export const maps = sqliteTable(
     floorName: text('floor_name').notNull().default(''),
     /** Where the floor's image sits in the main floor's pixels. */
     floorAlign: text('floor_align', { mode: 'json' }).$type<FloorAlign>(),
+    /** Phase 25: the picture moves (a video or an animated GIF); null = a still image. */
+    media: text('media').$type<MapMedia>(),
+    /** A still frame of a video map (PNG in `maps/`); null until the DM's window has made one. */
+    posterPath: text('poster_path'),
     name: text('name').notNull(),
     kind: text('kind', { enum: ['image', 'vtt'] }).notNull(),
     imagePath: text('image_path').notNull(),

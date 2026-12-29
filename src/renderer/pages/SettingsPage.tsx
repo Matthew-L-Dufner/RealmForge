@@ -1,4 +1,4 @@
-import { Archive, ClipboardCopy, Download, FileUp, FolderOpen, Globe2, KeyRound, LogOut, Sparkles, Swords } from 'lucide-react'
+import { Archive, ClipboardCopy, Download, FileUp, FolderOpen, Globe2, KeyRound, LogOut, Map as MapIcon, Sparkles, Swords } from 'lucide-react'
 import type { AiStatus } from '@preload/types'
 import { CLAUDE_CHAT_PROMPT } from '@shared/bundleGuide'
 import { useEffect, useMemo, useState } from 'react'
@@ -6,12 +6,14 @@ import oglText from '../data/OGL-1.0a.txt?raw'
 import { WorldBackups } from '../components/backups/WorldBackups'
 import { Button } from '../components/ui/button'
 import { Input, Label, NativeSelect, Textarea } from '../components/ui/input'
+import { Switch } from '../components/ui/switch'
 import { GAME_RULES, GAME_RULES_META, rulesEdition, type CampaignInfo, type GameRules } from '@shared/domain'
 import { createDebouncedSaver } from '../lib/debounce'
 import { errorMessage } from '../lib/utils'
 import { useImport } from '../stores/importStore'
 import { useUi } from '../stores/uiStore'
 import { useWorldBackups } from '../stores/worldBackups'
+import { useMediaClocks } from '../stores/mapMediaStore'
 import { useActiveCampaign, useWorld } from '../stores/worldStore'
 
 type Patch = { name?: string; description?: string }
@@ -202,6 +204,29 @@ function CampaignSettings({ campaign }: { campaign: CampaignInfo }) {
   )
 }
 
+/** Settings of this computer's map screen (kept here, not in the world). */
+function MapSettings() {
+  const animate = useMediaClocks((s) => s.animate)
+  const setAnimate = useMediaClocks((s) => s.setAnimate)
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
+      <h2 className="flex items-center gap-2 text-sm font-semibold">
+        <MapIcon className="size-4 text-primary" /> Maps
+      </h2>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <Label htmlFor="animate-maps">Animate maps on my screen</Label>
+          <p className="text-[11px] text-muted-foreground">
+            Video maps and animated GIFs move on your map. Off, they show a still frame (less work for this computer). The table’s screen has
+            its own switch in the Player View panel; pause a map for everyone with M.
+          </p>
+        </div>
+        <Switch id="animate-maps" checked={animate} onCheckedChange={setAnimate} />
+      </div>
+    </section>
+  )
+}
+
 export function SettingsPage() {
   const world = useWorld((s) => s.session!.world)
   const campaign = useActiveCampaign()
@@ -252,6 +277,8 @@ export function SettingsPage() {
           </div>
           <p className="text-[11px] text-muted-foreground">Changes save automatically.</p>
         </section>
+
+        <MapSettings />
 
         <ImportSettings />
 

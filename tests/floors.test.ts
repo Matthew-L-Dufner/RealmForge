@@ -140,7 +140,7 @@ describe('floors in the world database', () => {
       INSERT INTO worlds (id, name) VALUES ('w', 'W');
       INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Mill', 'image', 'maps/a.png', 10, 10);
     `)
-    expect(runMigrations(old, all)).toEqual(['0021_map_floors'])
+    expect(runMigrations(old, all)).toEqual(['0021_map_floors', '0022_map_media'])
     const odb = drizzle(old, { schema })
     expect(repo.getMap(odb, 'm')).toMatchObject({ floor: null, floorOf: null, floorName: '', floorAlign: null })
     old.close()

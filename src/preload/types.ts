@@ -199,7 +199,7 @@ export interface IpcContract {
   'backups:overview': () => BackupOverview
   /** Backs up the open world now (kept until deleted). */
   'backups:create': (label?: string) => BackupInfo
-  'backups:updateSettings': (patch: Partial<Pick<BackupSettings, 'intervalHours' | 'keep'>>) => BackupOverview
+  'backups:updateSettings': (patch: Partial<Pick<BackupSettings, 'intervalHours' | 'keep' | 'videos'>>) => BackupOverview
   /** Folder picker for the backup folder; `reset` goes back to `<world>/backups`. null if cancelled. */
   'backups:chooseDir': (reset?: boolean) => BackupOverview | null
   'backups:delete': (file: string) => BackupOverview
@@ -236,6 +236,8 @@ export interface IpcContract {
   'maps:delete': (id: string) => void
   /** Phase 24: a map joins or leaves a building, or changes its floor; returns the maps that changed. */
   'maps:floor': (id: string, change: FloorChange) => MapRecord[]
+  /** Phase 25: a video map's still frame (a PNG data URL) and the size the video decoder reports. */
+  'maps:setPoster': (id: string, dataUrl: string, size: { width: number; height: number } | null) => MapRecord
 
   /** The pins shown on a map: the versions in effect on the open campaign's day, or (no campaign) on `at`. */
   'pins:list': (mapId: string, at?: MarkerDate | null) => PinRecord[]
@@ -511,13 +513,29 @@ export type ImportFile =
   /** An image (PNG/JPEG/WebP/GIF, checked by its header): becomes a map or a handout in the review. */
   | { kind: 'image'; fileName: string; format: 'png' | 'jpg' | 'webp' | 'gif'; width: number; height: number; data: Uint8Array }
   /**
+   * Phase 25: a map video (MP4/WebM, checked by its header, up to 1 GB). It isn't read into the window:
+   * the review carries `token` and the import copies the file. `vtt`: a VTT export of the same name
+   * next to it gives the map its grid, walls and lights.
+   */
+  | {
+      kind: 'video'
+      fileName: string
+      token: string
+      format: 'mp4' | 'webm'
+      width: number | null
+      height: number | null
+      duration: number | null
+      size: number
+      vtt: boolean
+    }
+  /**
    * A chosen folder: its markdown notes (read now, so `[[links]]` resolve) and the other files it
    * can import, read one at a time with `import:folderFile(id, path)`. Paths use `/` and are
    * relative to the folder.
    */
   | { kind: 'folder'; id: string; fileName: string; notes: { path: string; text: string }[]; files: FolderFile[]; skipped: FolderSkip[] }
 
-export type FolderFileType = 'pdf' | 'docx' | 'text' | 'json' | 'image'
+export type FolderFileType = 'pdf' | 'docx' | 'text' | 'json' | 'image' | 'video'
 
 /** A file of a chosen folder that the import can read. */
 export interface FolderFile {
@@ -617,6 +635,7 @@ export interface RealmForgeApi {
     update(id: string, patch: MapPatch): Promise<MapRecord>
     delete(id: string): Promise<void>
     floor(id: string, change: FloorChange): Promise<MapRecord[]>
+    setPoster(id: string, dataUrl: string, size: { width: number; height: number } | null): Promise<MapRecord>
   }
   pins: {
     list(mapId: string, at?: MarkerDate | null): Promise<PinRecord[]>

@@ -2,7 +2,7 @@
  * What the Player View window shows. The DM window builds a frame with only player-safe data
  * (visible pins, fog, unhidden combatants) and Main relays it to the player window.
  */
-import type { FogShape, GridType, PinCategory, QuestStatus } from './domain'
+import type { FogShape, GridType, MapMedia, PinCategory, QuestStatus } from './domain'
 
 export interface PlayerGrid {
   gridType: GridType
@@ -65,6 +65,21 @@ export interface PlayerMeasure {
   label: string
 }
 
+/**
+ * Phase 25: how a moving map plays on the players' screens: every window finds the same spot in the
+ * loop from the wall clock (`epoch`, ms), so only a pause changes this.
+ */
+export interface PlayerMapMedia {
+  kind: MapMedia
+  epoch: number
+  /** Ms into the loop where the DM paused it; null while playing. */
+  pausedAt: number | null
+  /** Show the still frame only: the table's *Animate maps* is off, or the video is too large to send. */
+  still: boolean
+  /** Sent as a still because the video is larger than a joined game may fetch. */
+  tooBig?: boolean
+}
+
 export interface PlayerMapScene {
   kind: 'map'
   mapId: string
@@ -87,6 +102,10 @@ export interface PlayerMapScene {
   view: { x: number; y: number; width: number; height: number } | null
   /** Phase 24: the floor's name when the DM shows it ("Cellar"); never the map's other floors. */
   floor?: string | null
+  /** Phase 25: the picture moves (a video in `imagePath`, or an animated GIF); null or missing = a still image. */
+  media?: PlayerMapMedia | null
+  /** A video map's still frame (while it loads, when it can't play, or when it isn't sent). */
+  posterPath?: string | null
 }
 
 export interface PlayerHandoutScene {
