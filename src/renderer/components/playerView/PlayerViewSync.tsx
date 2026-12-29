@@ -17,6 +17,7 @@ import { usePlayerActions } from '../../stores/playerActionsStore'
 import { currentSharedViews, refreshSharedShops, useSharing } from '../../stores/sharingStore'
 import { useShopCounter } from '../../stores/shopStore'
 import { useWorld } from '../../stores/worldStore'
+import { useMediaClocks } from '../../stores/mapMediaStore'
 
 const PUBLISH_DELAY_MS = 80
 
@@ -86,6 +87,7 @@ export function PlayerViewSync() {
         creatures: useCreatures.getState().items,
         hideDeathSaves: rules.deathSaves?.hidden === true,
         rolls: usePlayerActions.getState().rolls,
+        mediaClocks: useMediaClocks.getState().clocks,
         campaign
       }
       const shown = pv.settings.mode === 'map' ? playerMapId(inputs) : null
@@ -142,6 +144,10 @@ export function PlayerViewSync() {
         if (s.state && s.state !== prev.state && (useHosting.getState().status?.shared ?? []).some((r) => r.kind === 'shop' && r.refId === s.state!.shopId)) useSharing.getState().setShopState(s.state)
       }),
       useTrackers.subscribe(schedule),
+      // A map paused or played on with M.
+      useMediaClocks.subscribe((s, prev) => {
+        if (s.clocks !== prev.clocks) schedule()
+      }),
       useQuests.subscribe(schedule),
       useKnowledge.subscribe(schedule),
       useWiki.subscribe(schedule),

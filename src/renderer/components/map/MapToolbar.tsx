@@ -1,4 +1,4 @@
-import { CalendarClock, CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, Layers, MapPinPlus, Maximize, Ruler, Scaling, Target, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
+import { CalendarClock, CloudFog, Footprints, Grid3x3, Hand, Star, Hexagon, Layers, MapPinPlus, Maximize, Pause, Play, Ruler, Scaling, Target, Waypoints, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react'
 import { PIN_CATEGORIES } from '@shared/domain'
 import { PIN_META } from '../../lib/pins'
 import { cn } from '../../lib/utils'
@@ -49,6 +49,7 @@ export const CAMPAIGN_TOOLS: MapTool[] = ['fog', 'party', 'tracker']
 
 export function MapToolbar({
   hasVtt,
+  animation,
   gridOpen,
   onToggleGrid,
   layersOpen,
@@ -59,6 +60,8 @@ export function MapToolbar({
   onZoom
 }: {
   hasVtt: boolean
+  /** Phase 25: a moving map's pause button (null for still pictures). */
+  animation: { paused: boolean; onToggle(): void } | null
   gridOpen: boolean
   onToggleGrid(): void
   layersOpen: boolean
@@ -115,6 +118,15 @@ export function MapToolbar({
       <ToolButton icon={Layers} label="Layers" shortcut="L" active={layersOpen} onClick={onToggleLayers} />
       <ToolButton icon={CalendarClock} label="Map over time" shortcut="H" active={timeOpen} onClick={onToggleTime} />
       {hasVtt && <ToolButton icon={Waypoints} label="Show VTT walls, doors & lights" shortcut="W" active={showWalls} onClick={toggleWalls} />}
+      {animation && (
+        <ToolButton
+          icon={animation.paused ? Play : Pause}
+          label={animation.paused ? 'Play the map’s animation (on every screen)' : 'Pause the map’s animation (on every screen)'}
+          shortcut="M"
+          active={animation.paused}
+          onClick={animation.onToggle}
+        />
+      )}
       <div className="my-0.5 border-t border-border" />
       <ToolButton icon={ZoomIn} label="Zoom in" shortcut="+" onClick={() => onZoom(1.25)} />
       <ToolButton icon={ZoomOut} label="Zoom out" shortcut="−" onClick={() => onZoom(0.8)} />

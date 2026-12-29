@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { harptos, normalizeCalendar, minutesToDate, dateToDay, dateToMinutes, redateCalendar, type CalendarConfig } from '../../shared/calendar'
 import { emptySpellcasting } from '../../shared/spellcasting'
 import { emptySheet } from '../../shared/pcSheet'
-import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type MapPatch, type MapRecord, type MarkerKind, type PinCategory, type PinPatch, type ReactionSourceKind, type ZonePatch } from '../../shared/domain'
+import { rulesEdition, type Combatant, type EntityKind, type EntityRef, type MapMedia, type MapPatch, type MapRecord, type MarkerKind, type PinCategory, type PinPatch, type ReactionSourceKind, type VttData, type ZonePatch } from '../../shared/domain'
 import {
   MAX_BUNDLE_IMAGE_BYTES,
   type BundleApplyResult,
@@ -29,8 +29,11 @@ import { abilityMod, levelFromClasses } from '../../renderer/lib/dnd'
 import { blankCombatant, combatantFromStats, copyNames } from '../../renderer/lib/encounter'
 import type { WorldDb } from '../db/client'
 import * as repo from '../db/repo'
-import { deleteAssetFile, writeAssetBuffer } from './assetStore'
+import { deleteAssetFile, importAssetFile, writeAssetBuffer } from './assetStore'
 import { readImageInfo } from './imageInfo'
+import { readMapVideo } from './mapImporter'
+import { gifFrameCount } from './videoInfo'
+import { videoStage, type VideoStage } from './videoStage'
 
 export type { BundleApplyResult }
 
@@ -41,7 +44,7 @@ const WORLD_PIN_CATEGORIES: PinCategory[] = ['location', 'shop', 'npc']
 type EmbeddedMapImage = { svg: string } | { dataUrl: string }
 
 /** Turns an embedded map image into file bytes. Throws with a user-facing message. */
-export function decodeMapImage(image: EmbeddedMapImage): { data: Buffer; ext: string; width: number; height: number } {
+export function decodeMapImage(image: EmbeddedMapImage): { data: Buffer; ext: string; width: number; height: number; animated: boolean } {
   let data: Buffer
   if ('svg' in image) {
     // Map images are only ever shown through <img>/canvas, where scripts never run; strip them anyway.
@@ -58,8 +61,8 @@ export function decodeMapImage(image: EmbeddedMapImage): { data: Buffer; ext: st
   if (data.length > MAX_BUNDLE_IMAGE_BYTES) throw new Error('the image is larger than 40 MB')
   const info = readImageInfo(data)
   if (!info) throw new Error('the image could not be read')
-  if (info.format === 'gif') throw new Error('GIF map images are not supported in bundles')
-  return { data, ext: info.format, width: info.width, height: info.height }
+  // Phase 25: an animated GIF moves on the map.
+  return { data, ext: info.format, width: info.width, height: info.height, animated: info.format === 'gif' && gifFrameCount(data, 2) > 1 }
 }
 
 /** Decodes a portrait or handout image data URL (PNG/JPEG/WebP/GIF; never SVG). Throws with a user-facing message. */
@@ -222,7 +225,7 @@ function applyMarkerTime<V extends BundlePinVersion | BundleZoneVersion>(
  * transaction: an error part-way leaves the world unchanged (and removes copied images).
  * Names in the bundle resolve to entities created here first, then to existing ones.
  */
-export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle): BundleApplyResult {
+export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | null, bundle: ImportBundle, stage: VideoStage = videoStage): BundleApplyResult {
   const result: BundleApplyResult = {
     counts: { wiki: 0, creatures: 0, portraits: 0, quests: 0, tables: 0, maps: 0, mapUpdates: 0, floors: 0, pins: 0, zones: 0, characters: 0, encounters: 0, events: 0, handouts: 0, reactions: 0, houseRules: 0, overlays: 0, calendar: 0, history: 0 },
     created: [],
@@ -231,17 +234,27 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
 
   // Images first: file writes can't be rolled back by SQLite, so they're tracked and removed on failure.
   const written: string[] = []
-  const images = new Map<BundleMap, { path: string; width: number; height: number }>()
+  const images = new Map<BundleMap, { path: string; width: number; height: number; media: MapMedia | null; vtt: { gridSize: number; data: VttData } | null }>()
   /** Maps whose embedded image failed: skipped, not turned into updates of a world map. */
   const badImages = new Set<BundleMap>()
   for (const m of bundle.maps) {
     // No image (or a file that was never read): the entry updates the world's map of that name.
     if (!m.image || 'file' in m.image) continue
     try {
+      if ('video' in m.image) {
+        // Phase 25: a map video the import read and checked: copied from disk now (checked again first).
+        const staged = stage.get(m.image.video)
+        if (!staged) throw new Error('its video was not found (read the folder or file again)')
+        const video = readMapVideo(staged.file, staged.vtt)
+        const path = importAssetFile(worldDir, staged.file, 'maps')
+        written.push(path)
+        images.set(m, { path, width: video.picture.width, height: video.picture.height, media: 'video', vtt: video.vtt ? { gridSize: video.vtt.gridSize, data: video.vtt.data } : null })
+        continue
+      }
       const img = decodeMapImage(m.image)
       const path = writeAssetBuffer(worldDir, img.data, 'maps', img.ext)
       written.push(path)
-      images.set(m, { path, width: img.width, height: img.height })
+      images.set(m, { path, width: img.width, height: img.height, media: img.animated ? 'gif' : null, vtt: null })
     } catch (err) {
       result.warnings.push(`Map "${m.name}" was skipped: ${err instanceof Error ? err.message : String(err)}.`)
       badImages.add(m)
@@ -544,20 +557,22 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           parentMapId: null,
           layer: m.layer ?? null,
           ...(m.layerZoom ? { layerZoom: m.layerZoom } : {}),
-          kind: 'image',
+          kind: img.vtt ? 'vtt' : 'image',
           imagePath: img.path,
+          media: img.media,
           width: img.width,
           height: img.height,
           gridType: m.grid?.type ?? 'square',
-          gridVisible: m.grid?.visible ?? false,
-          gridSize: m.grid?.size ?? 70,
+          // A video's VTT export gives the grid, unless the bundle sets one.
+          gridVisible: m.grid?.visible ?? !!img.vtt,
+          gridSize: m.grid?.size ?? img.vtt?.gridSize ?? 70,
           gridOffsetX: 0,
           gridOffsetY: 0,
           gridColor: '#ffffff',
           gridOpacity: 0.25,
           distancePerCell: m.grid?.distancePerCell ?? 5,
           distanceUnit: m.grid?.unit ?? 'ft',
-          vtt: null
+          vtt: img.vtt?.data ?? null
         })
         add('map', rec.id, rec.name)
         result.counts.maps++

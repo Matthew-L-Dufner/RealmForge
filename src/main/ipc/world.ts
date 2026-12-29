@@ -127,9 +127,10 @@ export function registerWorldIpc(ctx: MainContext): void {
   handle('backups:overview', () => worlds.backupOverview())
   handle('backups:create', (_e, label) => worlds.backup(typeof label === 'string' ? label : undefined))
   handle('backups:updateSettings', (_e, patch) => {
-    const clean: { intervalHours?: number; keep?: number } = {}
+    const clean: { intervalHours?: number; keep?: number; videos?: boolean } = {}
     if (patch?.intervalHours !== undefined) clean.intervalHours = Number(patch.intervalHours)
     if (patch?.keep !== undefined) clean.keep = Number(patch.keep)
+    if (patch?.videos !== undefined) clean.videos = patch.videos === true
     const overview = worlds.updateBackupSettings(clean)
     tick()
     return overview

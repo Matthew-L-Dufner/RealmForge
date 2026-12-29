@@ -136,7 +136,7 @@ describe('reading portrait and handout files', () => {
     ])
   })
 
-  it('a map looking for a file by name skips GIFs; a portrait skips SVGs', () => {
+  it('a map looking for a still picture by name finds a still before a GIF; a portrait skips SVGs', () => {
     write(dir, 'Vale.gif', fakeGif(800, 500))
     write(dir, 'Vale.svg', SVG)
     write(dir, 'Face.svg', SVG)
@@ -149,7 +149,7 @@ describe('reading portrait and handout files', () => {
     expect(res.bundle.maps[0]!.image && 'svg' in res.bundle.maps[0]!.image).toBe(true)
     const face = res.bundle.creatures[0]!.portrait
     expect(face && 'dataUrl' in face && face.dataUrl.startsWith('data:image/gif')).toBe(true)
-    expect(res.warnings).toEqual([])
+    expect(res.warnings).toEqual(['Map "Vale": 2 files match "Vale.png"; used Vale.svg.'])
   })
 
   it('a bundle file opened for import comes with its portraits and names the files it used', () => {

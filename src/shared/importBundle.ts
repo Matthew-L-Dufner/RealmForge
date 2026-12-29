@@ -206,8 +206,15 @@ export interface BundleZone {
   versions?: BundleZoneVersion[]
 }
 
-/** A bundle map's image. `file` is a path inside the bundle's folder (or the imported folder), with `/`. */
-export type BundleMapImage = { svg: string } | { dataUrl: string } | { file: string }
+/**
+ * A bundle map's image. `file` is a path inside the bundle's folder (or the imported folder), with `/`.
+ * `video` (Phase 25) is a map video RealmForge found and checked when it read the bundle or folder:
+ * the token it gave the file, copied from disk at import (a token made up in a bundle names nothing).
+ */
+export type BundleMapImage = { svg: string } | { dataUrl: string } | { file: string } | { video: string }
+
+/** A staged map video's token (see `BundleMapImage`). */
+export const VIDEO_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Longest image file reference a bundle may give. */
 const MAX_IMAGE_FILE_REF = 400
@@ -1016,13 +1023,16 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
     const dataUrl = textOf(img.dataUrl, m.dataUrl, /^data:/i.test(given) ? given : '')
     const fileRef = textOf(img.file, img.path, img.src, m.imageFile, m.file, given && !given.startsWith('<') && !/^data:/i.test(given) ? given : '')
     let image: BundleMapImage | null = null
-    if (svg.trim().startsWith('<') && /<svg[\s>]/i.test(svg)) image = { svg }
-    else if (/^data:image\/(png|jpeg|webp);base64,/i.test(dataUrl)) image = { dataUrl }
+    const video = typeof img.video === 'string' && VIDEO_TOKEN.test(img.video) ? img.video : ''
+    if (video) image = { video }
+    else if (svg.trim().startsWith('<') && /<svg[\s>]/i.test(svg)) image = { svg }
+    // Phase 25: GIF maps (animated ones move on the map).
+    else if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(dataUrl)) image = { dataUrl }
     else if (fileRef) {
       const file = bundleImageFile(fileRef)
       if (file) image = { file }
       else warnings.push(`Map "${name}": ${fileRefProblem(fileRef)}`)
-    } else if (svg || dataUrl) warnings.push(`Map "${name}": its image must be SVG markup or a PNG, JPEG or WebP data URL.`)
+    } else if (svg || dataUrl) warnings.push(`Map "${name}": its image must be SVG markup or a PNG, JPEG, WebP or GIF data URL.`)
     const g = isObj(m.grid) ? m.grid : null
     bundle.maps.push({
       name,

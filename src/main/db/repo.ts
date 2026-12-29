@@ -92,7 +92,8 @@ import type {
   SessionLogPatch,
   SessionLogRecord,
   SessionPatch,
-  SessionRecord
+  SessionRecord,
+  VttData
 } from '../../shared/domain'
 import { ATTITUDES, emptyCoins, emptyRoleplay, KNOWLEDGE_KINDS, LORE_CONTEXTS, OPERATION_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, rulesEdition, GAME_RULES, TRACKER_MODES } from '../../shared/domain'
 import { dueSteps, normalizeRoutine, stepTracker } from '../../shared/tracker'
@@ -346,9 +347,22 @@ export function deleteCampaign(db: WorldDb, id: string): void {
 
 export type MapInsert = Omit<
   MapRecord,
-  'id' | 'createdAt' | 'updatedAt' | 'sortOrder' | 'worldId' | 'layer' | 'footprint' | 'layerZoom' | 'floor' | 'floorOf' | 'floorName' | 'floorAlign'
+  | 'id'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'sortOrder'
+  | 'worldId'
+  | 'layer'
+  | 'footprint'
+  | 'layerZoom'
+  | 'floor'
+  | 'floorOf'
+  | 'floorName'
+  | 'floorAlign'
+  | 'media'
+  | 'posterPath'
 > &
-  Partial<Pick<MapRecord, 'layer' | 'footprint' | 'layerZoom'>> & {
+  Partial<Pick<MapRecord, 'layer' | 'footprint' | 'layerZoom' | 'media' | 'posterPath'>> & {
     id?: string
   }
 
@@ -379,6 +393,8 @@ export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
     floorOf: null,
     floorName: '',
     floorAlign: null,
+    media: input.media ?? null,
+    posterPath: input.posterPath ?? null,
     sortOrder: count,
     createdAt: now,
     updatedAt: now
@@ -600,6 +616,62 @@ export function changeFloor(db: WorldDb, id: string, change: FloorChange): MapRe
   const building = now ? buildingIdOf(now) : null
   if (building) for (const m of buildingMaps(db, building)) if (!touched.has(m.id)) out.push(m)
   return out
+}
+
+/**
+ * Phase 25: a video map's still frame, made by the DM's window once the video has loaded. The size
+ * the decoder reports replaces the one read from the file, scaling the grid, walls and footprints of
+ * sub-maps with it, so nothing moves on screen.
+ */
+export function setMapPoster(db: WorldDb, id: string, posterPath: string, size?: { width: number; height: number } | null): MapRecord {
+  const map = getMap(db, id)
+  if (!map) throw new Error(`Map ${id} not found`)
+  const patch: Partial<MapRecord> = { posterPath, updatedAt: Date.now() }
+  const w = size ? Math.round(size.width) : 0
+  const h = size ? Math.round(size.height) : 0
+  if (w > 0 && h > 0 && w <= 20000 && h <= 20000 && (w !== map.width || h !== map.height)) {
+    const fx = w / map.width
+    const fy = h / map.height
+    patch.width = w
+    patch.height = h
+    patch.gridSize = map.gridSize * fx
+    patch.gridOffsetX = map.gridOffsetX * fx
+    patch.gridOffsetY = map.gridOffsetY * fy
+    if (map.vtt) patch.vtt = scaleVtt(map.vtt, fx, fy)
+    db.transaction((tx) => {
+      tx.update(maps).set(patch).where(eq(maps.id, id)).run()
+      for (const c of tx.select().from(maps).where(eq(maps.parentMapId, id)).all()) {
+        if (!c.footprint) continue
+        const f = c.footprint
+        tx.update(maps)
+          .set({ footprint: { x: f.x * fx, y: f.y * fy, width: f.width * fx, height: f.height * fy } })
+          .where(eq(maps.id, c.id))
+          .run()
+      }
+      // Pins and zones keep their spot on the picture.
+      for (const p of tx.select({ id: mapPins.id, x: mapPins.x, y: mapPins.y }).from(mapPins).where(eq(mapPins.mapId, id)).all())
+        tx.update(mapPins).set({ x: p.x * fx, y: p.y * fy }).where(eq(mapPins.id, p.id)).run()
+      for (const z of tx.select({ id: mapZones.id, points: mapZones.points }).from(mapZones).where(eq(mapZones.mapId, id)).all())
+        tx.update(mapZones)
+          .set({ points: z.points.map((v, i) => (i % 2 === 0 ? v * fx : v * fy)) })
+          .where(eq(mapZones.id, z.id))
+          .run()
+    })
+  } else db.update(maps).set(patch).where(eq(maps.id, id)).run()
+  return getMap(db, id)!
+}
+
+/** VTT walls, portals and lights scaled with their picture. */
+export function scaleVtt(vtt: VttData, fx: number, fy: number): VttData {
+  const pt = (p: { x: number; y: number }) => ({ x: p.x * fx, y: p.y * fy })
+  const wall = (w: VttData['walls'][number]) => ({ ...w, points: w.points.map((v, i) => (i % 2 === 0 ? v * fx : v * fy)) })
+  return {
+    ...vtt,
+    walls: vtt.walls.map(wall),
+    objectWalls: vtt.objectWalls.map(wall),
+    portals: vtt.portals.map((p) => ({ ...p, position: pt(p.position), bounds: [pt(p.bounds[0]), pt(p.bounds[1])] })),
+    lights: vtt.lights.map((l) => ({ ...l, position: pt(l.position), range: l.range * fx }))
+  }
 }
 
 /** Deletes a map; pins/zones cascade. Child sub-maps are re-parented to this map's parent; a building's main floor hands over the building. */

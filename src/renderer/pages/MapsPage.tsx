@@ -72,8 +72,9 @@ export function MapsPage() {
                 </div>
                 <h2 className="font-display text-xl font-semibold">Import your first map</h2>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  Static images (PNG, JPG, WebP, SVG) or interactive Universal VTT files (.dd2vtt / .uvtt) with walls,
-                  doors and lights. You can also drag files anywhere onto this page.
+                  Static images (PNG, JPG, WebP, SVG), animated maps (MP4 or WebM videos, animated GIFs) or interactive
+                  Universal VTT files (.dd2vtt / .uvtt) with walls, doors and lights. A VTT file named like a video gives
+                  that video its grid and walls. You can also drag files anywhere onto this page.
                 </p>
                 <Button className="mt-6" onClick={() => void importDialog(null)}>
                   <ImagePlus /> Import map…

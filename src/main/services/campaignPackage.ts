@@ -62,7 +62,10 @@ import {
 } from '../db/schema'
 import * as timeline from '../db/timeline'
 import { ASSET_FOLDERS, resolveAssetPath } from './assetStore'
-import { listZipEntries, readZipEntry, writeZip, type ZipInput } from './zip'
+import { fitsInZip, tooLargeForZip, writeZip, ZipFile, type ZipInput } from './zip'
+
+/** The largest JSON entry read from a campaign file (the snapshot, a save or a checkpoint). */
+const MAX_JSON_BYTES = 1024 * 1024 * 1024
 
 export const CAMPAIGN_FILE_EXTENSION = '.rfcampaign'
 export const CAMPAIGN_FORMAT = 'realmforge-campaign'
@@ -124,8 +127,11 @@ export interface CampaignPackage {
   world: WorldContent
   saves: { id: string; name: string; kind: CampaignSaveInfo['kind']; gameTime: number | null; createdAt: number; snapshot: CampaignSnapshot }[]
   checkpoints: { gameTime: number; snapshot: CampaignSnapshot }[]
-  /** Bytes of an asset by its world-relative path, or null when it's missing. */
-  asset(rel: string): Buffer | null
+  /**
+   * Writes an asset (by its world-relative path) to `dest`; false when it's missing. Files are copied
+   * from disk or out of the archive in parts, so map videos never sit in memory whole.
+   */
+  copyAsset(rel: string, dest: string): boolean
 }
 
 export interface BuildOptions {
@@ -321,7 +327,11 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
   if (!opts.noWorld && !opts.wholeWorld) worldContent.overlays = usedOverlays(db, allSnapshots, worldContent.creatures)
 
   const assets = new Set<string>()
-  for (const m of worldContent.maps) assets.add(m.imagePath)
+  for (const m of worldContent.maps) {
+    assets.add(m.imagePath)
+    // Phase 25: a video map's still frame.
+    if (m.posterPath) assets.add(m.posterPath)
+  }
   for (const c of worldContent.creatures) if (c.portraitPath) assets.add(c.portraitPath)
   for (const h of [...worldContent.handouts, ...content.handouts]) if (h.imagePath) assets.add(h.imagePath)
   for (const s of allSnapshots) for (const c of s.characters) if (c.portraitPath) assets.add(c.portraitPath)
@@ -354,9 +364,11 @@ export function buildCampaignPackage(db: WorldDb, worldDir: string, campaignId: 
     world: worldContent,
     saves: saves.map((s) => ({ id: s.id, name: s.name, kind: s.kind, gameTime: s.gameTime, createdAt: s.createdAt, snapshot: s.snapshot })),
     checkpoints,
-    asset: (rel) => {
+    copyAsset: (rel, dest) => {
       const abs = resolveAssetPath(worldDir, rel)
-      return abs && fs.existsSync(abs) ? fs.readFileSync(abs) : null
+      if (!abs || !fs.existsSync(abs)) return false
+      fs.copyFileSync(abs, dest)
+      return true
     }
   }
 }
@@ -376,9 +388,24 @@ export function writeCampaignFile(pkg: CampaignPackage, dest: string, worldDir: 
     ...pkg.saves.map((s) => ({ name: `saves/${s.id}.json`, data: json(s.snapshot) })),
     ...pkg.checkpoints.map((c) => ({ name: `checkpoints/${c.gameTime}.json`, data: json(c.snapshot) }))
   ]
+  const sizes: { rel: string; bytes: number }[] = []
   for (const rel of pkg.manifest.assets) {
     const abs = resolveAssetPath(worldDir, rel)
-    if (abs && fs.existsSync(abs)) entries.push({ name: `files/${rel}`, file: abs, store: true })
+    if (abs && fs.existsSync(abs)) {
+      entries.push({ name: `files/${rel}`, file: abs, store: true })
+      sizes.push({ rel, bytes: fs.statSync(abs).size })
+    }
+  }
+  // Phase 25: map videos can make a campaign file too large: say which maps before writing.
+  const jsonBytes = entries.reduce((n, e) => n + ('data' in e && e.data ? e.data.length : 0), 0)
+  if (!fitsInZip([{ name: 'campaign.json', bytes: jsonBytes }, ...sizes.map((s) => ({ name: `files/${s.rel}`, bytes: s.bytes }))])) {
+    const names = new Map<string, string>()
+    for (const m of pkg.world.maps) {
+      names.set(m.imagePath, m.name)
+      if (m.posterPath) names.set(m.posterPath, `${m.name} (still frame)`)
+    }
+    const maps = sizes.filter((s) => names.has(s.rel)).map((s) => ({ label: names.get(s.rel)!, bytes: s.bytes }))
+    throw new Error(tooLargeForZip('campaign file', maps, 'Make those videos smaller (a shorter loop or a lower resolution), or export without the whole world.'))
   }
   const tmp = `${dest}.part`
   writeZip(tmp, entries)
@@ -387,10 +414,19 @@ export function writeCampaignFile(pkg: CampaignPackage, dest: string, worldDir: 
 
 /** Reads a `.rfcampaign` file. Throws when it isn't one. */
 export function readCampaignFile(file: string): CampaignPackage {
-  const zip = fs.readFileSync(file)
   const what = 'RealmForge campaign file'
+  // Read from disk: only the directory and the JSON entries are loaded, never the map videos.
+  const zip = ZipFile.open(file, what)
+  try {
+    return readCampaignZip(zip, file, what)
+  } finally {
+    zip.close()
+  }
+}
+
+function readCampaignZip(zip: ZipFile, file: string, what: string): CampaignPackage {
   const read = (name: string) => {
-    const buf = readZipEntry(zip, name, what)
+    const buf = zip.read(name, MAX_JSON_BYTES)
     if (!buf) throw new Error(`Not a valid ${what} (${name} is missing).`)
     return JSON.parse(buf.toString('utf8')) as unknown
   }
@@ -404,7 +440,7 @@ export function readCampaignFile(file: string): CampaignPackage {
   if (!Array.isArray(world.houseRules)) world.houseRules = []
   if (!Array.isArray(world.overlays)) world.overlays = []
   if (!Array.isArray(world.history)) world.history = []
-  const names = new Set(listZipEntries(zip, what))
+  const names = new Set(zip.names())
   const saves = (Array.isArray(manifest.saves) ? manifest.saves : [])
     .filter((s) => names.has(`saves/${s.id}.json`))
     .map((s) => ({ ...s, snapshot: timeline.fillSnapshot(read(`saves/${s.id}.json`) as Partial<CampaignSnapshot>) }))
@@ -427,7 +463,15 @@ export function readCampaignFile(file: string): CampaignPackage {
     world,
     saves,
     checkpoints,
-    asset: (rel) => (isAssetPath(rel) ? readZipEntry(zip, `files/${rel}`, what) : null)
+    copyAsset: (rel, dest) => {
+      if (!isAssetPath(rel)) return false
+      const z = ZipFile.open(file, what)
+      try {
+        return z.extractTo(`files/${rel}`, dest)
+      } finally {
+        z.close()
+      }
+    }
   }
 }
 
@@ -495,10 +539,8 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
     const abs = resolveAssetPath(worldDir, to)
     if (!abs || !isAssetPath(to)) return
     if (fs.existsSync(abs)) return
-    const data = pkg.asset(from)
-    if (!data) return
     fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.writeFileSync(abs, data)
+    if (!pkg.copyAsset(from, abs)) return
     written.push(abs)
   }
   try {
@@ -510,6 +552,7 @@ export function importCampaignPackage(db: WorldDb, worldDir: string, pkg: Campai
     }
     const worldAssets = [
       ...pkg.world.maps.map((m) => m.imagePath),
+      ...pkg.world.maps.map((m) => m.posterPath),
       ...pkg.world.creatures.map((c) => c.portraitPath),
       ...pkg.world.handouts.map((h) => h.imagePath)
     ]

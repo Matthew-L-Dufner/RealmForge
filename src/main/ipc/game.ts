@@ -15,6 +15,8 @@ import {
   normalizeControls,
   parseInvite,
   readPlayerAction,
+  sharedWithStills,
+  withRemoteStills,
   type GameInvite,
   type HostAddressOption,
   type HostStatus,
@@ -107,7 +109,10 @@ export class GameService {
   }
 
   status(): HostStatus {
-    if (this.host) return this.host.status()
+    if (this.host) {
+      const s = this.frame.scene
+      return { ...this.host.status(), stillMaps: s.kind === 'map' && s.media?.tooBig ? [s.name] : [] }
+    }
     const ctx = this.campaign()
     const data = ctx ? this.hostData.get(ctx.worldId, ctx.campaignId) : null
     return {
@@ -235,12 +240,17 @@ export class GameService {
   /** The renderer's latest player frame, the connected characters' own sheets and the shared items as players see them. */
   publish(frame: unknown, sheets: unknown, shared: unknown): void {
     if (!this.host || !isPlayerFrame(frame)) return
-    this.frame = frame
+    // Phase 25: a map video too large to send reaches players as its still frame.
+    const before = this.frame.scene
+    this.frame = withRemoteStills(frame, (rel) => this.assetSize(rel))
+    const after = this.frame.scene
+    const tooBig = (s: PlayerFrame['scene']) => (s.kind === 'map' && s.media?.tooBig ? s.name : null)
+    if (tooBig(before) !== tooBig(after)) this.sendHostStatus()
     if (Array.isArray(sheets)) {
       const connected = new Set(this.host.connectedCharacters())
       this.sheets = new Map(sheets.filter(isPlayerSheetLike).filter((s) => connected.has(s.id)).map((s) => [s.id, s]))
     }
-    if (Array.isArray(shared)) this.sharedViews = shared.filter(isSharedView).slice(0, MAX_SHARED)
+    if (Array.isArray(shared)) this.sharedViews = sharedWithStills(shared.filter(isSharedView).slice(0, MAX_SHARED), (rel) => this.assetSize(rel))
     this.host.publish()
   }
 
@@ -249,6 +259,27 @@ export class GameService {
     const action = readPlayerAction(raw)
     if (!action) throw new Error('That action isn’t possible.')
     return this.client?.act(action) ?? null
+  }
+
+  /** A world file's size (sizes are kept: a map video doesn't change while it's shown). */
+  private assetSizes = new Map<string, number | null>()
+  private assetSize(rel: string): number | null {
+    const dir = this.d.worlds.dir
+    if (!dir) return null
+    const key = `${dir}\0${rel}`
+    if (!this.assetSizes.has(key)) {
+      if (this.assetSizes.size > 200) this.assetSizes.clear()
+      const abs = resolveAssetPath(dir, rel)
+      let size: number | null = null
+      try {
+        const st = abs ? fs.lstatSync(abs) : null
+        size = st?.isFile() ? st.size : null
+      } catch {
+        size = null
+      }
+      this.assetSizes.set(key, size)
+    }
+    return this.assetSizes.get(key) ?? null
   }
 
   private async readWorldAsset(rel: string): Promise<Buffer | null> {

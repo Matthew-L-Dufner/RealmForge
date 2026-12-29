@@ -10,8 +10,8 @@ export function useHtmlImage(src: string | null): [HTMLImageElement | null, Imag
   })
 
   useEffect(() => {
-    if (!src) return
     setState({ img: null, status: 'loading' })
+    if (!src) return
     const img = new Image()
     img.decoding = 'async'
     img.onload = () => setState({ img, status: 'loaded' })

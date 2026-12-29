@@ -32,7 +32,7 @@ export function normalizeBackupSettings(raw: unknown): BackupSettings {
   const interval = (BACKUP_INTERVALS as readonly number[]).includes(r.intervalHours as number) ? (r.intervalHours as number) : DEFAULT_BACKUP_SETTINGS.intervalHours
   const keep = Number.isInteger(r.keep) && (r.keep as number) >= 1 && (r.keep as number) <= 100 ? (r.keep as number) : DEFAULT_BACKUP_SETTINGS.keep
   const dir = typeof r.dir === 'string' && path.isAbsolute(r.dir) ? r.dir : null
-  return { intervalHours: interval, keep, dir }
+  return { intervalHours: interval, keep, dir, videos: r.videos !== false }
 }
 
 /** `2026-12-15 20-31-05` in local time (sortable, safe in file names). */
@@ -89,6 +89,7 @@ export class BackupManager {
     if (patch.dir !== undefined && patch.dir !== null && (typeof patch.dir !== 'string' || !path.isAbsolute(patch.dir))) {
       throw new Error('Invalid backup folder.')
     }
+    if (patch.videos !== undefined && typeof patch.videos !== 'boolean') throw new Error('Invalid backup setting.')
     const all = this.readAll()
     const next = normalizeBackupSettings({ ...this.settings(worldId), ...patch })
     all[worldId] = next
@@ -133,7 +134,8 @@ export class BackupManager {
           campaigns: m.campaigns.map((c) => c.name),
           fileCount: m.files.length,
           appVersion: m.appVersion,
-          fingerprint: m.fingerprint
+          fingerprint: m.fingerprint,
+          stillsOnly: m.leftOut.length > 0
         }
       } else if (legacyAllowed) {
         const facts = inspectLegacyBackup(file)
@@ -267,6 +269,8 @@ export class BackupManager {
       label: opts.label?.trim().slice(0, 200) ?? '',
       appVersion: this.appVersion,
       skipIfFingerprint: previous,
+      // Phase 25: automatic backups may keep map videos' still frames only.
+      stillsOnly: kind === 'auto' && !settings.videos,
       now
     })
     const status = this.status.get(this.statusKey(world)) ?? { checkedAt: null, lastError: null }

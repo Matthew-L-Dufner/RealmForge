@@ -24,13 +24,54 @@ const CRC_TABLE = (() => {
 })()
 
 /** Node 22.2+ has a native CRC-32 (much faster on large images); the table is the fallback. */
-const nativeCrc = (zlib as unknown as { crc32?: (data: Buffer) => number }).crc32
+const nativeCrc = (zlib as unknown as { crc32?: (data: Buffer, value?: number) => number }).crc32
 
-export function crc32(buf: Buffer): number {
-  if (nativeCrc) return nativeCrc(buf) >>> 0
-  let c = 0xffffffff
+/** CRC-32 of `buf`, continuing from `value` (the CRC of the bytes before it) when given. */
+export function crc32(buf: Buffer, value = 0): number {
+  if (nativeCrc) return nativeCrc(buf, value) >>> 0
+  let c = (value ^ 0xffffffff) >>> 0
   for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]!) & 0xff]! ^ (c >>> 8)
   return (c ^ 0xffffffff) >>> 0
+}
+
+/** Files are copied into and out of archives in parts this big, so a map video never sits in memory whole. */
+const CHUNK_BYTES = 4 * 1024 * 1024
+
+/** CRC-32 and size of a file, read in parts. */
+function fileCrc(file: string): { crc: number; size: number } {
+  const fd = fs.openSync(file, 'r')
+  const buf = Buffer.alloc(CHUNK_BYTES)
+  let crc = 0
+  let size = 0
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, CHUNK_BYTES, size)
+      if (n <= 0) break
+      crc = crc32(buf.subarray(0, n), crc)
+      size += n
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return { crc, size }
+}
+
+async function fileCrcAsync(file: string): Promise<{ crc: number; size: number }> {
+  const fh = await fs.promises.open(file, 'r')
+  const buf = Buffer.alloc(CHUNK_BYTES)
+  let crc = 0
+  let size = 0
+  try {
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, CHUNK_BYTES, size)
+      if (bytesRead <= 0) break
+      crc = crc32(buf.subarray(0, bytesRead), crc)
+      size += bytesRead
+    }
+  } finally {
+    await fh.close()
+  }
+  return { crc, size }
 }
 
 export interface ZipInput {
@@ -92,6 +133,28 @@ function endRecord(count: number, cdSize: number, cdStart: number): Buffer {
   return end
 }
 
+/**
+ * Phase 25: checks before writing that files of these sizes fit in one archive (no ZIP64), with room
+ * for each entry's headers. Returns false when they don't, so the caller can say which files are large.
+ */
+export function fitsInZip(entries: readonly { name: string; bytes: number }[]): boolean {
+  let total = 22
+  for (const e of entries) total += e.bytes + 30 + 46 + 2 * Buffer.byteLength(e.name) + 16
+  return total <= MAX_ZIP_BYTES
+}
+
+/** Bytes as people read them (`1.2 GB`, `850 MB`). */
+export function sizeText(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
+}
+
+/** The error for an archive that would pass 4 GB, naming its largest maps (by name) and what to do. */
+export function tooLargeForZip(what: string, files: readonly { label: string; bytes: number }[], hint: string): string {
+  const big = [...files].sort((a, b) => b.bytes - a.bytes).slice(0, 3)
+  const named = big.length ? ` The largest maps are ${big.map((f) => `${f.label} (${sizeText(f.bytes)})`).join(', ')}.` : ''
+  return `The ${what} would be larger than 4 GB, the most a file of this kind can hold.${named} ${hint}`
+}
+
 function checkSize(offset: number, body: number, name: Buffer, what: string): void {
   if (offset + body + 30 + name.length > MAX_ZIP_BYTES) throw new Error(`The ${what} would be larger than 4 GB.`)
 }
@@ -108,6 +171,30 @@ export function writeZip(dest: string, entries: ZipInput[], what = 'campaign fil
   }
   try {
     for (const e of entries) {
+      if (e.store && e.file && !e.data) {
+        // A stored file (images, map videos) is copied in parts: its CRC first, then its bytes.
+        const { crc, size } = fileCrc(e.file)
+        const h: EntryHeader = { name: Buffer.from(e.name, 'utf8'), method: 0, crc, compSize: size, size }
+        checkSize(offset, size, h.name, what)
+        const at = offset
+        write(localHeader(h))
+        write(h.name)
+        const src = fs.openSync(e.file, 'r')
+        const buf = Buffer.alloc(Math.min(CHUNK_BYTES, Math.max(1, size)))
+        try {
+          let done = 0
+          while (done < size) {
+            const n = fs.readSync(src, buf, 0, Math.min(buf.length, size - done), done)
+            if (n <= 0) throw new Error(`${e.file} changed while it was being saved.`)
+            write(buf.subarray(0, n))
+            done += n
+          }
+        } finally {
+          fs.closeSync(src)
+        }
+        central.push(centralHeader(h, at), h.name)
+        continue
+      }
       const raw = e.data ?? fs.readFileSync(e.file!)
       const method = e.store ? 0 : 8
       const body = method === 8 ? zlib.deflateRawSync(raw) : raw
@@ -143,6 +230,29 @@ export async function writeZipAsync(dest: string, entries: ZipInput[], what = 'w
   }
   try {
     for (const e of entries) {
+      if (e.store && e.file && !e.data) {
+        const { crc, size } = await fileCrcAsync(e.file)
+        const h: EntryHeader = { name: Buffer.from(e.name, 'utf8'), method: 0, crc, compSize: size, size }
+        checkSize(offset, size, h.name, what)
+        const at = offset
+        await write(localHeader(h))
+        await write(h.name)
+        const src = await fs.promises.open(e.file, 'r')
+        const buf = Buffer.alloc(Math.min(CHUNK_BYTES, Math.max(1, size)))
+        try {
+          let done = 0
+          while (done < size) {
+            const { bytesRead } = await src.read(buf, 0, Math.min(buf.length, size - done), done)
+            if (bytesRead <= 0) throw new Error(`${e.file} changed while it was being saved.`)
+            await write(Buffer.from(buf.subarray(0, bytesRead)))
+            done += bytesRead
+          }
+        } finally {
+          await src.close()
+        }
+        central.push(centralHeader(h, at), h.name)
+        continue
+      }
       const raw = e.data ?? (await fs.promises.readFile(e.file!))
       const method = e.store ? 0 : 8
       const body = method === 8 ? await deflateRaw(raw) : raw
@@ -297,6 +407,49 @@ export class ZipFile {
       got += n
     }
     return decode(e, data, this.what, maxBytes)
+  }
+
+  /**
+   * Writes one entry to `dest`, checked against its CRC-32 (a damaged entry leaves no file). Stored
+   * entries (images, map videos) are copied in parts; compressed ones are read whole. Returns false
+   * when the entry isn't there.
+   */
+  extractTo(name: string, dest: string, maxBytes = MAX_ENTRY_BYTES): boolean {
+    if (this.fd === null) throw new Error('The ZIP file is closed.')
+    const e = this.entries.find((x) => x.name === name)
+    if (!e) return false
+    if (e.size > maxBytes) throw new Error(`${name} is too large.`)
+    if (e.method !== 0) {
+      fs.writeFileSync(dest, this.read(name, maxBytes)!)
+      return true
+    }
+    const header = Buffer.alloc(30)
+    if (e.local + 30 > this.size || fs.readSync(this.fd, header, 0, 30, e.local) !== 30 || header.readUInt32LE(0) !== 0x04034b50) {
+      throw new Error(`Corrupt ${this.what} (bad ZIP entry).`)
+    }
+    const start = e.local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
+    if (start + e.compSize > this.size || e.compSize !== e.size) throw new Error(`Corrupt ${this.what} (truncated ZIP entry).`)
+    const out = fs.openSync(dest, 'w')
+    const buf = Buffer.alloc(Math.min(CHUNK_BYTES, Math.max(1, e.size)))
+    let crc = 0
+    let ok = false
+    try {
+      let done = 0
+      while (done < e.size) {
+        const n = fs.readSync(this.fd, buf, 0, Math.min(buf.length, e.size - done), start + done)
+        if (n <= 0) throw new Error(`Corrupt ${this.what} (truncated ZIP entry).`)
+        const part = buf.subarray(0, n)
+        crc = crc32(part, crc)
+        fs.writeSync(out, part)
+        done += n
+      }
+      if (crc !== e.crc) throw new Error(`The ${this.what} is damaged (${e.name} failed its checksum).`)
+      ok = true
+    } finally {
+      fs.closeSync(out)
+      if (!ok) fs.rmSync(dest, { force: true })
+    }
+    return true
   }
 
   close(): void {

@@ -122,9 +122,11 @@ export interface BackupSettings {
   keep: number
   /** Absolute folder for backups; null = `<world>/backups`. */
   dir: string | null
+  /** Phase 25: automatic backups carry map videos (off = their still frames only; manual backups and exports always do). */
+  videos: boolean
 }
 
-export const DEFAULT_BACKUP_SETTINGS: BackupSettings = { intervalHours: 24, keep: 10, dir: null }
+export const DEFAULT_BACKUP_SETTINGS: BackupSettings = { intervalHours: 24, keep: 10, dir: null, videos: true }
 
 export interface BackupInfo {
   /** Absolute path of the backup file. */
@@ -139,6 +141,8 @@ export interface BackupInfo {
   /** Map, token and handout files inside (0 for legacy database-only backups). */
   fileCount: number
   appVersion: string | null
+  /** Phase 25: map videos were left out (an automatic backup with *Map videos in automatic backups* off). */
+  stillsOnly?: boolean
 }
 
 export interface BackupOverview {
@@ -199,6 +203,9 @@ export interface MapFootprint {
   height: number
 }
 
+/** A map whose picture moves (Phase 25). */
+export type MapMedia = 'video' | 'gif'
+
 export interface MapRecord {
   id: string
   worldId: string
@@ -217,6 +224,10 @@ export interface MapRecord {
   floorName: string
   /** Where this floor's image sits in the main floor's pixels; null = the same pixels. */
   floorAlign: FloorAlign | null
+  /** Phase 25: the picture moves: a looping video (`imagePath` is an MP4 or WebM) or an animated GIF; null = a still image. */
+  media: MapMedia | null
+  /** A video map's still frame (PNG), for places that show a still; null until one is made. */
+  posterPath: string | null
   name: string
   kind: 'image' | 'vtt'
   /** Path relative to the campaign folder, always using forward slashes (e.g. `maps/abc.png`). */

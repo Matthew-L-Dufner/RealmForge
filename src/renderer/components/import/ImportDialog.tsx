@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Gavel,
   Gem,
+  Film,
   Hourglass,
   Landmark,
   Layers,
@@ -163,7 +164,7 @@ function PickStage() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            .pdf · .docx · .txt · .md · images · {BUNDLE_EXTENSION} · 5etools / Foundry / Improved Initiative monster .json · Obsidian vaults
+            .pdf · .docx · .txt · .md · images · map videos (.mp4 / .webm) · {BUNDLE_EXTENSION} · 5etools / Foundry / Improved Initiative monster .json · Obsidian vaults
           </p>
           <p className="max-w-xl text-xs text-muted-foreground">
             A folder imports everything it can read in one review, including folders that Google Drive or OneDrive sync to this PC. Files are only read, never changed or
@@ -505,7 +506,7 @@ function Detail({ it }: { it: ReviewItem }) {
   const mapPreview = useMemo(() => {
     if (!map) return pictureUrl(handout?.image)
     // An update keeps the world map's image: the bundle's is not shown.
-    if (!map.image || 'file' in map.image || it.updates) return null
+    if (!map.image || 'file' in map.image || 'video' in map.image || it.updates) return null
     return 'svg' in map.image ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(map.image.svg)}` : map.image.dataUrl
   }, [map, handout, it.updates])
   const imageOnly = !!mapPreview && (it.kind === 'map' || it.kind === 'handout')
@@ -572,6 +573,14 @@ function Detail({ it }: { it: ReviewItem }) {
         </p>
       )}
 
+      {map?.image && 'video' in map.image && !it.updates && (
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-3 text-sm" data-testid="import-video">
+          <Film className="size-8 shrink-0 text-primary" />
+          <p className="text-muted-foreground">
+            A moving map: its still frame is made after the import, and it plays muted on a loop on your map and the Player View.
+          </p>
+        </div>
+      )}
       {map && !mapPreview && (
         <p className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-muted-foreground" data-testid="import-map-summary">
           {reviewSummary(it)}

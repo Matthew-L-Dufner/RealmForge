@@ -1,5 +1,6 @@
 import { Check, Circle as CircleIcon, Crosshair, MonitorPlay, Pause, Shield, Skull, Sparkles, Swords, UserRound, WifiOff, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type Konva from 'konva'
 import { Circle, Group, Image as KImage, Layer, Stage, Text } from 'react-konva'
 import { remoteAssetUrl } from '@preload/types'
 import type { JoinStatus, PlayerControlsView, PlayerSheet, SharedView } from '@shared/gameProtocol'
@@ -20,7 +21,7 @@ import { FogLayer } from '../renderer/components/map/FogLayer'
 import { GridOverlay } from '../renderer/components/map/GridLayer'
 import { PartyToken } from '../renderer/components/map/PartyToken'
 import { TrackerToken } from '../renderer/components/map/TrackerLayer'
-import { useHtmlImage } from '../renderer/components/map/useHtmlImage'
+import { useDocumentVisible, useMapPicture } from '../renderer/components/map/useMapPicture'
 import { PIN_META } from '../renderer/lib/pins'
 import { QUEST_META } from '../renderer/lib/quests'
 import { cn } from '../renderer/lib/utils'
@@ -193,8 +194,20 @@ const MAX_SCALE = 8
 function MapScene({ scene, controls, own }: { scene: PlayerMapScene; controls?: MapControls; own?: OwnToken }) {
   const ref = useRef<HTMLDivElement>(null)
   const size = useSize(ref)
-  const assetUrl = useAssetUrl()
-  const [image, status] = useHtmlImage(assetUrl(scene.imagePath))
+  // Phase 25: a moving map plays in step with the DM's clock; only its own layer redraws per frame.
+  const mediaLayer = useRef<Konva.Layer>(null)
+  const windowShown = useDocumentVisible()
+  const picture = useMapPicture(
+    { imagePath: scene.imagePath, media: scene.media?.kind ?? null, posterPath: scene.posterPath ?? null },
+    {
+      play: windowShown,
+      clock: { epoch: scene.media?.epoch ?? 0, pausedAt: scene.media?.pausedAt ?? null },
+      still: !!scene.media?.still,
+      onFrame: () => mediaLayer.current?.batchDraw()
+    }
+  )
+  const image = picture.image
+  const status = picture.status
   const [local, setLocal] = useState<StageView | null>(null)
   const drag = useRef<{ x: number; y: number; view: StageView } | null>(null)
   const [ghost, setGhost] = useState<{ x: number; y: number; size: number; moved: boolean } | null>(null)
@@ -287,8 +300,10 @@ function MapScene({ scene, controls, own }: { scene: PlayerMapScene; controls?: 
       )}
       {view && (
         <Stage width={size.width} height={size.height} scaleX={view.scale} scaleY={view.scale} x={view.x} y={view.y} listening={false}>
-          <Layer listening={false}>
+          <Layer ref={mediaLayer} listening={false}>
             {image && <KImage image={image} width={scene.width} height={scene.height} />}
+          </Layer>
+          <Layer listening={false}>
             <GridOverlay map={{ ...scene.grid, width: scene.width, height: scene.height }} scale={view.scale} />
           </Layer>
           <Layer listening={false}>

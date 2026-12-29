@@ -7,6 +7,7 @@ import { connection } from './db/client'
 import { registerIpc } from './ipc'
 import { GameService } from './ipc/game'
 import { setIpcChannelGuard, setIpcSenderGuard } from './ipc/handle'
+import { byteRange, MEDIA_CORS, videoFileResponse, videoTypeOf } from './services/assetRange'
 import { resolveAssetPath } from './services/assetStore'
 import { createUrlGuard } from './services/urlGuard'
 import { WorldManager } from './services/worldManager'
@@ -211,19 +212,8 @@ const REMOTE_TYPES: Record<string, string> = {
   gif: 'image/gif',
   svg: 'image/svg+xml',
   mp4: 'video/mp4',
+  m4v: 'video/mp4',
   webm: 'video/webm'
-}
-
-/** A `Range: bytes=a-b` request for part of a clip (the video player seeks with these). */
-function byteRange(header: string | null, size: number): { start: number; end: number } | null {
-  const m = header && /^bytes=(\d*)-(\d*)$/.exec(header.trim())
-  if (!m || (!m[1] && !m[2])) return null
-  let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
-  let end = m[1] && m[2] ? Number(m[2]) : size - 1
-  end = Math.min(end, size - 1)
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return null
-  start = Math.max(0, start)
-  return { start, end }
 }
 
 /** Serves a joined game's files from memory (fetched from the DM's PC only when frames show them). */
@@ -240,7 +230,14 @@ function registerRemoteProtocol(): void {
     const type = REMOTE_TYPES[rel.slice(rel.lastIndexOf('.') + 1).toLowerCase()]
     const data = type ? await game.joinAsset(rel) : null
     if (!data) return new Response('Not found', { status: 404 })
-    const headers = { 'Content-Type': type!, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' }
+    const media = type!.startsWith('video/') || type === 'image/gif'
+    const headers = {
+      'Content-Type': type!,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      'Accept-Ranges': 'bytes',
+      ...(media ? MEDIA_CORS : {})
+    }
     const range = type!.startsWith('video/') ? byteRange(request.headers.get('range'), data.length) : null
     if (range) {
       return new Response(new Uint8Array(data.subarray(range.start, range.end + 1)), {
@@ -266,7 +263,17 @@ function registerAssetProtocol(): void {
     const abs = resolveAssetPath(dir, url.pathname.replace(/^\/+/, ''))
     if (!abs) return new Response('Forbidden', { status: 403 })
     try {
-      return await net.fetch(pathToFileURL(abs).toString())
+      // Phase 25: map videos (and handout clips) are streamed in the parts the player asks for.
+      const video = videoTypeOf(abs)
+      if (video) return videoFileResponse(abs, video, request.headers.get('range'))
+      const res = await net.fetch(pathToFileURL(abs).toString())
+      // An animated GIF map's frames are decoded from its bytes, fetched by the page.
+      if (/\.gif$/i.test(abs) && res.ok) {
+        const headers = new Headers(res.headers)
+        headers.set('Access-Control-Allow-Origin', MEDIA_CORS['Access-Control-Allow-Origin'])
+        return new Response(res.body, { status: res.status, headers })
+      }
+      return res
     } catch {
       return new Response('Not found', { status: 404 })
     }

@@ -7,7 +7,7 @@ import { fillCharacterSpells } from '../lib/compendium'
 import { analyzeDocument, chunkDocument, fillEncounterStats, withShortNames, type KnownCreature } from '../lib/docAnalyzer'
 import { fromReview, mapRowState, pictureUrl, portraitRowState, toReview, type ExistingNames, type ReviewItem } from '../lib/importReview'
 import { claudeHint, contentChoice, nextChoices, withChoices } from '../lib/contentChoice'
-import { combineParts, withFloorGuesses, findFolderImage, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, type FolderImage, type FolderPart } from '../lib/folderImport'
+import { combineParts, withFloorGuesses, findFolderImage, embeddedFiles, folderBlocks, imageReview, isEmbedded, noteFileFor, skippedWarnings, videoReview, type FolderImage, type FolderPart } from '../lib/folderImport'
 import { extractPdf } from '../components/import/pdfExtract'
 import { loadCodex, useCreatures, useEncounters, useHistory, useHouseRules, useParty, useQuests, useTables, useWiki } from './codexStores'
 import { useMaps } from './mapStore'
@@ -238,6 +238,9 @@ export const useImport = create<ImportState>((set, get) => {
           const items = imageReview(img, existing)
           const shown = isEmbedded(entry.path, embedded)
           parts.push({ file: entry.path, image: true, items: shown ? items.map((it) => ({ ...it, include: false, reason: 'Shown in a note: tick it to import the image on its own too.' })) : items })
+        } else if (f.kind === 'video') {
+          // Phase 25: a map video: Main checked it and copies it at import.
+          parts.push({ file: entry.path, image: true, items: videoReview({ ...f, path: entry.path }, existing) })
         } else if (f.kind === 'pdf' || f.kind === 'document') {
           let blocks: DocBlock[]
           if (f.kind === 'pdf') {
@@ -285,6 +288,11 @@ export const useImport = create<ImportState>((set, get) => {
     set({ ...INITIAL, stage: 'reading', fileName: file.fileName, progress: 'Reading…' })
     try {
       if (file.kind === 'folder') return await loadFolder(file, token)
+      if (file.kind === 'video') {
+        const items = videoReview({ ...file, path: file.fileName }, existingNames())
+        set({ stage: 'review', items, selected: items[0]?.uid ?? null, source: 'bundle' })
+        return
+      }
       if (file.kind === 'image') {
         const dataUrl = await toDataUrl(file.data, file.format)
         const items = imageReview({ path: file.fileName, format: file.format, width: file.width, height: file.height, dataUrl }, existingNames())

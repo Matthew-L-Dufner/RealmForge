@@ -111,6 +111,11 @@ interface MapState {
   moveMap(id: string, parentMapId: string | null): Promise<boolean>
   /** Phase 24: joins, leaves or edits a building's floors (Main does it; the map list is read again). */
   changeFloor(id: string, change: FloorChange): Promise<boolean>
+  /**
+   * Phase 25: stores a video map's still frame and the size its decoder reports (Main rescales the grid,
+   * pins, zones and sub-map boxes when it differs; the maps and markers are read again then).
+   */
+  setPoster(id: string, dataUrl: string, size: { width: number; height: number } | null): Promise<void>
   /** Imports images as new floors of `mainId`'s building, from `start` on in direction `dir`. */
   importFloors(mainId: string, start: number, dir: 1 | -1): Promise<void>
   /** Opens the building's main floor to line `floorId`'s image up on it. */
@@ -328,6 +333,17 @@ export const useMaps = create<MapState>((set, get) => {
         useUi.getState().toast(errorMessage(err), 'error')
         return false
       }
+    },
+
+    setPoster: async (id, dataUrl, size) => {
+      const before = get().maps.find((m) => m.id === id)
+      if (!before) return
+      await Promise.all([mapSaver.flush(), pinSaver.flush(), zoneSaver.flush()])
+      const rec = await window.api.maps.setPoster(id, dataUrl, size)
+      if (rec.width !== before.width || rec.height !== before.height) {
+        set({ maps: await window.api.maps.list() })
+        if (get().activeMapId === id) await get().reloadMarkers()
+      } else set({ maps: get().maps.map((m) => (m.id === id ? rec : m)) })
     },
 
     importFloors: async (mainId, start, dir) => {

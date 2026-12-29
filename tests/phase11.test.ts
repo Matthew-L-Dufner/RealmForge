@@ -229,7 +229,7 @@ describe('BackupManager', () => {
     const m = new BackupManager(state)
     expect(m.settings('w1')).toEqual(DEFAULT_BACKUP_SETTINGS)
     m.updateSettings('w1', { intervalHours: 6, keep: 3 })
-    expect(new BackupManager(state).settings('w1')).toEqual({ intervalHours: 6, keep: 3, dir: null })
+    expect(new BackupManager(state).settings('w1')).toEqual({ intervalHours: 6, keep: 3, dir: null, videos: true })
     expect(m.settings('w2')).toEqual(DEFAULT_BACKUP_SETTINGS)
     expect(() => m.updateSettings('w1', { intervalHours: 5 })).toThrow(/how often/)
     expect(() => m.updateSettings('w1', { keep: 0 })).toThrow(/between 1 and 100/)

@@ -134,6 +134,12 @@ export function PlayerViewDrawer() {
                 onChange={(v) => setSettings({ showFloorName: v })}
               />
               <Toggle id="pv-labels" label="Show pin names" checked={settings.showPinLabels} onChange={(v) => setSettings({ showPinLabels: v })} />
+              <Toggle
+                id="pv-animate"
+                label="Animate maps"
+                checked={settings.animateMaps !== false}
+                onChange={(v) => setSettings({ animateMaps: v })}
+              />
               <p className="text-xs text-muted-foreground">
                 Players see pins marked visible that are outside the fog, the party token and revealed areas only.
               </p>

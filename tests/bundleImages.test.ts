@@ -100,12 +100,11 @@ describe('reading the images a bundle names', () => {
     expect(res.warnings).toEqual(['Map "V": 2 files match "Region/Vale.png"; used Maps/Region/Vale.png.'])
   })
 
-  it('leaves a map without an image when its file is missing, not an image, a GIF, hidden, outside or a link', () => {
+  it('leaves a map without an image when its file is missing, not an image, hidden, outside or a link', () => {
     const outside = makeTempDir()
     try {
       write(outside, 'Secret.png', fakePng(5, 5))
       write(dir, 'Fake.png', 'not an image')
-      write(dir, 'Anim.gif', Buffer.from('GIF89a\x05\x00\x05\x00', 'latin1'))
       write(dir, '.hidden/Hidden.png', fakePng(5, 5))
       fs.symlinkSync(path.join(outside, 'Secret.png'), path.join(dir, 'Linked.png'))
       fs.symlinkSync(outside, path.join(dir, 'linkdir'))
@@ -114,7 +113,6 @@ describe('reading the images a bundle names', () => {
         bundleOf(
           map('Missing', { file: 'Nowhere.png' }),
           map('Fake', { file: 'Fake.png' }),
-          map('Anim', { file: 'Anim.gif' }),
           map('Hidden', { file: 'Hidden.png' }),
           map('Linked', { file: 'Linked.png' }),
           map('Through', { file: 'linkdir/Secret.png' }),
@@ -127,8 +125,7 @@ describe('reading the images a bundle names', () => {
       const base = path.basename(dir)
       expect(res.warnings).toEqual([
         `Map "Missing": the image file "Nowhere.png" was not found in "${base}" or the folders inside it.`,
-        'Map "Fake": Fake.png is not a PNG, JPEG, WebP or SVG image.',
-        'Map "Anim": Anim.gif is a GIF; map images must be PNG, JPEG, WebP or SVG.',
+        'Map "Fake": Fake.png is not a PNG, JPEG, WebP, GIF or SVG image.',
         `Map "Hidden": the image file "Hidden.png" was not found in "${base}" or the folders inside it.`,
         `Map "Linked": the image file "Linked.png" was not found in "${base}" or the folders inside it.`,
         `Map "Through": the image file "linkdir/Secret.png" was not found in "${base}" or the folders inside it.`,

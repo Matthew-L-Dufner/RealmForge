@@ -1,12 +1,25 @@
 import { BrowserWindow, dialog } from 'electron'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
-import { deleteAssetFile } from '../services/assetStore'
+import { deleteAssetFile, writeAssetBuffer } from '../services/assetStore'
+import { detectImageFormat } from '../services/imageInfo'
 import { importMapFiles, MAP_FILE_EXTENSIONS } from '../services/mapImporter'
 import { handle } from './handle'
 import type { MainContext } from './context'
 import type { PinRecord, ZoneRecord } from '../../shared/domain'
 import type { MarkerDate } from '../../shared/markerVersions'
+
+/** The largest still frame (a 4K frame as PNG is a few MB). */
+const MAX_POSTER_BYTES = 24 * 1024 * 1024
+
+/** A PNG sent from the DM's window as a data URL, checked by its header. */
+export function pngFromDataUrl(dataUrl: unknown): Buffer {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) throw new Error('The still frame must be a PNG')
+  if (dataUrl.length > (MAX_POSTER_BYTES * 4) / 3 + 64) throw new Error('The still frame is too large')
+  const png = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64')
+  if (detectImageFormat(png) !== 'png') throw new Error('The still frame must be a PNG')
+  return png
+}
 
 export function registerMapIpc(ctx: MainContext): void {
   const { worlds } = ctx
@@ -21,8 +34,9 @@ export function registerMapIpc(ctx: MainContext): void {
       title: 'Import Map',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Maps (images & Universal VTT)', extensions: MAP_FILE_EXTENSIONS },
+        { name: 'Maps (images, videos & Universal VTT)', extensions: MAP_FILE_EXTENSIONS },
         { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] },
+        { name: 'Animated maps (MP4, WebM)', extensions: ['mp4', 'm4v', 'webm'] },
         { name: 'Universal VTT', extensions: ['dd2vtt', 'uvtt', 'df2vtt'] }
       ]
     }
@@ -41,6 +55,20 @@ export function registerMapIpc(ctx: MainContext): void {
   handle('maps:delete', (_e, id) => {
     const removed = repo.deleteMap(connection.db, id)
     if (removed) deleteAssetFile(worlds.requireDir(), removed.imagePath)
+    if (removed?.posterPath) deleteAssetFile(worlds.requireDir(), removed.posterPath)
+  })
+
+  // Phase 25: the still frame of a video map, drawn by the DM's window once the video has loaded.
+  handle('maps:setPoster', (_e, id, dataUrl, size) => {
+    const map = repo.getMap(connection.db, id)
+    if (!map) throw new Error('Map not found')
+    if (map.media !== 'video') throw new Error('Only video maps have a still frame')
+    const png = pngFromDataUrl(dataUrl)
+    const dir = worlds.requireDir()
+    const posterPath = writeAssetBuffer(dir, png, 'maps', 'png')
+    const updated = repo.setMapPoster(connection.db, id, posterPath, size)
+    if (map.posterPath && map.posterPath !== posterPath) deleteAssetFile(dir, map.posterPath)
+    return updated
   })
 
   // Pins and zones are read for the open campaign's day, or the day the World pages show (Phase 23).

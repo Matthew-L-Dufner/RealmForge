@@ -14,11 +14,15 @@ import { OVERLAY_SCHEMA, isOverlayPack } from '../../shared/speciesOverlay'
 import { resolveBundleImages } from './bundleImages'
 import { extractDocx } from './docxText'
 import { readImageInfo } from './imageInfo'
+import { isUnplayableVideoExtension, MAX_MAP_VIDEO_BYTES, unplayableVideoMessage, UNPLAYABLE_VIDEO_EXTENSIONS, VIDEO_EXTENSIONS } from './videoInfo'
+import { stageVideoFile, VTT_PAIR_EXTENSIONS } from './videoStage'
 
 export const MAX_IMPORT_BYTES = 200 * 1024 * 1024
 export const DOCUMENT_EXTENSIONS = ['json', 'pdf', 'docx', 'txt', 'md', 'markdown']
 export const IMAGE_IMPORT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
-export const IMPORT_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_IMPORT_EXTENSIONS]
+/** Phase 25: map videos (staged, not read: see `videoStage.ts`). */
+export const VIDEO_IMPORT_EXTENSIONS: string[] = [...VIDEO_EXTENSIONS]
+export const IMPORT_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_IMPORT_EXTENSIONS, ...VIDEO_IMPORT_EXTENSIONS]
 
 /** Plain text / markdown: paragraphs by blank lines, `#` headings, emphasis and table markup stripped. */
 export function textToBlocks(text: string): DocBlock[] {
@@ -48,6 +52,9 @@ function readImage(file: string, data: Buffer): ImportFile {
 export function readImportFile(file: string, root?: string): ImportFile {
   const fileName = path.basename(file)
   const ext = path.extname(file).slice(1).toLowerCase()
+  // Phase 25: a map video is checked and staged, never read whole (it may be up to 1 GB).
+  if (VIDEO_IMPORT_EXTENSIONS.includes(ext)) return { kind: 'video', fileName, ...stageVideoFile(file) }
+  if (isUnplayableVideoExtension(ext)) throw new Error(unplayableVideoMessage(ext))
   const size = fs.statSync(file).size
   if (size > MAX_IMPORT_BYTES) throw new Error(`${fileName} is larger than 200 MB.`)
   if (ext === 'doc') throw new Error('Old .doc files are not supported. Open it in Word and save it as .docx first.')
@@ -107,11 +114,24 @@ export const FOLDER_LIMITS = {
   notesBytes: 50 * 1024 * 1024,
   files: 500,
   filesBytes: 2 * 1024 * 1024 * 1024,
-  imagesBytes: 300 * 1024 * 1024
+  imagesBytes: 300 * 1024 * 1024,
+  /** Map videos are listed, not read: they are copied at import. */
+  videosBytes: 10 * 1024 * 1024 * 1024
 }
 
 const NOTE_EXTENSIONS = new Set(['md', 'markdown'])
-const FILE_TYPES: Record<string, FolderFileType> = { pdf: 'pdf', docx: 'docx', txt: 'text', json: 'json', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image' }
+const FILE_TYPES: Record<string, FolderFileType> = {
+  pdf: 'pdf',
+  docx: 'docx',
+  txt: 'text',
+  json: 'json',
+  png: 'image',
+  jpg: 'image',
+  jpeg: 'image',
+  webp: 'image',
+  gif: 'image',
+  ...Object.fromEntries(VIDEO_EXTENSIONS.map((e) => [e, 'video' as const]))
+}
 
 const GOOGLE_DOCS = 'Google Docs file: on this PC it is only a link to the document. Open it in Google Docs and download it as Word (.docx) or PDF, then import that.'
 /** Files that can't be imported but deserve a hint on what to do instead. */
@@ -135,10 +155,12 @@ const SKIP_REASONS: Record<string, string> = {
   rfcampaign: 'Campaign file: use Import campaign… on the Saves page or the World Hub.',
   rfworld: 'World file: use Import world… on the start screen.',
   lnk: 'Shortcut: shortcuts are not followed.',
-  url: 'Shortcut: shortcuts are not followed.'
+  url: 'Shortcut: shortcuts are not followed.',
+  ...Object.fromEntries(UNPLAYABLE_VIDEO_EXTENSIONS.map((e) => [e, unplayableVideoMessage(e)]))
 }
 /** System and lock files that are left out without a note. */
 const IGNORED = /^(desktop\.ini|thumbs\.db|~\$.*|~.*\.tmp)$/i
+const stemOf = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase()
 
 export interface FolderScan {
   fileName: string
@@ -162,10 +184,14 @@ export function scanImportFolder(dir: string): FolderScan {
   let notesBytes = 0
   let filesBytes = 0
   let imagesBytes = 0
+  let videosBytes = 0
   let seen = 0
   const walk = (abs: string, rel: string[]) => {
     if (rel.length > FOLDER_LIMITS.depth) return void skipped.push({ path: rel.join('/') + '/', reason: 'Folder nested too deep (more than 12 levels).' })
     const entries = fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+    // Phase 25: a VTT export named like a video next to it gives that video map its grid and walls.
+    const videoNames = new Map<string, string>()
+    for (const ent of entries) if (ent.isFile() && FILE_TYPES[path.extname(ent.name).slice(1).toLowerCase()] === 'video') videoNames.set(stemOf(ent.name), ent.name)
     for (const ent of entries) {
       if (++seen > FOLDER_LIMITS.entries) throw new Error(`${fileName} has too many files. Choose the folder that holds your campaign notes, not a whole drive.`)
       if (ent.name.startsWith('.') || ent.name === 'node_modules' || IGNORED.test(ent.name)) continue
@@ -192,6 +218,20 @@ export function scanImportFolder(dir: string): FolderScan {
         continue
       }
       const type = FILE_TYPES[ext]
+      const video = (VTT_PAIR_EXTENSIONS as readonly string[]).includes(ext) ? videoNames.get(stemOf(ent.name)) : undefined
+      if (video) {
+        skipped.push({ path: relPath, reason: `Gives the video ${video} its grid, walls and lights.` })
+        continue
+      }
+      if (type === 'video') {
+        if (size > MAX_MAP_VIDEO_BYTES) skipped.push({ path: relPath, reason: 'Video larger than 1 GB: make a shorter loop or a smaller video.' })
+        else if (files.length >= FOLDER_LIMITS.files || videosBytes + size > FOLDER_LIMITS.videosBytes) skipped.push({ path: relPath, reason: 'Over the folder import’s limit of 500 files or 10 GB of videos.' })
+        else {
+          videosBytes += size
+          files.push({ path: relPath, type, size })
+        }
+        continue
+      }
       if (!type) {
         const reason = SKIP_REASONS[ext]
         if (reason) skipped.push({ path: relPath, reason })
@@ -218,7 +258,7 @@ export function scanImportFolder(dir: string): FolderScan {
   if (notes.length === 0 && files.length === 0) {
     // In a synced drive folder the usual cause is Google Docs links: say so first.
     const hint = (skipped.find((s) => s.reason === GOOGLE_DOCS) ?? skipped.find((s) => !s.path.startsWith('*.')))?.reason
-    throw new Error(`${fileName} has nothing RealmForge can import (notes, PDFs, Word, text, images or bundles).${hint ? ` ${hint}` : ''}`)
+    throw new Error(`${fileName} has nothing RealmForge can import (notes, PDFs, Word, text, images, map videos or bundles).${hint ? ` ${hint}` : ''}`)
   }
   return { fileName, notes, files, skipped }
 }

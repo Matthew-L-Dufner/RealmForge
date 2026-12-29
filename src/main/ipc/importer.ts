@@ -8,7 +8,7 @@ import { connection } from '../db/client'
 import * as timeline from '../db/timeline'
 import { applyBundle } from '../services/bundleImporter'
 import { analyzeWithClaude, CLAUDE_MODEL, describeApiError } from '../services/claudeAnalyzer'
-import { IMAGE_IMPORT_EXTENSIONS, IMPORT_EXTENSIONS, readFolderFile, readImportFile, scanImportFolder } from '../services/importFiles'
+import { IMAGE_IMPORT_EXTENSIONS, IMPORT_EXTENSIONS, readFolderFile, readImportFile, scanImportFolder, VIDEO_IMPORT_EXTENSIONS } from '../services/importFiles'
 import { SecretStore } from '../services/secretStore'
 import { handle } from './handle'
 import type { MainContext } from './context'
@@ -38,12 +38,13 @@ export function registerImportIpc(ctx: MainContext): void {
       title: 'Import into RealmForge',
       properties: ['openFile'],
       filters: [
-        { name: 'Documents, images & bundles', extensions: IMPORT_EXTENSIONS },
+        { name: 'Documents, images, map videos & bundles', extensions: IMPORT_EXTENSIONS },
         { name: 'RealmForge bundle', extensions: ['json'] },
         { name: 'PDF', extensions: ['pdf'] },
         { name: 'Word', extensions: ['docx'] },
         { name: 'Text', extensions: ['txt', 'md', 'markdown'] },
-        { name: 'Images', extensions: IMAGE_IMPORT_EXTENSIONS }
+        { name: 'Images', extensions: IMAGE_IMPORT_EXTENSIONS },
+        { name: 'Map videos (MP4, WebM)', extensions: VIDEO_IMPORT_EXTENSIONS }
       ]
     }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
