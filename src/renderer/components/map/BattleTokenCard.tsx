@@ -8,12 +8,17 @@ import { concentrationCheck } from '../../stores/compendiumActions'
 import { applyPcHp } from '../../stores/houseRuleActions'
 import { useUi } from '../../stores/uiStore'
 import { useMaps } from '../../stores/mapStore'
+import { usePlayerView } from '../../stores/playerViewStore'
+import { useWiki } from '../../stores/codexStores'
+import { characterDarkFt } from '../../lib/vision'
 import { buildingFloors, floorLabel } from '@shared/floors'
 import { openFloor, tokenToFloor } from '../../stores/floorActions'
 import { combatantVitals } from '../combat/CombatantRow'
 import { HpBar, HpInput, TempHpBadge, type HpApplied } from '../party/HpControl'
 import { Button } from '../ui/button'
 import { Input, NativeSelect } from '../ui/input'
+
+const SIGHT_FT = [0, 10, 30, 60, 90, 120, 300]
 
 /**
  * The DM's card for a token picked on the map: HP (damage or heal right there), what players
@@ -41,6 +46,9 @@ export function BattleTokenCard({
   const vitals = combatantVitals(c, pc)
   const token = c.token
   const maps = useMaps((s) => s.maps)
+  const wiki = useWiki((s) => s.items)
+  const partyLightFt = usePlayerView((s) => s.settings.partyLightFt ?? 0)
+  const sightMode = usePlayerView((s) => s.settings.visionFt !== null && s.settings.visionMode === 'sight')
   if (!token) return null
   // Phase 24: a token on a floor of a building can go to another floor at the same spot.
   const floors = buildingFloors(maps, token.mapId)
@@ -133,6 +141,27 @@ export function BattleTokenCard({
           ))}
         </NativeSelect>
       </label>
+
+      {/* Phase 26: how far this PC sees in the dark (the party's vision in *What they can see* mode). */}
+      {c.kind === 'pc' && sightMode && (
+        <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          Sees in the dark
+          <NativeSelect
+            className="h-8 w-40 text-xs"
+            value={token.sightFt != null ? String(token.sightFt) : ''}
+            disabled={readOnly}
+            aria-label={`How far ${c.name} sees in the dark`}
+            onChange={(e) => patchToken(enc.id, c.id, { sightFt: e.target.value === '' ? null : Number(e.target.value) })}
+          >
+            <option value="">{`Sheet and light (${Math.max(pc ? characterDarkFt(pc, wiki) : 0, partyLightFt)} ft)`}</option>
+            {SIGHT_FT.map((n) => (
+              <option key={n} value={n}>
+                {n === 0 ? 'Nothing (blind)' : `${n} ft`}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
 
       {floors.length > 1 && (
         <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

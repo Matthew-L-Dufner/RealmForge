@@ -162,6 +162,13 @@
       "when": 1798524694028,
       "tag": "0022_map_media",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1798608510715,
+      "tag": "0023_wall_vision",
+      "breakpoints": true
     }
   ]
 }

@@ -48,7 +48,6 @@ function ToolButton({
 export const CAMPAIGN_TOOLS: MapTool[] = ['fog', 'party', 'tracker']
 
 export function MapToolbar({
-  hasVtt,
   animation,
   gridOpen,
   onToggleGrid,
@@ -59,7 +58,6 @@ export function MapToolbar({
   onFit,
   onZoom
 }: {
-  hasVtt: boolean
   /** Phase 25: a moving map's pause button (null for still pictures). */
   animation: { paused: boolean; onToggle(): void } | null
   gridOpen: boolean
@@ -71,7 +69,7 @@ export function MapToolbar({
   onFit(): void
   onZoom(factor: number): void
 }) {
-  const { tool, setTool, newPinCategory, setNewPinCategory, showWalls, toggleWalls } = useMaps()
+  const { tool, setTool, newPinCategory, setNewPinCategory } = useMaps()
   const inCampaign = !!useActiveCampaign()
   const all: { id: MapTool; icon: LucideIcon; label: string; shortcut: string }[] = [
     { id: 'select', icon: Hand, label: 'Select / Pan', shortcut: 'V' },
@@ -82,7 +80,8 @@ export function MapToolbar({
     { id: 'tracker', icon: Footprints, label: 'Place NPC / Monster Token', shortcut: 'A' },
     { id: 'ruler', icon: Ruler, label: 'Distance Ruler', shortcut: 'R' },
     { id: 'area', icon: Target, label: 'Spell Area', shortcut: 'S' },
-    { id: 'calibrate', icon: Scaling, label: 'Calibrate Scale', shortcut: 'C' }
+    { id: 'calibrate', icon: Scaling, label: 'Calibrate Scale', shortcut: 'C' },
+    { id: 'walls', icon: Waypoints, label: 'Walls, Doors & Light', shortcut: 'W' }
   ]
   // Fog, the party token and NPC tokens belong to a campaign.
   const tools = inCampaign ? all : all.filter((t) => !CAMPAIGN_TOOLS.includes(t.id))
@@ -117,7 +116,6 @@ export function MapToolbar({
       <ToolButton icon={Grid3x3} label="Grid & Scale" shortcut="G" active={gridOpen} onClick={onToggleGrid} />
       <ToolButton icon={Layers} label="Layers" shortcut="L" active={layersOpen} onClick={onToggleLayers} />
       <ToolButton icon={CalendarClock} label="Map over time" shortcut="H" active={timeOpen} onClick={onToggleTime} />
-      {hasVtt && <ToolButton icon={Waypoints} label="Show VTT walls, doors & lights" shortcut="W" active={showWalls} onClick={toggleWalls} />}
       {animation && (
         <ToolButton
           icon={animation.paused ? Play : Pause}

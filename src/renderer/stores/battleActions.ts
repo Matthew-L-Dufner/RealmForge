@@ -6,7 +6,10 @@
 import type { CharacterRecord, Combatant, CombatToken, CreatureRecord, EncounterRecord, MapRecord } from '@shared/domain'
 import { healthOf } from '@shared/playerView'
 import { snapToken, tokenPx, tokenSquares, tokensOn, sideOf, visionReveals, withTokensSetOut, type BattleTokenView, type Vec } from '../lib/battleMap'
-import { useCreatures, useEncounters } from './codexStores'
+import { partyVision, type VisionInputs } from '../lib/playerFrame'
+import { fitsFogArea, sightFog, unionRings } from '../lib/vision'
+import { useCreatures, useEncounters, useParty, useWiki } from './codexStores'
+import { useWorld } from './worldStore'
 import { useMapState } from './mapStateStore'
 import { useMaps } from './mapStore'
 import { blockedInPast } from './pastLock'
@@ -49,12 +52,49 @@ export function clearTokens(encId: string): void {
   setCombatants(enc, enc.combatants.map((c) => (c.token ? { ...c, token: null } : c)))
 }
 
-/** Adds what the party sees around these points to the map's fog (vision with "keep revealed" on). */
-export function keepVision(mapId: string, points: Vec[]): void {
+/** What vision needs, from the stores (the DM's window). */
+export function currentVisionInputs(): VisionInputs {
+  const session = useWorld.getState().session
+  const enc = useEncounters.getState()
+  return {
+    settings: usePlayerView.getState().settings,
+    encounters: enc.items,
+    selectedEncounterId: enc.selectedId,
+    mapStates: useMapState.getState().states,
+    party: useParty.getState().items,
+    wiki: useWiki.getState().items,
+    campaign: session?.campaigns.find((c) => c.id === session.activeCampaignId) ?? null
+  }
+}
+
+/**
+ * Adds what the party sees to the map's fog (vision with "keep revealed" on): circles around these
+ * points by distance; in *What they can see* mode, the party's whole sight now, merged into the kept
+ * sight at the end of the fog list when no other edit came between, so the list stays short.
+ */
+export function keepVision(mapId: string, points: Vec[], opts: { sightOnly?: boolean } = {}): void {
   const s = usePlayerView.getState().settings
   const map = useMaps.getState().maps.find((m) => m.id === mapId)
   const state = useMapState.getState().states[mapId]
-  if (!map || !state?.fogEnabled || !s.visionFt || !s.visionKeep || points.length === 0) return
+  if (!map || !state?.fogEnabled || !s.visionFt || !s.visionKeep) return
+  const vision = partyVision(currentVisionInputs(), map)
+  // A door opened or a light lit changes only what walls and darkness let through.
+  if (opts.sightOnly && !vision?.sight) return
+  if (vision?.sight) {
+    if (vision.sight.length === 0) return
+    const last = state.fog[state.fog.length - 1]
+    if (last?.type === 'area' && last.mode === 'reveal' && last.rings?.length) {
+      const merged = unionRings(last.rings, vision.sight)
+      if (fitsFogArea(merged)) {
+        useMapState.getState().setFog(mapId, [...state.fog.slice(0, -1), { ...last, rings: merged }])
+        return
+      }
+    }
+    const shape = sightFog(vision.sight)
+    if (shape && fitsFogArea(vision.sight)) useMapState.getState().addFog(mapId, shape, map.width, map.height)
+    return
+  }
+  if (points.length === 0) return
   for (const shape of visionReveals(map, points, s.visionFt)) useMapState.getState().addFog(mapId, shape, map.width, map.height)
 }
 

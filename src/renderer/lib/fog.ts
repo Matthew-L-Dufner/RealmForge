@@ -6,7 +6,8 @@
 import type { FogShape } from '@shared/domain'
 import type { Vec } from './mapMath'
 
-export type FogBrush = 'rect' | 'brush' | 'poly'
+/** `room` (Phase 26): what can be seen from the clicked spot, stopped by walls and closed doors. */
+export type FogBrush = 'rect' | 'brush' | 'poly' | 'room'
 
 /** Rectangle [x, y, w, h] from two corners, clamped to the map. */
 export function rectFromCorners(a: Vec, b: Vec, width: number, height: number): number[] {
@@ -69,27 +70,31 @@ export function isFogged(shapes: FogShape[], p: Vec): boolean {
 
 function shapeContains(s: FogShape, p: Vec): boolean {
   const pts = s.points
+  // Phase 26: sight with holes, even-odd over its rings.
+  if (s.type === 'area') return (s.rings ?? []).reduce((inside, ring) => (ringContains(ring, p) ? !inside : inside), false)
   if (s.type === 'rect') {
     const [x = 0, y = 0, w = 0, h = 0] = pts
     return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
   }
-  if (s.type === 'poly') {
-    let inside = false
-    for (let i = 0, j = pts.length - 2; i < pts.length - 1; j = i, i += 2) {
-      const xi = pts[i]!
-      const yi = pts[i + 1]!
-      const xj = pts[j]!
-      const yj = pts[j + 1]!
-      if (yi > p.y !== yj > p.y && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi) inside = !inside
-    }
-    return inside
-  }
+  if (s.type === 'poly') return ringContains(pts, p)
   const r = s.radius ?? 1
   if (pts.length === 2) return Math.hypot(p.x - pts[0]!, p.y - pts[1]!) <= r
   for (let i = 0; i + 3 < pts.length; i += 2) {
     if (distToSegment(p, pts[i]!, pts[i + 1]!, pts[i + 2]!, pts[i + 3]!) <= r) return true
   }
   return false
+}
+
+function ringContains(pts: number[], p: Vec): boolean {
+  let inside = false
+  for (let i = 0, j = pts.length - 2; i < pts.length - 1; j = i, i += 2) {
+    const xi = pts[i]!
+    const yi = pts[i + 1]!
+    const xj = pts[j]!
+    const yj = pts[j + 1]!
+    if (yi > p.y !== yj > p.y && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi) inside = !inside
+  }
+  return inside
 }
 
 function distToSegment(p: Vec, x1: number, y1: number, x2: number, y2: number): number {

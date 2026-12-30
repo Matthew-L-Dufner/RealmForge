@@ -140,7 +140,7 @@ describe('floors in the world database', () => {
       INSERT INTO worlds (id, name) VALUES ('w', 'W');
       INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Mill', 'image', 'maps/a.png', 10, 10);
     `)
-    expect(runMigrations(old, all)).toEqual(['0021_map_floors', '0022_map_media'])
+    expect(runMigrations(old, all)).toEqual(['0021_map_floors', '0022_map_media', '0023_wall_vision'])
     const odb = drizzle(old, { schema })
     expect(repo.getMap(odb, 'm')).toMatchObject({ floor: null, floorOf: null, floorName: '', floorAlign: null })
     old.close()
@@ -374,7 +374,7 @@ describe('floors on the Player View', () => {
   const ground = { ...base, id: 'g', name: 'Old Mill', imagePath: 'maps/g.png', floor: 0, floorOf: null } as unknown as MapRecord
   const loft = { ...base, id: 'l', name: 'Mill loft', imagePath: 'maps/l.png', floor: 1, floorOf: 'g', floorName: 'Loft' } as unknown as MapRecord
   const st = (mapId: string, partyX: number | null, updatedAt = 1, fog = false) =>
-    ({ mapId, campaignId: 'c', fogEnabled: fog, fog: [], partyX, partyY: partyX, updatedAt }) as MapStateRecord
+    ({ mapId, campaignId: 'c', fogEnabled: fog, fog: [], partyX, partyY: partyX, doors: {}, lights: {}, updatedAt }) as MapStateRecord
 
   it('a view pinned to a building shows the party’s floor, named only when the DM asks', async () => {
     const { buildPlayerFrame, DEFAULT_PLAYER_SETTINGS } = await import('../src/renderer/lib/playerFrame')

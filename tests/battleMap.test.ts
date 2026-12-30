@@ -157,7 +157,7 @@ describe('areas and vision', () => {
 const state: MapStateRecord = {
   mapId: 'm1', campaignId: 'c1', fogEnabled: true,
   fog: [{ mode: 'reveal', type: 'rect', points: [0, 0, 500, 800] }],
-  partyX: 100, partyY: 100, updatedAt: 0
+  partyX: 100, partyY: 100, doors: {}, lights: {}, updatedAt: 0
 }
 const pc = { id: 'pc1', name: 'Mira', hpCurrent: 7, hpMax: 20, hpTemp: 0, portraitPath: 'tokens/mira.png', notes: 'PC SECRET' } as unknown as CharacterRecord
 const creature = { id: 'cr1', name: 'Ghoul', portraitPath: 'tokens/ghoul.png', stats: { size: 'Large' }, notes: 'CREATURE SECRET' } as unknown as CreatureRecord

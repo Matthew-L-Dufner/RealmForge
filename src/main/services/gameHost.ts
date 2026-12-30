@@ -7,6 +7,7 @@ import {
   CLIENT_MESSAGE_MAX,
   GAME_PROTOCOL_VERSION,
   HANDSHAKE_MS,
+  HOST_MESSAGE_MAX,
   INVITE_TTL_MS,
   MAX_PLAYERS,
   MAX_SHARED,
@@ -713,7 +714,22 @@ export class GameHost {
       c.allowed.add(p)
     }
     const controls = { ...this.o.data.controls, takenOver: this.takenOver.has(c.characterId) }
-    this.send(c, { t: 'frame', frame, you, controls, shared })
+    this.sendFrame(c, { t: 'frame', frame, you, controls, shared })
+  }
+
+  /**
+   * Sends a frame that fits the players' message limit: one too big (a very large sight area) goes
+   * without the dimming outline, and one still too big is not sent, so the player keeps the last one
+   * instead of being disconnected by their own app.
+   */
+  private sendFrame(c: Conn, msg: Extract<HostMessage, { t: 'frame' }>): boolean {
+    if (c.state === 'closed' || c.socket.destroyed || !c.socket.writable) return false
+    let data = encodeMessage(msg)
+    if (data.length - 4 > HOST_MESSAGE_MAX && msg.frame.scene.kind === 'map' && msg.frame.scene.sight) {
+      data = encodeMessage({ ...msg, frame: { ...msg.frame, scene: { ...msg.frame.scene, sight: null } } })
+    }
+    if (data.length - 4 > HOST_MESSAGE_MAX) return false
+    return c.socket.write(data)
   }
 
   private queueAsset(c: Conn, path: string): void {

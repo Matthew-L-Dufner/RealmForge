@@ -10,6 +10,7 @@ import { BUNDLE_EXTENSION, MAX_BUNDLE_IMAGE_BYTES, emptyBundle, normalizeBundle,
 import { CALENDAR_SOURCE_LABEL, isCalendarFile, isFantasyCalendar, isSimpleCalendar, readCalendar } from '../../shared/calendarImport'
 import { markdownToDocBlocks } from '../../shared/docText'
 import { convertMonsterFile, homebreweryToText, looksLikeHomebrewery, MONSTER_FORMAT_LABEL } from '../../shared/monsterFormats'
+import { foundrySceneBundle, readFoundryScene } from '../../shared/foundryScene'
 import { OVERLAY_SCHEMA, isOverlayPack } from '../../shared/speciesOverlay'
 import { resolveBundleImages } from './bundleImages'
 import { extractDocx } from './docxText'
@@ -83,6 +84,26 @@ export function readImportFile(file: string, root?: string): ImportFile {
       bundle.calendar = { calendar: read.calendar, today: read.today }
       bundle.events = read.events
       return { kind: 'bundle', fileName, bundle, warnings: [`Read as a ${CALENDAR_SOURCE_LABEL[read.source]}.`, ...read.warnings] }
+    }
+    // Phase 26: a Foundry VTT scene: its map picture (found by name) with the scene's grid, walls and lights.
+    const scene = readFoundryScene(raw, name)
+    if (scene) {
+      const read = normalizeBundle(foundrySceneBundle(scene))
+      const { bundle, warnings, files } = resolveBundleImages(read.bundle, file, root)
+      const pictureMissing = bundle.maps[0] && !bundle.maps[0].image
+      return {
+        kind: 'bundle',
+        fileName,
+        bundle,
+        warnings: [
+          'Read as a Foundry VTT scene.',
+          ...(pictureMissing ? [`Add the scene’s picture${scene.imageFile ? ` (${scene.imageFile})` : ''} next to it or in the folder; without it the walls go to a map of the same name already in the world.`] : []),
+          ...scene.warnings,
+          ...read.warnings,
+          ...warnings
+        ],
+        ...(files.length ? { files } : {})
+      }
     }
     // Monster files from other tools first; anything else is read as a RealmForge bundle.
     const foreign = convertMonsterFile(raw, name)

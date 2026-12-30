@@ -19,6 +19,7 @@ import { poolTimeStep } from '../../renderer/lib/speciesOverlays'
 import type { WorldDb } from './client'
 import { campaignDay, eraSpans, getCampaign } from './repo'
 import { routineZones, withVersionDefaults } from '../../shared/markerVersions'
+import { cleanStateMap, MAX_LIGHTS } from '../../shared/walls'
 import {
   calendarEvents,
   campaignCheckpoints,
@@ -317,7 +318,10 @@ export function restoreSnapshot(db: WorldDb, campaignId: string, snap: CampaignS
     // Older snapshots have no weights or shop rate flags (a rate other than 50 % was the DM's).
     loot: snap.loot.map((l) => ({ ...l, campaignId, weightLb: l.weightLb ?? 0, ownerId: keep(l.ownerId, charIds), wikiId: keep(l.wikiId, wikiIds) })),
     xpAwards: snap.xpAwards.map((x) => ({ ...x, campaignId, encounterId: keep(x.encounterId, encIds), shares: x.shares ?? null })),
-    mapStates: snap.mapStates.filter((s) => mapIds.has(s.mapId)).map((s) => ({ ...s, campaignId })),
+    // Snapshots from before Phase 26 have no door or light states.
+    mapStates: snap.mapStates
+      .filter((s) => mapIds.has(s.mapId))
+      .map((s) => ({ ...s, campaignId, doors: cleanStateMap(s.doors), lights: cleanStateMap(s.lights, MAX_LIGHTS) })),
     calendarEvents: snap.calendarEvents.map((e) => ({ ...e, campaignId })),
     shopStates: snap.shopStates.filter((s: ShopStateRecord) => wikiIds.has(s.shopId)).map((s) => ({ ...s, campaignId, buyPctSet: s.buyPctSet ?? s.buyPct !== 50 })),
     shopTransactions: snap.shopTransactions

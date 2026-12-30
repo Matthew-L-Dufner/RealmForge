@@ -213,7 +213,7 @@ describe('importing animated maps', () => {
       INSERT INTO worlds (id, name) VALUES ('w', 'W');
       INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Mill', 'image', 'maps/a.png', 10, 10);
     `)
-    expect(runMigrations(old, all)).toEqual(['0022_map_media'])
+    expect(runMigrations(old, all)).toEqual(['0022_map_media', '0023_wall_vision'])
     expect(repo.getMap(drizzle(old, { schema }), 'm')).toMatchObject({ media: null, posterPath: null })
     old.close()
   })

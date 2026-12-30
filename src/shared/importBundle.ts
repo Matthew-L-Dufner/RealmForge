@@ -28,7 +28,8 @@ import type { CalendarConfig } from './calendar'
 import { HISTORY_PRECISIONS, type HistoryKind, type HistoryPrecision } from './history'
 import { normalizeBundleCalendar, type BundleCalendar } from './calendarImport'
 import { ATTITUDES, PIN_CATEGORIES, QUEST_STATUSES, REACTION_SOURCES, REACTION_TRIGGERS, WIKI_TYPES, emptyRoleplay } from './domain'
-import type { Attitude, Coins, GridType, MapFootprint, MapLayer, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, WikiType } from './domain'
+import type { Attitude, Coins, GridType, MapFootprint, MapLayer, MapLighting, PinCategory, QuestStatus, ReactionSourceKind, ReactionTrigger, Roleplay, VttData, WikiType } from './domain'
+import { normalizeVtt, readMapLighting } from './walls'
 import { parseCompendiumId } from './compendium'
 import type { GameRules } from './domain'
 import { ABILITY_SCORE_LIMIT, HOUSE_RULE_KINDS, HOUSE_RULE_META, isHouseRuleKind, normalizeEditions, normalizeParams, type HouseRuleKind, type HouseRuleParams } from './houseRules'
@@ -299,9 +300,18 @@ export interface BundleMap {
   floorName?: string
   /** Where the floor's image sits on the main floor's, in the main floor's pixels; null = the same pixels. */
   align?: FloorAlign | null
-  grid: { type: GridType; size: number; visible: boolean; distancePerCell: number; unit: string } | null
+  /** Grid in the image's pixels (or `sceneSize`'s); offsets move the grid's first line from the corner. */
+  grid: { type: GridType; size: number; visible: boolean; distancePerCell: number; unit: string; offsetX?: number; offsetY?: number } | null
   pins: BundlePin[]
   zones: BundleZone[]
+  /** Phase 26: the light on the map (null = daylight, `dark`, `clock` = by the time of day); left out = not given. */
+  lighting?: MapLighting | null
+  /** Phase 26: whether walls and closed doors stop the party's sight (default yes); left out = not given. */
+  wallsBlockSight?: boolean
+  /** Phase 26: walls, doors and lights, in the image's pixels (or `sceneSize`'s). */
+  walls?: VttData | null
+  /** The picture size the walls and grid were drawn for (another tool's scene); null = the image's own pixels. */
+  sceneSize?: { width: number; height: number } | null
 }
 
 /** A player character (campaign content), e.g. read from a D&D Beyond character sheet. */
@@ -858,6 +868,28 @@ function withNestedFloors(maps: unknown[], warnings: string[]): unknown[] {
 }
 
 /** Phase 24: a bundle map's floor fields (`floorOf` / `building`, `floor` / `storey`, `floorName`, `align`). */
+/**
+ * Phase 26: a bundle map's light, whether walls block sight, and its walls, doors and lights (the
+ * shape RealmForge keeps them in, or just a list of wall lines: `[[x1, y1, x2, y2, …], …]`).
+ */
+function wallFieldsOf(m: Record<string, unknown>): Pick<BundleMap, 'lighting' | 'wallsBlockSight' | 'walls' | 'sceneSize'> {
+  const out: Pick<BundleMap, 'lighting' | 'wallsBlockSight' | 'walls' | 'sceneSize'> = {}
+  const light = m.lighting ?? m.light
+  if (light !== undefined) out.lighting = readMapLighting(light)
+  if (typeof m.wallsBlockSight === 'boolean') out.wallsBlockSight = m.wallsBlockSight
+  const raw = m.walls ?? m.vtt
+  if (Array.isArray(raw)) {
+    const v = normalizeVtt({ walls: raw.map((points) => ({ points })) })
+    if (v && v.walls.length) out.walls = v
+  } else if (isObj(raw)) {
+    const v = normalizeVtt({ ...raw, portals: raw.portals ?? raw.doors })
+    if (v && (v.walls.length || v.objectWalls.length || v.portals.length || v.lights.length)) out.walls = v
+  }
+  const size = isObj(m.sceneSize) ? m.sceneSize : null
+  if (size && num(size.width, 0) > 0 && num(size.height, 0) > 0) out.sceneSize = { width: num(size.width, 0), height: num(size.height, 0) }
+  return out
+}
+
 function floorFieldsOf(m: Record<string, unknown>, name: string, warnings: string[]): Pick<BundleMap, 'floorOf' | 'floor' | 'floorName' | 'align'> {
   const out: Pick<BundleMap, 'floorOf' | 'floor' | 'floorName' | 'align'> = {}
   const of = m.floorOf ?? m.building ?? m.floorsOf
@@ -1042,13 +1074,15 @@ export function normalizeBundle(raw: unknown): NormalizeResult {
       footprint: normalizeFootprint(m.footprint ?? m.placement ?? m.area),
       layerZoom: m.layerZoom === undefined && m.zoomPerLayer === undefined ? null : normalizeLayerZoom(m.layerZoom ?? m.zoomPerLayer),
       ...floorFieldsOf(m, name, warnings),
+      ...wallFieldsOf(m),
       grid: g
         ? {
             type: oneOf(g.type, ['square', 'hex', 'none'] as const, 'square'),
             size: Math.max(4, Math.min(1000, num(g.size, 70))),
             visible: bool(g.visible, true),
             distancePerCell: Math.max(0, num(g.distancePerCell, 5)),
-            unit: str(g.unit, 12) || 'ft'
+            unit: str(g.unit, 12) || 'ft',
+            ...(g.offsetX !== undefined || g.offsetY !== undefined ? { offsetX: num(g.offsetX, 0), offsetY: num(g.offsetY, 0) } : {})
           }
         : null,
       pins: arr(m.pins)

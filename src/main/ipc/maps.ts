@@ -34,7 +34,7 @@ export function registerMapIpc(ctx: MainContext): void {
       title: 'Import Map',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Maps (images, videos & Universal VTT)', extensions: MAP_FILE_EXTENSIONS },
+        { name: 'Maps (images, videos, Universal VTT & Foundry scenes)', extensions: MAP_FILE_EXTENSIONS },
         { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] },
         { name: 'Animated maps (MP4, WebM)', extensions: ['mp4', 'm4v', 'webm'] },
         { name: 'Universal VTT', extensions: ['dd2vtt', 'uvtt', 'df2vtt'] }
@@ -70,6 +70,9 @@ export function registerMapIpc(ctx: MainContext): void {
     if (map.posterPath && map.posterPath !== posterPath) deleteAssetFile(dir, map.posterPath)
     return updated
   })
+
+  // Phase 26: walls, doors and lights drawn in the Walls panel (world content, like the map itself).
+  handle('maps:setVtt', (_e, id, vtt) => repo.setMapVtt(connection.db, id, vtt))
 
   // Pins and zones are read for the open campaign's day, or the day the World pages show (Phase 23).
   const day = (at?: MarkerDate | null) => repo.markerDay(connection.db, worlds.activeCampaignId, at)

@@ -218,9 +218,31 @@ export function houseRuleUpdates(rule: { kind: HouseRuleKind; title: string }, e
 
 const norm = (s: string) => s.trim().toLowerCase()
 
+/** "24 walls, 3 doors, 2 lights" for a map row. */
+function wallsSummary(v: NonNullable<BundleMap['walls']>): string {
+  const segs = [...v.walls, ...v.objectWalls].reduce((n, w) => n + Math.max(0, w.points.length / 2 - 1), 0)
+  const part = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : '')
+  return [part(segs, 'wall'), part(v.portals.length, 'door'), part(v.lights.length, 'light')].filter(Boolean).join(', ') || 'no walls'
+}
+
 /** A bundle map entry that says where the map sits or what is on it (more than a bare image). */
 const placesMap = (m: BundleMap) =>
-  !!(m.parent || m.layer || m.footprint || m.layerZoom || m.grid || m.pins.length || m.zones.length || m.floorOf || m.floor != null || m.floorName || m.align)
+  !!(
+    m.parent ||
+    m.layer ||
+    m.footprint ||
+    m.layerZoom ||
+    m.grid ||
+    m.pins.length ||
+    m.zones.length ||
+    m.floorOf ||
+    m.floor != null ||
+    m.floorName ||
+    m.align ||
+    m.walls ||
+    m.lighting !== undefined ||
+    m.wallsBlockSight !== undefined
+  )
 
 /**
  * How a map row imports, by its name. An entry without an image updates the world's map of that
@@ -436,6 +458,9 @@ export function reviewSummary(it: ReviewItem): string {
       !map.floorOf && map.floor != null && `floor ${map.floor}`,
       map.layer && `${LAYER_LABEL[map.layer]} layer`,
       map.footprint && 'placed',
+      map.walls && wallsSummary(map.walls),
+      map.lighting === 'dark' && 'dark',
+      map.lighting === 'clock' && 'light by the time of day',
       `${map.pins.length} pin${map.pins.length === 1 ? '' : 's'}`,
       map.zones.length > 0 && `${map.zones.length} zone${map.zones.length === 1 ? '' : 's'}`
     ]

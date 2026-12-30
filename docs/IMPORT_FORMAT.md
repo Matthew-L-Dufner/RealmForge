@@ -653,6 +653,17 @@ The import dialog also reads these and turns them into a bundle for review:
 - **Monster files:** 5etools JSON (`{ "monster": [...] }`, including homebrew), Foundry VTT dnd5e
   actor exports (one actor or a list) and Improved Initiative exports or stat block lists
   (`src/shared/monsterFormats.ts`).
+- **Foundry VTT scenes** (a scene's *Export Data*, `fvtt-Scene-….json`; `src/shared/foundryScene.ts`):
+  a map with the scene's grid, walls, doors and lights, and its picture: the file named in the
+  scene's background, found next to the scene file or in the imported folder like a bundle's image
+  file. Walls that don't block sight are left out; door walls become doors, open when the scene has
+  them open; lights reach their dim radius, hidden ones are left out. A scene without global light is
+  dark, and one without token vision lets the party see through walls. Everything is scaled to the
+  picture's real size. Without its picture the scene updates the world's map of the same name (walls
+  only where it has none). On the Maps page, pick or drop the scene and its picture together: the
+  picture it names, else one named like the scene, else the only picture you picked.
+- **Universal VTT files** (`.dd2vtt`, `.uvtt`, `.df2vtt`) go on the Maps page. A dark ambient light
+  in the file makes the map dark.
 - **Homebrewery** markdown (`{{monster,frame …}}` or the legacy `> ## Name` layout) in `.md`/`.txt`
   files is rewritten into the printed stat block layout and read by the offline analyzer.
 - **Notes folders / Obsidian vaults** (inside any folder you import): each note becomes an
@@ -861,8 +872,11 @@ pins, zones and tokens as any map.
 A map entry with no `image` (or whose image file wasn't found) updates the world's map of the same
 name (case doesn't matter) instead of adding a new one. Its image stays as it is.
 
-- `parent`, `footprint`, `layer`, `layerZoom` and `grid` are applied when the entry gives them. A
-  `parent` that would put the map inside itself is refused with a warning.
+- `parent`, `footprint`, `layer`, `layerZoom`, `grid`, `lighting` and `wallsBlockSight` are applied
+  when the entry gives them. A `parent` that would put the map inside itself is refused with a
+  warning.
+- `walls` are added only to a map that has no walls, doors or lights yet. A map with its own keeps
+  them, with a warning, so walls you drew or corrected stay.
 - New `pins` are added. A pin with the same title as one already on the map keeps its place: only an
   empty description, a missing layer or a missing link is filled in. If that pin has no dates or
   versions yet, it takes the entry's `from`, `until`, `era` and `versions`.
@@ -871,8 +885,8 @@ name (case doesn't matter) instead of adding a new one. Its image stays as it is
 - An entry with no image and no world map of that name is skipped with a warning.
 - Importing the same bundle again (with its images) works the same way. When a map's name is already
   in the world, the review marks the row "updates" and the map is updated, not copied. Only a map that
-  says where it sits (`parent`, `layer`, `footprint`, `layerZoom`, `grid`, `pins` or `zones`) is
-  treated this way. A bare picture with a taken name is a new map, unticked. Rename the row to update
+  says where it sits or what is on it (`parent`, `layer`, `footprint`, `layerZoom`, `grid`, `pins`,
+  `zones`, `walls`, `lighting` or `wallsBlockSight`) is treated this way. A bare picture with a taken name is a new map, unticked. Rename the row to update
   another map, or to add a copy.
 
 ```json
@@ -882,6 +896,41 @@ name (case doesn't matter) instead of adding a new one. Its image stays as it is
     "pins": [{ "title": "Mill Ford", "x": 180, "y": 300, "layer": "local" }] }
 ]
 ```
+
+### Walls, doors and light
+
+Walls and closed doors stop the party's sight on the DM's map and the Player View. A map entry may
+carry them, and say how the map is lit:
+
+```json
+"maps": [
+  {
+    "name": "Old Mill",
+    "image": { "file": "Old Mill.webp" },
+    "grid": { "type": "square", "size": 100, "distancePerCell": 5, "offsetX": 0, "offsetY": 0 },
+    "lighting": "dark",
+    "walls": {
+      "walls": [{ "points": [0, 0, 500, 0, 500, 500] }],
+      "portals": [{ "bounds": [{ "x": 200, "y": 500 }, { "x": 300, "y": 500 }], "closed": true }],
+      "lights": [{ "position": { "x": 200, "y": 200 }, "range": 400, "color": "#ff9900" }]
+    }
+  }
+]
+```
+
+- `walls` holds `walls` (lines as `[x1, y1, x2, y2, …]` in `points`), `portals` (doors: the two ends
+  in `bounds`, `closed` true or false; `doors` is read as the same list) and `lights` (`position`,
+  `range` in pixels, `color`, `shadows` false for a light that shines through walls). A plain list of
+  lines (`"walls": [[0, 0, 500, 0], …]`) is read as walls. `vtt` is read as `walls`. Points are image
+  pixels, like pins.
+- `lighting`: `"day"` (or left out) = the party sees as far as their line of sight goes; `"dark"`
+  (also `night`) = only their own range and lit areas; `"clock"` (also `time`) = day from 06:00 to
+  18:00 on the campaign's clock.
+- `wallsBlockSight`: `false` lets the party see through walls (they still show on the DM's map).
+- `grid.offsetX` / `offsetY` move the grid's first line from the image's corner, in pixels.
+- `sceneSize` (`{ "width", "height" }`) says the walls, grid and lights were drawn for a picture of
+  that size (another tool's scene). They are scaled to the image you import with them.
+- Doors open and lights switched off are kept per campaign, not in the bundle.
 
 ### Map layers
 

@@ -1,11 +1,12 @@
 import { memo } from 'react'
-import { Circle, Group, Layer, Line, Rect } from 'react-konva'
+import { Circle, Group, Layer, Line, Rect, Shape as KonvaShape } from 'react-konva'
 import type { FogShape } from '@shared/domain'
 
 const FOG = '#05060a'
 
 function Shape({ s }: { s: FogShape }) {
   const op = s.mode === 'reveal' ? 'destination-out' : 'source-over'
+  if (s.type === 'area') return <AreaShape rings={s.rings ?? []} fill={FOG} op={op} />
   if (s.type === 'rect') {
     const [x = 0, y = 0, width = 0, height = 0] = s.points
     return <Rect x={x} y={y} width={width} height={height} fill={FOG} globalCompositeOperation={op} perfectDrawEnabled={false} />
@@ -26,6 +27,49 @@ function Shape({ s }: { s: FogShape }) {
       lineJoin="round"
       globalCompositeOperation={op}
       perfectDrawEnabled={false}
+    />
+  )
+}
+
+/** Phase 26: rings filled even-odd (sight with holes in it). Also used to outline sight on the DM map. */
+export function AreaShape({
+  rings,
+  fill,
+  op,
+  stroke,
+  strokeWidth,
+  dash,
+  opacity
+}: {
+  rings: number[][]
+  fill?: string
+  op?: GlobalCompositeOperation
+  stroke?: string
+  strokeWidth?: number
+  dash?: number[]
+  opacity?: number
+}) {
+  return (
+    <KonvaShape
+      listening={false}
+      perfectDrawEnabled={false}
+      fill={fill}
+      fillRule="evenodd"
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      dash={dash}
+      opacity={opacity}
+      globalCompositeOperation={op}
+      sceneFunc={(ctx, shape) => {
+        ctx.beginPath()
+        for (const r of rings) {
+          if (r.length < 6) continue
+          ctx.moveTo(r[0]!, r[1]!)
+          for (let i = 2; i + 1 < r.length; i += 2) ctx.lineTo(r[i]!, r[i + 1]!)
+          ctx.closePath()
+        }
+        ctx.fillStrokeShape(shape)
+      }}
     />
   )
 }

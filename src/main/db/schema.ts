@@ -40,6 +40,7 @@ import type {
   GridType,
   MapFootprint,
   MapLayer,
+  MapLighting,
   MapMedia,
   PinCategory,
   QuestStage,
@@ -144,6 +145,10 @@ export const maps = sqliteTable(
     distancePerCell: real('distance_per_cell').notNull().default(5),
     distanceUnit: text('distance_unit').notNull().default('ft'),
     vtt: text('vtt', { mode: 'json' }).$type<VttData>(),
+    /** Phase 26: day | dark | clock; null = daylight. */
+    lighting: text('lighting').$type<MapLighting>(),
+    /** Phase 26: walls and closed doors stop the party's sight. */
+    wallsBlockSight: integer('walls_block_sight', { mode: 'boolean' }).notNull().default(true),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps
   },
@@ -458,6 +463,10 @@ export const mapStates = sqliteTable(
     fog: text('fog', { mode: 'json' }).$type<FogShape[]>().notNull().default(sql`'[]'`),
     partyX: real('party_x'),
     partyY: real('party_y'),
+    /** Phase 26: door id → open, for doors this campaign changed. */
+    doors: text('doors', { mode: 'json' }).$type<Record<string, boolean>>().notNull().default(sql`'{}'`),
+    /** Phase 26: light id → on, for lights this campaign changed. */
+    lights: text('lights', { mode: 'json' }).$type<Record<string, boolean>>().notNull().default(sql`'{}'`),
     updatedAt: integer('updated_at').notNull().default(sql`(unixepoch() * 1000)`)
   },
   (t) => [primaryKey({ columns: [t.campaignId, t.mapId] })]

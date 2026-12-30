@@ -98,7 +98,8 @@ const api: RealmForgeApi = {
     update: (id, patch) => invoke('maps:update', id, patch),
     delete: (id) => invoke('maps:delete', id),
     floor: (id, change) => invoke('maps:floor', id, change),
-    setPoster: (id, dataUrl, size) => invoke('maps:setPoster', id, dataUrl, size)
+    setPoster: (id, dataUrl, size) => invoke('maps:setPoster', id, dataUrl, size),
+    setVtt: (id, vtt) => invoke('maps:setVtt', id, vtt)
   },
   pins: {
     list: (mapId, at) => invoke('pins:list', mapId, at ?? null),

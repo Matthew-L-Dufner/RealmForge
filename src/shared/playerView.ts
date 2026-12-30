@@ -106,6 +106,11 @@ export interface PlayerMapScene {
   media?: PlayerMapMedia | null
   /** A video map's still frame (while it loads, when it can't play, or when it isn't sent). */
   posterPath?: string | null
+  /**
+   * Phase 26: what the party sees right now (even-odd rings), sent only while the DM dims what they
+   * can't see now; null or missing = no dimming. Never walls, doors, lights or sight ranges.
+   */
+  sight?: number[][] | null
 }
 
 export interface PlayerHandoutScene {

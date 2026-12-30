@@ -23,6 +23,7 @@ import {
 import { markdownToDoc, type LinkResolver } from '../../shared/markdown'
 import { layerAfter } from '../../shared/mapLayers'
 import { buildingIdOf } from '../../shared/floors'
+import { hasWalls, scaleVtt } from '../../shared/walls'
 import { compareMarkerDates, formatMarkerDate, splitWindow, windowOf, type MarkerDate } from '../../shared/markerVersions'
 import type { StatBlock } from '../../shared/statblock'
 import { abilityMod, levelFromClasses } from '../../renderer/lib/dnd'
@@ -552,12 +553,15 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           result.counts.mapUpdates++
           continue
         }
+        // Phase 26: walls and grid drawn for another tool's scene size are fitted to the picture.
+        const fit = m.sceneSize ? img.width / m.sceneSize.width : 1
+        const walls = m.walls ? scaleVtt(m.walls, fit) : null
         const rec = repo.insertMap(db, {
           name: m.name,
           parentMapId: null,
           layer: m.layer ?? null,
           ...(m.layerZoom ? { layerZoom: m.layerZoom } : {}),
-          kind: img.vtt ? 'vtt' : 'image',
+          kind: img.vtt || walls ? 'vtt' : 'image',
           imagePath: img.path,
           media: img.media,
           width: img.width,
@@ -565,14 +569,16 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           gridType: m.grid?.type ?? 'square',
           // A video's VTT export gives the grid, unless the bundle sets one.
           gridVisible: m.grid?.visible ?? !!img.vtt,
-          gridSize: m.grid?.size ?? img.vtt?.gridSize ?? 70,
-          gridOffsetX: 0,
-          gridOffsetY: 0,
+          gridSize: m.grid ? m.grid.size * fit : (img.vtt?.gridSize ?? 70),
+          gridOffsetX: (m.grid?.offsetX ?? 0) * fit,
+          gridOffsetY: (m.grid?.offsetY ?? 0) * fit,
           gridColor: '#ffffff',
           gridOpacity: 0.25,
           distancePerCell: m.grid?.distancePerCell ?? 5,
           distanceUnit: m.grid?.unit ?? 'ft',
-          vtt: img.vtt?.data ?? null
+          vtt: walls ?? img.vtt?.data ?? null,
+          lighting: m.lighting ?? null,
+          wallsBlockSight: m.wallsBlockSight ?? true
         })
         add('map', rec.id, rec.name)
         result.counts.maps++
@@ -635,14 +641,23 @@ export function applyBundle(db: WorldDb, worldDir: string, campaignId: string | 
           // Only what the entry gives changes; the image, name and anything left out stay as they are.
           if (src.layer) patch.layer = src.layer
           if (src.layerZoom) patch.layerZoom = src.layerZoom
+          const fit = src.sceneSize ? rec.width / src.sceneSize.width : 1
           if (src.grid)
             Object.assign(patch, {
               gridType: src.grid.type,
               gridVisible: src.grid.visible,
-              gridSize: src.grid.size,
+              gridSize: src.grid.size * fit,
+              ...(src.grid.offsetX !== undefined ? { gridOffsetX: src.grid.offsetX * fit, gridOffsetY: (src.grid.offsetY ?? 0) * fit } : {}),
               distancePerCell: src.grid.distancePerCell,
               distanceUnit: src.grid.unit
             })
+          if (src.lighting !== undefined) patch.lighting = src.lighting
+          if (src.wallsBlockSight !== undefined) patch.wallsBlockSight = src.wallsBlockSight
+          // Phase 26: walls come in only where the map has none, so the DM's own drawing stays.
+          if (src.walls) {
+            if (hasWalls(rec.vtt)) result.warnings.push(`Map "${src.name}" keeps its own walls (the imported ones were left out).`)
+            else rec = repo.setMapVtt(db, rec.id, { ...(rec.vtt ?? {}), ...scaleVtt(src.walls, fit), lights: [...(rec.vtt?.lights ?? []), ...scaleVtt(src.walls, fit).lights] })
+          }
         }
         if (src.footprint) {
           if (patch.parentMapId ?? rec.parentMapId) patch.footprint = src.footprint

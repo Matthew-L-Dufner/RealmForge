@@ -138,7 +138,7 @@ export function MapSidebar() {
     <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-card/30">
       <div className="flex h-11 items-center gap-2 border-b border-border px-3">
         <h2 className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Maps</h2>
-        <Tooltip content="Import map (image, video, .dd2vtt, .uvtt)">
+        <Tooltip content="Import map (image, video, .dd2vtt, .uvtt, Foundry scene + picture)">
           <Button variant="ghost" size="icon-sm" onClick={() => void importDialog(null)} aria-label="Import map">
             <ImagePlus />
           </Button>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Circle, Group, Image as KImage, Layer, Line, Rect, Stage } from 'react-konva'
 import { assetUrl } from '@preload/types'
 import type { FogShape, MapFootprint, MapLayer, MapRecord, PinRecord, TrackerRecord, ZoneRecord } from '@shared/domain'
-import { TRACKER_COLORS, normalizeRoutine } from '@shared/tracker'
+import { TRACKER_COLORS, normalizeRoutine, pxPerFoot } from '@shared/tracker'
 import { rectFromCorners, thinPath } from '../../lib/fog'
 import {
   MAX_ZOOM,
@@ -24,9 +24,12 @@ import { usePlayerView } from '../../stores/playerViewStore'
 import { usePastLock } from '../../stores/pastLock'
 import { useMaps, type ViewState } from '../../stores/mapStore'
 import { useUi } from '../../stores/uiStore'
-import { useCreatures, useEncounters, useParty, useTrackers } from '../../stores/codexStores'
-import { areaFromDrag, areaGeometry, areaLabel, battleEncounter, visionReveals } from '../../lib/battleMap'
-import { partyEyes } from '../../lib/playerFrame'
+import { useCreatures, useEncounters, useParty, useTrackers, useWiki } from '../../stores/codexStores'
+import { areaFromDrag, areaGeometry, areaLabel, battleEncounter } from '../../lib/battleMap'
+import { partyVision } from '../../lib/playerFrame'
+import { sightFog, sightPolygon, sightSegments, sightWorld } from '../../lib/vision'
+import { addDoor, addLight, addWall, eraseAt, snapWallPoint } from '../../lib/wallEdit'
+import { setMapWalls, toggleDoor, undoWalls } from '../../stores/wallActions'
 import { useBattle } from '../../stores/battleStore'
 import { dmTokenViews, keepVision, moveToken } from '../../stores/battleActions'
 import { AreaShapeView, BattleLayer } from './BattleLayer'
@@ -35,13 +38,13 @@ import { AreaPanel } from './AreaPanel'
 import { useTrackerRuntime } from '../../stores/trackerStore'
 import { TrackerLayer } from './TrackerLayer'
 import { CalibrateDialog } from './CalibrateDialog'
-import { FogDraftOutline, FogLayer } from './FogLayer'
+import { AreaShape, FogDraftOutline, FogLayer } from './FogLayer'
 import { FogPanel } from './FogPanel'
 import { PartyToken } from './PartyToken'
 import { GridOverlay } from './GridLayer'
 import { GridSettingsPanel } from './GridSettingsPanel'
 import { CAMPAIGN_TOOLS, MapToolbar } from './MapToolbar'
-import { useWorld } from '../../stores/worldStore'
+import { useActiveCampaign, useWorld } from '../../stores/worldStore'
 import { PinLayer } from './PinLayer'
 import { translatePolygon } from '../../lib/zones'
 import { cn } from '../../lib/utils'
@@ -49,7 +52,8 @@ import { useHtmlImage } from './useHtmlImage'
 import { useDocumentVisible, useMapPicture } from './useMapPicture'
 import { mediaOf, stillPath } from '../../lib/mapMedia'
 import { clockOf, useMediaClocks } from '../../stores/mapMediaStore'
-import { VttOverlay } from './VttOverlay'
+import { DoorHandles, VttOverlay, WallDraft } from './VttOverlay'
+import { WallsPanel } from './WallsPanel'
 import { ZoneLayer } from './ZoneLayer'
 import { LayersPanel } from './LayersPanel'
 import { MapTimePanel } from './MapTimePanel'
@@ -119,7 +123,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const fleeing = useTrackerRuntime((s) => s.fleeing)
   const setTool = useMaps((s) => s.setTool)
   const showWalls = useMaps((s) => s.showWalls)
-  const toggleWalls = useMaps((s) => s.toggleWalls)
+  // Phase 26: drawing walls, doors and lights (W), and what the party sees.
+  const wallTool = useMaps((s) => s.wallTool)
+  const wallLightFt = useMaps((s) => s.wallLightFt)
+  const showSight = useMaps((s) => s.showSight)
   const storedView = useMaps((s) => s.views[map.id])
   const setStoredView = useMaps((s) => s.setView)
   const createPin = useMaps((s) => s.createPin)
@@ -155,7 +162,9 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const areas = useBattle((s) => s.areas)
   const mapAreas = useMemo(() => areas.filter((a) => a.mapId === map.id), [areas, map.id])
   const shareRuler = useBattle((s) => s.shareRuler)
-  const visionFt = usePlayerView((s) => s.settings.visionFt)
+  const pvSettings = usePlayerView((s) => s.settings)
+  const wiki = useWiki((s) => s.items)
+  const campaign = useActiveCampaign()
   /** A spell area being dragged out: from its point of origin to the pointer. */
   const [areaDraft, setAreaDraft] = useState<{ origin: Vec; to: Vec } | null>(null)
   useEffect(() => {
@@ -237,6 +246,13 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     zoneDraftRef.current = typeof next === 'function' ? next(zoneDraftRef.current) : next
     setZoneDraftState(zoneDraftRef.current)
   }, [])
+  /** The wall (or door) being drawn with the walls tool, mirrored in a ref like the zone draft. */
+  const [wallDraft, setWallDraftState] = useState<Vec[]>([])
+  const wallDraftRef = useRef<Vec[]>([])
+  const setWallDraft = useCallback((next: Vec[] | ((d: Vec[]) => Vec[])) => {
+    wallDraftRef.current = typeof next === 'function' ? next(wallDraftRef.current) : next
+    setWallDraftState(wallDraftRef.current)
+  }, [])
 
   /* ------------------------------ sizing ------------------------------ */
 
@@ -307,10 +323,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     setHover(null)
     setFogDraft(null)
     setAreaDraft(null)
+    setWallDraft([])
     fogStart.current = null
     fogPath.current = []
     fogPoly.current = []
-    if (tool === 'fog') setGridOpen(false)
+    if (tool === 'fog' || tool === 'walls') setGridOpen(false)
     const container = stageRef.current?.container()
     if (container) container.style.cursor = ''
   }, [tool])
@@ -344,6 +361,12 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         useMapState.getState().undoFog(map.id)
         return
       }
+      if (tool === 'walls' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (wallDraftRef.current.length > 0) setWallDraft((d) => d.slice(0, -1))
+        else undoWalls(map.id)
+        return
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') {
         if (placingChild) {
@@ -362,12 +385,13 @@ export function MapCanvas({ map }: { map: MapRecord }) {
           return
         }
         // Consume Esc for in-progress map gestures before the global handler closes drawers.
-        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0 || fogDraft || areaDraft) {
+        if (ruler.points.length > 0 || calStart || zoneDraft.length > 0 || fogDraft || areaDraft || wallDraft.length > 0) {
           e.stopImmediatePropagation()
           setRuler({ points: [], done: false })
           setCalStart(null)
           setZoneDraft([])
           setAreaDraft(null)
+          setWallDraft([])
           cancelFog()
         } else if (selectedToken) {
           e.stopImmediatePropagation()
@@ -394,6 +418,10 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         finishFogPoly()
         return
       }
+      if (e.key === 'Enter' && tool === 'walls') {
+        finishWall()
+        return
+      }
       const k = e.key.toLowerCase()
       if (k === 'pageup' || k === 'pagedown') {
         const target = nextFloor(maps, map.id, k === 'pageup' ? 1 : -1)
@@ -403,8 +431,8 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         }
         return
       }
-      if (tool === 'fog' && (k === '1' || k === '2' || k === '3')) {
-        useMaps.getState().setFogOptions({ fogBrush: k === '1' ? 'rect' : k === '2' ? 'brush' : 'poly' })
+      if (tool === 'fog' && (k === '1' || k === '2' || k === '3' || k === '4')) {
+        useMaps.getState().setFogOptions({ fogBrush: k === '1' ? 'rect' : k === '2' ? 'brush' : k === '3' ? 'poly' : 'room' })
         return
       }
       if (k === 'm' && media) {
@@ -423,7 +451,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       else if (k === 'g') setGridOpen((o) => !o)
       else if (k === 'l') setLayersOpen(!layersOpen)
       else if (k === 'h') setTimeOpen(!timeOpen)
-      else if (k === 'w' && map.vtt) toggleWalls()
+      else if (k === 'w') setTool(tool === 'walls' ? 'select' : 'walls')
       else if (k === 'f') fit()
       else if (k === '+' || k === '=') zoomBy(1.25)
       else if (k === '-' || k === '_') zoomBy(0.8)
@@ -445,7 +473,14 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   /** Drawing something or placing a sub-map: the wheel only zooms this map. */
   const busy = () =>
     !!placingChild ||
-    !!alignFloor || tool === 'path' || ruler.points.length > 0 || !!calStart || zoneDraft.length > 0 || !!fogDraft || !!areaDraft
+    !!alignFloor ||
+    tool === 'path' ||
+    ruler.points.length > 0 ||
+    !!calStart ||
+    zoneDraft.length > 0 ||
+    !!fogDraft ||
+    !!areaDraft ||
+    wallDraft.length > 0
 
   const onWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault()
@@ -499,6 +534,11 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     } else if (tool === 'fog' && fogBrush === 'poly' && fogEnabled) {
       fogAlt.current = e.evt.altKey
       onFogPolyClick(w)
+    } else if (tool === 'fog' && fogBrush === 'room' && fogEnabled) {
+      fogAlt.current = e.evt.altKey
+      revealRoom(w)
+    } else if (tool === 'walls') {
+      onWallClick(w, e.evt.altKey)
     } else if (tool === 'party') {
       placeParty(w)
     } else if (tool === 'tracker') {
@@ -517,13 +557,21 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   /* ------------------------------- fog -------------------------------- */
 
   const fogEnabled = !!mapState?.fogEnabled
-  // What the party sees: the DM map shows the vision circles the players get (faded like the fog).
+  // What the party sees: the DM map shows the vision the players get (faded like the fog). Phase 26:
+  // in *What they can see* mode it stops at walls, closed doors and darkness, as for the players.
+  const vision = useMemo(
+    () =>
+      inCampaign && mapState
+        ? partyVision({ settings: pvSettings, encounters, selectedEncounterId, mapStates: { [map.id]: mapState }, party, wiki, campaign }, map)
+        : null,
+    [inCampaign, mapState, pvSettings, encounters, selectedEncounterId, party, wiki, campaign, map]
+  )
   const dmFog = useMemo(() => {
     const saved = mapState?.fog ?? []
-    if (!fogEnabled || !visionFt) return saved
-    const eyes = partyEyes({ encounters, selectedEncounterId, mapStates: mapState ? { [map.id]: mapState } : {} }, map.id)
-    return [...saved, ...visionReveals(map, eyes, visionFt)]
-  }, [mapState, fogEnabled, visionFt, encounters, selectedEncounterId, map])
+    return vision && vision.reveals.length > 0 ? [...saved, ...vision.reveals] : saved
+  }, [mapState, vision])
+  /** The outline of what the party sees (Walls panel switch). */
+  const sightOutline = useMemo(() => (showSight && vision ? vision.rings() : null), [showSight, vision])
   const effectiveMode = (): FogShape['mode'] => (fogAlt.current ? (fogMode === 'reveal' ? 'hide' : 'reveal') : fogMode)
 
   const cancelFog = () => {
@@ -536,6 +584,64 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   const commitFog = (shape: FogShape) => {
     useMapState.getState().addFog(map.id, shape, map.width, map.height)
     setFogDraft(null)
+  }
+
+  /* --------------------------- room reveal ---------------------------- */
+
+  // Phase 26: the Room brush (4) reveals what can be seen from a spot, stopped by the map's walls and
+  // closed doors (whatever *Walls block sight* says: it is a way to draw fog).
+  const roomWorld = useMemo(
+    () => (tool === 'fog' && fogBrush === 'room' ? sightWorld(sightSegments(map.vtt, mapState?.doors), map.width, map.height) : null),
+    [tool, fogBrush, map.vtt, map.width, map.height, mapState?.doors]
+  )
+  const roomAt = (p: Vec) => (roomWorld ? sightPolygon({ x: Math.round(p.x), y: Math.round(p.y) }, roomWorld, null) : null)
+  const roomPreview = useMemo(
+    () => (roomWorld && hover && hover.x >= 0 && hover.y >= 0 && hover.x <= map.width && hover.y <= map.height ? roomAt(hover) : null),
+    // roomAt only reads roomWorld.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [roomWorld, hover, map.width, map.height]
+  )
+  const revealRoom = (w: Vec) => {
+    if (w.x < 0 || w.y < 0 || w.x > map.width || w.y > map.height) return
+    const ring = roomAt(w)
+    const shape = ring ? sightFog([ring], effectiveMode()) : null
+    if (shape) commitFog(shape)
+  }
+
+  /* ------------------------------ walls ------------------------------- */
+
+  const wallTol = () => 10 / scale
+  const finishWall = () => {
+    const pts = wallDraftRef.current
+    setWallDraft([])
+    if (pts.length >= 2) void setMapWalls(map.id, addWall(map.vtt, pts))
+  }
+  const onWallClick = (w: Vec, free: boolean) => {
+    if (w.x < 0 || w.y < 0 || w.x > map.width || w.y > map.height) return
+    if (wallTool === 'erase') {
+      const next = eraseAt(map.vtt, w, wallTol())
+      if (next) void setMapWalls(map.id, next)
+      return
+    }
+    if (wallTool === 'light') {
+      void setMapWalls(map.id, addLight(map.vtt, map, w, wallLightFt))
+      return
+    }
+    const p = snapWallPoint(w, map.vtt, map, wallTol(), free)
+    const draft = wallDraftRef.current
+    if (wallTool === 'door') {
+      const start = draft[0]
+      if (!start) setWallDraft([p])
+      else {
+        setWallDraft([])
+        void setMapWalls(map.id, addDoor(map.vtt, start, p))
+      }
+      return
+    }
+    // Clicking the last point again (the second click of a double-click) ends the wall.
+    const last = draft[draft.length - 1]
+    if (last && Math.hypot(last.x - p.x, last.y - p.y) * scale < 4) finishWall()
+    else setWallDraft((d) => [...d, p])
   }
 
   const brushShape = (pts: Vec[]): FogShape => ({
@@ -728,7 +834,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
 
   const onMouseMove = () => {
     onAreaMove()
-    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone' || tool === 'path') setHover(worldPointer())
+    if (tool === 'ruler' || tool === 'calibrate' || tool === 'zone' || tool === 'path' || tool === 'walls') setHover(worldPointer())
     if (tool === 'fog') {
       setHover(worldPointer())
       onFogMove()
@@ -740,6 +846,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
     if (tool === 'ruler') setRuler({ points: [], done: false })
     if (tool === 'calibrate') setCalStart(null)
     if (tool === 'zone') setZoneDraft((d) => d.slice(0, -1))
+    if (tool === 'walls') setWallDraft((d) => d.slice(0, -1))
     if (tool === 'path') {
       const t = pathTracker()
       if (t) {
@@ -854,8 +961,23 @@ export function MapCanvas({ map }: { map: MapRecord }) {
   )
   const crosshair = tool !== 'select'
 
+  const wallHint =
+    wallTool === 'wall'
+      ? wallDraft.length === 0
+        ? 'Click to start a wall · points snap to wall ends and grid corners (Alt: no snapping)'
+        : 'Click to add points · Enter or double-click ends the wall · right-click takes back a point'
+      : wallTool === 'door'
+        ? wallDraft.length === 0
+          ? 'Click one end of a door'
+          : 'Click the other end of the door'
+        : wallTool === 'erase'
+          ? 'Click a wall, door or light to remove it'
+          : `Click to place a light reaching ${wallLightFt} ft`
+
   const hint =
-    tool === 'pin'
+    tool === 'walls'
+      ? wallHint
+      : tool === 'pin'
       ? 'Click the map to drop a pin'
       : tool === 'ruler'
         ? ruler.points.length === 0
@@ -930,11 +1052,18 @@ export function MapCanvas({ map }: { map: MapRecord }) {
               />
             )}
             <GridOverlay map={map} scale={scale} />
-            {showWalls && map.vtt && <VttOverlay vtt={map.vtt} scale={scale} />}
+            {(showWalls || tool === 'walls') && map.vtt && (
+              <VttOverlay vtt={map.vtt} scale={scale} doors={inCampaign ? mapState?.doors : null} lights={inCampaign ? mapState?.lights : null} />
+            )}
           </Layer>
 
           {fogEnabled && mapState && (
             <FogLayer width={map.width} height={map.height} shapes={dmFog} draft={tool === 'fog' ? fogDraft : null} opacity={0.5} />
+          )}
+          {fogEnabled && sightOutline && sightOutline.length > 0 && (
+            <Layer listening={false}>
+              <AreaShape rings={sightOutline} stroke="#f5b544" strokeWidth={1.5 / scale} dash={[8 / scale, 6 / scale]} opacity={0.75} />
+            </Layer>
           )}
 
           {regions.length > 0 && (
@@ -1037,11 +1166,33 @@ export function MapCanvas({ map }: { map: MapRecord }) {
             />
           )}
 
+          {inCampaign &&
+            mapState &&
+            map.vtt &&
+            map.vtt.portals.length > 0 &&
+            (showWalls || tool === 'walls' || pvSettings.visionMode === 'sight') && (
+              <Layer listening={tool === 'select' && !viewingPast}>
+                <DoorHandles portals={map.vtt.portals} doors={mapState.doors} scale={scale} onToggle={(id) => toggleDoor(map, id)} />
+              </Layer>
+            )}
+
           {placingChild && placeBox && <PlacementLayer child={placingChild} box={placeBox} scale={scale} onChange={setPlaceBox} />}
           {alignFloor && alignBox && <PlacementLayer child={alignFloor} box={alignBox} scale={scale} onChange={setAlignBox} />}
 
           <Layer listening={false}>
             {tool === 'fog' && <FogDraftOutline draft={fogDraft} scale={scale} />}
+            {tool === 'fog' && fogBrush === 'room' && fogEnabled && roomPreview && (
+              <AreaShape rings={[roomPreview]} stroke={fogMode === 'reveal' ? '#f5b544' : '#94a3b8'} strokeWidth={1.5 / scale} dash={[6 / scale, 4 / scale]} />
+            )}
+            {tool === 'walls' && (wallTool === 'wall' || wallTool === 'door') && (
+              <WallDraft points={wallDraft} hover={hover ? snapWallPoint(hover, map.vtt, map, wallTol(), false) : null} scale={scale} door={wallTool === 'door'} />
+            )}
+            {tool === 'walls' && (wallTool === 'wall' || wallTool === 'door') && hover && wallDraft.length === 0 && (
+              <Circle {...snapWallPoint(hover, map.vtt, map, wallTol(), false)} radius={4 / scale} fill={wallTool === 'door' ? '#f97316' : '#22d3ee'} />
+            )}
+            {tool === 'walls' && wallTool === 'light' && hover && (
+              <Circle x={hover.x} y={hover.y} radius={wallLightFt * pxPerFoot(map)} stroke="#ffd9a0" strokeWidth={1.5 / scale} dash={[6 / scale, 4 / scale]} />
+            )}
             {tool === 'fog' && fogBrush === 'brush' && fogEnabled && hover && (
               <Circle x={hover.x} y={hover.y} radius={fogRadius / scale} stroke={fogMode === 'reveal' ? '#f5b544' : '#94a3b8'} strokeWidth={1.5 / scale} dash={[4 / scale, 4 / scale]} />
             )}
@@ -1191,7 +1342,6 @@ export function MapCanvas({ map }: { map: MapRecord }) {
       )}
 
       <MapToolbar
-        hasVtt={!!map.vtt}
         animation={media ? { paused: mediaClock.pausedAt != null, onToggle: () => togglePause(map.id) } : null}
         gridOpen={gridOpen}
         onToggleGrid={() => setGridOpen((o) => !o)}
@@ -1203,6 +1353,7 @@ export function MapCanvas({ map }: { map: MapRecord }) {
         onZoom={(f) => zoomBy(f)}
       />
       {tool === 'fog' && <FogPanel map={map} onClose={() => setTool('select')} />}
+      {tool === 'walls' && <WallsPanel map={map} onClose={() => setTool('select')} />}
       {tool === 'area' && <AreaPanel map={map} inCampaign={inCampaign} onClose={() => setTool('select')} />}
       {tool === 'ruler' && inCampaign && (
         <button

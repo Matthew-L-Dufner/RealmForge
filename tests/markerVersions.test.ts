@@ -273,7 +273,7 @@ describe('markers over time in the world database', () => {
       )
       .run(worldId)
     old.prepare("INSERT INTO map_pins (id, map_id, x, y, title, created_at, updated_at) VALUES ('p', ?, 1, 2, 'Old pin', 0, 0)").run(m.id)
-    expect(runMigrations(old, all)).toEqual(['0020_marker_versions', '0021_map_floors', '0022_map_media'])
+    expect(runMigrations(old, all)).toEqual(['0020_marker_versions', '0021_map_floors', '0022_map_media', '0023_wall_vision'])
     const pins = repo.listPins(odb, m.id, null)
     expect(pins).toHaveLength(1)
     expect(pins[0]).toMatchObject({ title: 'Old pin', baseId: null, validFrom: null, validUntil: null, eraId: null, removed: false })

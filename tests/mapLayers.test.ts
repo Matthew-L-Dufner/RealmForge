@@ -465,7 +465,7 @@ describe('migration 0019', () => {
       `INSERT INTO maps (id, world_id, name, kind, image_path, width, height) VALUES ('m', 'w', 'Old map', 'image', 'maps/m.png', 100, 80)`
     ).run()
     old.prepare(`INSERT INTO map_pins (id, map_id, x, y) VALUES ('p', 'm', 1, 2)`).run()
-    expect(runMigrations(old, all)).toEqual(['0019_map_layers', '0020_marker_versions', '0021_map_floors', '0022_map_media'])
+    expect(runMigrations(old, all)).toEqual(['0019_map_layers', '0020_marker_versions', '0021_map_floors', '0022_map_media', '0023_wall_vision'])
     const db = drizzle(old, { schema })
     expect(repo.getMap(db, 'm')).toMatchObject({ layer: null, footprint: null, layerZoom: 2 })
     expect(repo.getPin(db, 'p')).toMatchObject({ layer: null })

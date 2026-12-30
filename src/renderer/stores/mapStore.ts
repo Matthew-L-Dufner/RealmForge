@@ -14,7 +14,10 @@ import { useUi } from './uiStore'
 import { useWorld } from './worldStore'
 
 /** `tracker` places NPC/monster tokens; `path` adds patrol waypoints to `pathTrackerId`; `area` draws spell areas. */
-export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party' | 'tracker' | 'path' | 'area'
+export type MapTool = 'select' | 'pin' | 'ruler' | 'calibrate' | 'zone' | 'fog' | 'party' | 'tracker' | 'path' | 'area' | 'walls'
+
+/** Phase 26: what a click does with the walls tool (W). */
+export type WallTool = 'wall' | 'door' | 'erase' | 'light'
 
 export interface ViewState {
   scale: number
@@ -59,6 +62,11 @@ interface MapState {
   pathTrackerId: string | null
   newPinCategory: PinCategory
   showWalls: boolean
+  /** Phase 26: the walls tool's mode and the radius of new lights (feet). */
+  wallTool: WallTool
+  wallLightFt: number
+  /** Outline what the party sees on the DM map (`rf.showSight`). */
+  showSight: boolean
   /** Remembered zoom/pan per map for the session. */
   views: Record<string, ViewState>
   /** Fog tool options. `fogRadius` is in screen pixels. */
@@ -95,6 +103,8 @@ interface MapState {
   editPath(trackerId: string): void
   setNewPinCategory(category: PinCategory): void
   toggleWalls(): void
+  setWallOptions(patch: Partial<Pick<MapState, 'wallTool' | 'wallLightFt' | 'showWalls'>>): void
+  setShowSight(on: boolean): void
   setView(mapId: string, view: ViewState): void
   setFogOptions(patch: Partial<Pick<MapState, 'fogMode' | 'fogBrush' | 'fogRadius'>>): void
   setZoomThrough(on: boolean): void
@@ -170,6 +180,9 @@ export const useMaps = create<MapState>((set, get) => {
     pathTrackerId: null,
     newPinCategory: 'location',
     showWalls: false,
+    wallTool: 'wall',
+    wallLightFt: 30,
+    showSight: readFlag('rf.showSight', true),
     views: {},
     fogMode: 'reveal',
     fogBrush: 'rect',
@@ -272,6 +285,11 @@ export const useMaps = create<MapState>((set, get) => {
     editPath: (trackerId) => set({ tool: 'path', pathTrackerId: trackerId }),
     setNewPinCategory: (newPinCategory) => set({ newPinCategory }),
     toggleWalls: () => set({ showWalls: !get().showWalls }),
+    setWallOptions: (patch) => set(patch),
+    setShowSight: (showSight) => {
+      writeFlag('rf.showSight', showSight)
+      set({ showSight })
+    },
     setView: (mapId, view) => set({ views: { ...get().views, [mapId]: view } }),
     setFogOptions: (patch) => set(patch),
     setZoomThrough: (zoomThrough) => {
