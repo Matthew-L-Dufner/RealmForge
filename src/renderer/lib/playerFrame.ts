@@ -44,6 +44,9 @@ import { sortByInitiative } from './encounter'
 import { pinShownAt } from './mapLayers'
 import { buildingFloors, floorLabel, partyFloorId } from '@shared/floors'
 import { areaGeometry, areaLabel, runningEncounter, sideOf, tokenPx, tokenSquares, tokensOn, visionReveals, type BattleArea } from './battleMap'
+import { pxPerFoot } from '@shared/tracker'
+import { cachedSightScene, characterDarkFt, circleSight, inSight, partySight, sightFog, usesSight, type Eye, type SightRings } from './vision'
+import type { Vec } from './mapMath'
 
 export type PlayerSceneMode = 'map' | 'board' | 'handout' | 'blank'
 
@@ -85,6 +88,17 @@ export interface PlayerViewSettings {
   visionFt: number | null
   /** What the party saw stays revealed: the DM map adds it to the fog as tokens move on. */
   visionKeep: boolean
+  /**
+   * Phase 26: `sight` = what they can see (walls, closed doors and darkness stop it; `visionFt` on
+   * maps with no walls in daylight); `radius` (or missing) = within `visionFt` of each eye.
+   */
+  visionMode?: 'radius' | 'sight'
+  /** The party's light in the dark, in feet (bright plus dim); 0 or missing = none. */
+  partyLightFt?: number
+  /** Explored areas the party can't see right now are darkened on the table's screen. */
+  dimUnseen?: boolean
+  /** Creatures (battle tokens that aren't PCs, and tracker tokens) show only where the party sees now. */
+  hideUnseen?: boolean
   /** Phase 24: name the floor of a building on the Player View ("Cellar"). */
   showFloorName?: boolean
   /** Phase 25: video maps and animated GIFs move on the table's screen (off = their still frame). */
@@ -111,6 +125,10 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerViewSettings = {
   followSquares: 16,
   visionFt: null,
   visionKeep: false,
+  visionMode: 'radius',
+  partyLightFt: 0,
+  dimUnseen: false,
+  hideUnseen: true,
   showFloorName: false,
   animateMaps: true
 }
@@ -167,7 +185,9 @@ export interface FrameInputs {
 export function battleTokens(
   inp: Pick<FrameInputs, 'encounters' | 'party' | 'creatures' | 'selectedEncounterId'>,
   map: MapRecord,
-  fog: FogShape[] | null
+  fog: FogShape[] | null,
+  /** Phase 26: with *Hide creatures out of sight*, whether the party sees a point right now. */
+  seen?: ((p: Vec) => boolean) | null
 ): PlayerBattleToken[] {
   const enc = runningEncounter(inp.encounters, inp.selectedEncounterId)
   if (!enc) return []
@@ -176,6 +196,7 @@ export function battleTokens(
   for (const c of tokensOn(enc, map.id)) {
     if (c.hidden || c.token.hidden) continue
     if (c.kind !== 'pc' && fog && isFogged(fog, c.token)) continue
+    if (c.kind !== 'pc' && seen && !seen(c.token)) continue
     const pc = c.kind === 'pc' ? inp.party.find((p) => p.id === c.refId) : undefined
     const creature = c.kind === 'creature' && c.refId ? creatures.get(c.refId) : undefined
     const cur = pc ? pc.hpCurrent : c.hpCurrent
@@ -217,14 +238,81 @@ function playerAreas(inp: FrameInputs, map: MapRecord): PlayerArea[] {
     .map((a) => ({ ...areaGeometry(a, map), id: a.id, color: a.color, label: areaLabel(a), labelX: a.x, labelY: a.y }))
 }
 
+/** What partyVision needs. */
+export type VisionInputs = Pick<FrameInputs, 'settings' | 'encounters' | 'mapStates' | 'selectedEncounterId' | 'party' | 'wiki' | 'campaign'>
+
+/**
+ * Phase 26: the party's eyes on a map with how far each sees in the dark: a PC token as far as its
+ * own range (`token.sightFt`), else the greater of its darkvision and the party's light; the party
+ * token as far as the best darkvision in the party or the party's light.
+ */
+export function visionEyes(inp: Omit<VisionInputs, 'campaign'>, mapId: string): Eye[] {
+  const light = Math.max(0, inp.settings.partyLightFt ?? 0)
+  const dark = new Map(inp.party.map((pc) => [pc.id, characterDarkFt(pc, inp.wiki)]))
+  const best = Math.max(0, ...dark.values())
+  const out: Eye[] = []
+  const st = inp.mapStates[mapId]
+  if (st && st.partyX !== null && st.partyY !== null) out.push({ x: st.partyX, y: st.partyY, darkFt: Math.max(best, light) })
+  for (const c of tokensOn(runningEncounter(inp.encounters, inp.selectedEncounterId), mapId)) {
+    if (c.kind !== 'pc' || c.hidden || c.token.hidden) continue
+    const own = c.token.sightFt
+    const darkFt = own != null && Number.isFinite(own) && own >= 0 ? own : Math.max((c.refId && dark.get(c.refId)) || 0, light)
+    out.push({ x: c.token.x, y: c.token.y, darkFt })
+  }
+  return out
+}
+
+/** What the party sees on a map, for the fog, the DM's outline, dimming and hiding creatures. */
+export interface PartyVision {
+  /** Fog edits after the DM's own: circles (by distance) or the sight area. */
+  reveals: FogShape[]
+  /** Sight rings when worked out by walls and light; null in distance mode. */
+  sight: SightRings | null
+  /** Does the party see this point right now? */
+  sees: (p: Vec) => boolean
+  /** The rings players' screens dim outside (worked out on demand: distance mode makes circles). */
+  rings: () => SightRings
+}
+
+/**
+ * The party's vision on a map, or null when it is off (no fog, vision off, or no one of the party on the map). In *What they can
+ * see* mode, walls, closed doors and darkness stop sight; a map with no walls in daylight falls back
+ * to the distance, so it is never revealed whole.
+ */
+export function partyVision(inp: VisionInputs, map: MapRecord): PartyVision | null {
+  const state = inp.mapStates[map.id]
+  const s = inp.settings
+  if (!state?.fogEnabled || s.visionFt == null) return null
+  const eyes = visionEyes(inp, map.id)
+  // No one of the party on this map: the DM's own fog edits are all there is.
+  if (eyes.length === 0) return null
+  const time = inp.campaign?.gameTime ?? null
+  if (s.visionMode === 'sight' && usesSight(map, time)) {
+    const rings = partySight(eyes, cachedSightScene(map, state.doors, state.lights, time))
+    const fog = sightFog(rings)
+    return { reveals: fog ? [fog] : [], sight: rings, sees: (p) => inSight(rings, p), rings: () => rings }
+  }
+  const feet = s.visionFt
+  const r = feet * pxPerFoot(map)
+  return {
+    reveals: visionReveals(map, eyes, feet),
+    sight: null,
+    sees: (p) => eyes.some((e) => Math.hypot(e.x - p.x, e.y - p.y) <= r),
+    rings: () => circleSight(eyes, r)
+  }
+}
+
 /** A map's fog as players see it: the DM's edits, then the party's vision cut away (null = fog off). */
-function playerFog(inp: FrameInputs, map: MapRecord): FogShape[] | null {
+function playerFog(inp: FrameInputs, map: MapRecord, vision = partyVision(inp, map)): FogShape[] | null {
   const state = inp.mapStates[map.id]
   if (!state?.fogEnabled) return null
-  const s = inp.settings
-  // Vision: the fog is cut away around the party (after the DM's own edits, so it always shows what they see).
-  const vision = s.visionFt ? visionReveals(map, partyEyes(inp, map.id), s.visionFt) : []
-  return [...state.fog, ...vision]
+  // Vision goes after the DM's own edits, so it always shows what they see.
+  return [...state.fog, ...(vision?.reveals ?? [])]
+}
+
+/** With *Hide creatures out of sight* on and vision on: whether the party sees a point now. */
+function seenTest(inp: FrameInputs, vision: PartyVision | null): ((p: Vec) => boolean) | null {
+  return vision && inp.settings.hideUnseen !== false ? vision.sees : null
 }
 
 /**
@@ -243,7 +331,8 @@ export function playerMapId(inp: FrameInputs): string | null {
     const cur = enc?.combatants.find((c) => c.id === enc.turnId)
     const floor = cur?.token ? floors.find((f) => f.id === cur.token!.mapId) : undefined
     // Only when the token shows there: a monster's floor under the fog stays unknown.
-    if (floor && battleTokens(inp, floor, playerFog(inp, floor)).some((t) => t.current)) return floor.id
+    const vision = floor ? partyVision(inp, floor) : null
+    if (floor && battleTokens(inp, floor, playerFog(inp, floor, vision), seenTest(inp, vision)).some((t) => t.current)) return floor.id
   }
   if (s.mapId) return partyFloorId(floors, inp.mapStates) ?? base
   return base
@@ -255,11 +344,13 @@ function mapScene(inp: FrameInputs): PlayerScene {
   if (!map) return { kind: 'blank', message: inp.settings.blankMessage }
   const state = inp.mapStates[map.id]
   const s = inp.settings
-  const fogShapes = playerFog(inp, map)
+  const vision = partyVision(inp, map)
+  const fogShapes = playerFog(inp, map, vision)
   const fogOn = fogShapes !== null
   const fog = fogShapes ?? []
+  const seen = seenTest(inp, vision)
   const dmView = inp.dmViews[map.id]
-  const combat = s.showTokens ? battleTokens(inp, map, fogOn ? fog : null) : []
+  const combat = s.showTokens ? battleTokens(inp, map, fogOn ? fog : null, seen) : []
   let view: ViewRect | null = s.followView ? (dmView ?? null) : null
   const turn = s.followTurn ? combat.find((t) => t.current) : undefined
   if (turn) {
@@ -274,7 +365,7 @@ function mapScene(inp: FrameInputs): PlayerScene {
     .filter((p) => p.mapId === map.id && p.playerVisible && !(fogOn && isFogged(fog, p)) && pinShownAt(p, map, layer))
     .map((p) => ({ id: p.id, x: p.x, y: p.y, title: p.title, category: p.category }))
   const tokens = (inp.trackers ?? [])
-    .filter((t) => t.mapId === map.id && t.playerVisible && !(fogOn && isFogged(fog, t)))
+    .filter((t) => t.mapId === map.id && t.playerVisible && !(fogOn && isFogged(fog, t)) && !(seen && !seen(t)))
     .map((t) => ({ id: t.id, x: t.x, y: t.y, color: t.color, label: t.playerLabel }))
   const party =
     state && state.partyX !== null && state.partyY !== null ? { x: state.partyX, y: state.partyY } : null
@@ -304,6 +395,8 @@ function mapScene(inp: FrameInputs): PlayerScene {
     measure: inp.measure && inp.measure.mapId === map.id && inp.measure.points.length >= 4 ? { points: inp.measure.points, label: inp.measure.label } : null,
     view: view ? { x: view.x, y: view.y, width: view.width, height: view.height } : null,
     floor: s.showFloorName && map.floor != null ? floorLabel(map) : null,
+    // Phase 26: only the shape of what they see now (for dimming), never walls, doors, lights or ranges.
+    sight: s.dimUnseen && vision ? vision.rings() : null,
     ...playerMedia(inp, map)
   }
 }

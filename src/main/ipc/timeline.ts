@@ -7,6 +7,7 @@ import { harptos, normalizeCalendar } from '../../shared/calendar'
 import { normalizeSpellcasting } from '../../shared/spellcasting'
 import { normalizeSheet } from '../../shared/pcSheet'
 import { normalizeOverlayState } from '../../shared/speciesOverlay'
+import { cleanStateMap, MAX_LIGHTS } from '../../shared/walls'
 import { connection } from '../db/client'
 import * as repo from '../db/repo'
 import * as timeline from '../db/timeline'
@@ -103,16 +104,12 @@ const READS: Record<string, (s: CampaignSnapshot, args: unknown[], campaignId: s
   'gathering:list': (s) => [...s.finds].sort((a, b) => b.foundAt - a.foundAt || b.createdAt - a.createdAt),
   // Snapshots from before Phase 20 have no crafting projects.
   'crafting:list': (s) => [...(s.crafting ?? [])].sort((a, b) => b.startedAt - a.startedAt || b.createdAt - a.createdAt),
-  'mapState:get': (s, [mapId]): MapStateRecord =>
-    s.mapStates.find((m) => m.mapId === mapId) ?? {
-      campaignId: '',
-      mapId: String(mapId),
-      fogEnabled: false,
-      fog: [],
-      partyX: null,
-      partyY: null,
-      updatedAt: 0
-    },
+  'mapState:get': (s, [mapId]): MapStateRecord => {
+    const found = s.mapStates.find((m) => m.mapId === mapId)
+    // Snapshots from before Phase 26 have no door or light states.
+    if (found) return { ...found, doors: cleanStateMap(found.doors), lights: cleanStateMap(found.lights, MAX_LIGHTS) }
+    return { campaignId: '', mapId: String(mapId), fogEnabled: false, fog: [], partyX: null, partyY: null, doors: {}, lights: {}, updatedAt: 0 }
+  },
   'shops:state': (s, [shopId]): ShopStateRecord => {
     const found = s.shopStates.find((x) => x.shopId === shopId)
     // Snapshots from before Phase 16 have no buyPctSet: a rate other than 50 % was set by the DM.

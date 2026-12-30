@@ -110,6 +110,7 @@ import type {
   WikiPageRecord,
   MapPatch,
   MapRecord,
+  VttData,
   PinCreate,
   PinPatch,
   PinRecord,
@@ -238,6 +239,8 @@ export interface IpcContract {
   'maps:floor': (id: string, change: FloorChange) => MapRecord[]
   /** Phase 25: a video map's still frame (a PNG data URL) and the size the video decoder reports. */
   'maps:setPoster': (id: string, dataUrl: string, size: { width: number; height: number } | null) => MapRecord
+  /** Phase 26: the map's walls, doors and lights (world content); null clears them. */
+  'maps:setVtt': (id: string, vtt: VttData | null) => MapRecord
 
   /** The pins shown on a map: the versions in effect on the open campaign's day, or (no campaign) on `at`. */
   'pins:list': (mapId: string, at?: MarkerDate | null) => PinRecord[]
@@ -636,6 +639,7 @@ export interface RealmForgeApi {
     delete(id: string): Promise<void>
     floor(id: string, change: FloorChange): Promise<MapRecord[]>
     setPoster(id: string, dataUrl: string, size: { width: number; height: number } | null): Promise<MapRecord>
+    setVtt(id: string, vtt: VttData | null): Promise<MapRecord>
   }
   pins: {
     list(mapId: string, at?: MarkerDate | null): Promise<PinRecord[]>

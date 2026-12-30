@@ -119,6 +119,7 @@ import { normalizeSheet } from '../../shared/pcSheet'
 import { normalizeHistoryDates, type HistoryEventCreate, type HistoryEventPatch, type HistoryEventRecord } from '../../shared/history'
 import { defaultCrafting, newCharacterProfession, normalizeZoneResources, type CraftingParams } from '../../shared/professions'
 import { layerAfter, normalizeFootprint, normalizeLayerZoom, readMapLayer } from '../../shared/mapLayers'
+import { cleanStateMap, FOG_AREA_MAX_RINGS, FOG_RING_MAX_NUMBERS, MAX_LIGHTS, normalizeVtt, readMapLighting } from '../../shared/walls'
 import {
   buildingIdOf,
   defaultAlign,
@@ -361,17 +362,25 @@ export type MapInsert = Omit<
   | 'floorAlign'
   | 'media'
   | 'posterPath'
+  | 'lighting'
+  | 'wallsBlockSight'
 > &
-  Partial<Pick<MapRecord, 'layer' | 'footprint' | 'layerZoom' | 'media' | 'posterPath'>> & {
+  Partial<Pick<MapRecord, 'layer' | 'footprint' | 'layerZoom' | 'media' | 'posterPath' | 'lighting' | 'wallsBlockSight'>> & {
     id?: string
   }
 
+/** Phase 26: walls, doors and lights cleaned on the way out, so every door and light has an id (older rows get them from their order). */
+function toMap<T extends MapRecord | undefined>(row: T): T {
+  if (!row) return row
+  return { ...row, vtt: row.vtt ? normalizeVtt(row.vtt) : null, lighting: readMapLighting(row.lighting), wallsBlockSight: row.wallsBlockSight !== false }
+}
+
 export function listMaps(db: WorldDb): MapRecord[] {
-  return db.select().from(maps).orderBy(asc(maps.sortOrder), asc(maps.createdAt)).all() as MapRecord[]
+  return (db.select().from(maps).orderBy(asc(maps.sortOrder), asc(maps.createdAt)).all() as MapRecord[]).map(toMap)
 }
 
 export function getMap(db: WorldDb, id: string): MapRecord | undefined {
-  return db.select().from(maps).where(eq(maps.id, id)).get() as MapRecord | undefined
+  return toMap(db.select().from(maps).where(eq(maps.id, id)).get() as MapRecord | undefined)
 }
 
 export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
@@ -395,6 +404,9 @@ export function insertMap(db: WorldDb, input: MapInsert): MapRecord {
     floorAlign: null,
     media: input.media ?? null,
     posterPath: input.posterPath ?? null,
+    vtt: input.vtt ? normalizeVtt(input.vtt) : null,
+    lighting: readMapLighting(input.lighting),
+    wallsBlockSight: input.wallsBlockSight !== false,
     sortOrder: count,
     createdAt: now,
     updatedAt: now
@@ -433,6 +445,8 @@ export function updateMap(db: WorldDb, id: string, patch: MapPatch): MapRecord {
   if ('layer' in patch) set.layer = readMapLayer(patch.layer)
   if ('footprint' in patch) set.footprint = patch.footprint ? normalizeFootprint(patch.footprint) : null
   if ('layerZoom' in patch) set.layerZoom = normalizeLayerZoom(patch.layerZoom)
+  if ('lighting' in patch) set.lighting = readMapLighting(patch.lighting)
+  if ('wallsBlockSight' in patch) set.wallsBlockSight = patch.wallsBlockSight !== false
   if ('parentMapId' in patch) {
     const parentId = patch.parentMapId ?? null
     if (parentId) {
@@ -623,6 +637,16 @@ export function changeFloor(db: WorldDb, id: string, change: FloorChange): MapRe
  * the decoder reports replaces the one read from the file, scaling the grid, walls and footprints of
  * sub-maps with it, so nothing moves on screen.
  */
+/** Phase 26: a map's walls, doors and lights (the Walls panel, imports); null clears them. World content: every campaign sees it. */
+export function setMapVtt(db: WorldDb, id: string, vtt: unknown): MapRecord {
+  if (!getMap(db, id)) throw new Error(`Map ${id} not found`)
+  db.update(maps)
+    .set({ vtt: vtt == null ? null : normalizeVtt(vtt), updatedAt: Date.now() })
+    .where(eq(maps.id, id))
+    .run()
+  return getMap(db, id)!
+}
+
 export function setMapPoster(db: WorldDb, id: string, posterPath: string, size?: { width: number; height: number } | null): MapRecord {
   const map = getMap(db, id)
   if (!map) throw new Error(`Map ${id} not found`)
@@ -1800,18 +1824,35 @@ export function getMapState(db: WorldDb, campaignId: string, mapId: string): Map
     .from(mapStates)
     .where(and(eq(mapStates.campaignId, campaignId), eq(mapStates.mapId, mapId)))
     .get()
-  return row ?? { campaignId, mapId, fogEnabled: false, fog: [], partyX: null, partyY: null, updatedAt: 0 }
+  if (!row) return { campaignId, mapId, fogEnabled: false, fog: [], partyX: null, partyY: null, doors: {}, lights: {}, updatedAt: 0 }
+  return { ...row, doors: cleanStateMap(row.doors), lights: cleanStateMap(row.lights, MAX_LIGHTS) }
 }
+
+
+const fogNumbers = (list: unknown[]): number[] => list.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)).map((n) => Math.round(n * 10) / 10)
 
 function cleanFog(fog: FogShape[]): FogShape[] {
   return fog
-    .filter((f) => (f.mode === 'reveal' || f.mode === 'hide') && ['rect', 'poly', 'stroke'].includes(f.type) && Array.isArray(f.points))
-    .map((f) => ({
-      mode: f.mode,
-      type: f.type,
-      points: f.points.filter((n) => Number.isFinite(n)).map((n) => Math.round(n * 10) / 10),
-      ...(f.type === 'stroke' ? { radius: Math.max(1, Number(f.radius) || 1) } : {})
-    }))
+    .filter((f) => (f.mode === 'reveal' || f.mode === 'hide') && ['rect', 'poly', 'stroke', 'area'].includes(f.type) && Array.isArray(f.points))
+    .map((f): FogShape => {
+      if (f.type === 'area') {
+        // Rings are filled even-odd: dropping one would turn a hole inside out, so a shape over the limits goes whole.
+        const raw = (Array.isArray(f.rings) ? f.rings : []).filter((r): r is number[] => Array.isArray(r))
+        if (raw.length > FOG_AREA_MAX_RINGS || raw.some((r) => r.length > FOG_RING_MAX_NUMBERS)) return { mode: f.mode, type: 'area', points: [], rings: [] }
+        const rings = raw
+          .map((r) => fogNumbers(r))
+          .map((r) => (r.length % 2 ? r.slice(0, -1) : r))
+          .filter((r) => r.length >= 6)
+        return { mode: f.mode, type: 'area', points: [], rings }
+      }
+      return {
+        mode: f.mode,
+        type: f.type,
+        points: fogNumbers(f.points),
+        ...(f.type === 'stroke' ? { radius: Math.max(1, Number(f.radius) || 1) } : {})
+      }
+    })
+    .filter((f) => f.type !== 'area' || (f.rings?.length ?? 0) > 0)
     .slice(-MAX_FOG_SHAPES)
 }
 
@@ -1821,6 +1862,8 @@ export function updateMapState(db: WorldDb, campaignId: string, mapId: string, p
     ...current,
     ...patch,
     ...(patch.fog ? { fog: cleanFog(patch.fog) } : {}),
+    ...(patch.doors ? { doors: cleanStateMap(patch.doors) } : {}),
+    ...(patch.lights ? { lights: cleanStateMap(patch.lights, MAX_LIGHTS) } : {}),
     campaignId,
     mapId,
     updatedAt: Date.now()
@@ -1829,7 +1872,15 @@ export function updateMapState(db: WorldDb, campaignId: string, mapId: string, p
     .values(next)
     .onConflictDoUpdate({
       target: [mapStates.campaignId, mapStates.mapId],
-      set: { fogEnabled: next.fogEnabled, fog: next.fog, partyX: next.partyX, partyY: next.partyY, updatedAt: next.updatedAt }
+      set: {
+        fogEnabled: next.fogEnabled,
+        fog: next.fog,
+        partyX: next.partyX,
+        partyY: next.partyY,
+        doors: next.doors,
+        lights: next.lights,
+        updatedAt: next.updatedAt
+      }
     })
     .run()
   return getMapState(db, campaignId, mapId)

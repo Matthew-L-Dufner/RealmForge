@@ -1,7 +1,7 @@
 import { Check, Circle as CircleIcon, Crosshair, MonitorPlay, Pause, Shield, Skull, Sparkles, Swords, UserRound, WifiOff, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type Konva from 'konva'
-import { Circle, Group, Image as KImage, Layer, Stage, Text } from 'react-konva'
+import { Circle, Group, Image as KImage, Layer, Rect, Stage, Text } from 'react-konva'
 import { remoteAssetUrl } from '@preload/types'
 import type { JoinStatus, PlayerControlsView, PlayerSheet, SharedView } from '@shared/gameProtocol'
 import {
@@ -17,7 +17,7 @@ import {
 } from '@shared/playerView'
 import { AssetUrlContext, useAssetUrl } from '../renderer/components/assetUrl'
 import { AreaShapeView, BattleToken, MeasureView } from '../renderer/components/map/BattleLayer'
-import { FogLayer } from '../renderer/components/map/FogLayer'
+import { AreaShape, FogLayer } from '../renderer/components/map/FogLayer'
 import { GridOverlay } from '../renderer/components/map/GridLayer'
 import { PartyToken } from '../renderer/components/map/PartyToken'
 import { TrackerToken } from '../renderer/components/map/TrackerLayer'
@@ -332,6 +332,13 @@ function MapScene({ scene, controls, own }: { scene: PlayerMapScene; controls?: 
             })}
           </Layer>
           {scene.fog.enabled && <FogLayer width={scene.width} height={scene.height} shapes={scene.fog.shapes} draft={null} opacity={1} />}
+          {/* Phase 26: what the party saw before but can't see now, dimmed. */}
+          {scene.fog.enabled && scene.sight && (
+            <Layer listening={false}>
+              <Rect width={scene.width} height={scene.height} fill="#000" opacity={0.45} />
+              <AreaShape rings={scene.sight} fill="#000" op="destination-out" />
+            </Layer>
+          )}
           {areas.length > 0 && (
             <Layer listening={false}>
               {areas.map((a) => (

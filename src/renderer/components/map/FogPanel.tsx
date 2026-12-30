@@ -1,5 +1,6 @@
-import { Brush, CloudFog, Eye, EyeOff, Pentagon, RectangleHorizontal, Undo2 } from 'lucide-react'
+import { Brush, CloudFog, DoorOpen, Eye, EyeOff, Pentagon, RectangleHorizontal, Undo2 } from 'lucide-react'
 import type { MapRecord } from '@shared/domain'
+import { hasWalls } from '@shared/walls'
 import { isFullyRevealed, wholeMap, type FogBrush } from '../../lib/fog'
 import { cn } from '../../lib/utils'
 import { useMapState } from '../../stores/mapStateStore'
@@ -12,7 +13,8 @@ import { FloatingPanel } from './FloatingPanel'
 const BRUSHES: { id: FogBrush; label: string; icon: typeof Brush; key: string }[] = [
   { id: 'rect', label: 'Box', icon: RectangleHorizontal, key: '1' },
   { id: 'brush', label: 'Brush', icon: Brush, key: '2' },
-  { id: 'poly', label: 'Polygon', icon: Pentagon, key: '3' }
+  { id: 'poly', label: 'Polygon', icon: Pentagon, key: '3' },
+  { id: 'room', label: 'Room', icon: DoorOpen, key: '4' }
 ]
 
 /** Fog of war controls for the fog tool (O), in a panel the DM can move off the area being revealed. */
@@ -57,7 +59,7 @@ export function FogPanel({ map, onClose }: { map: MapRecord; onClose(): void }) 
               ))}
             </div>
 
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-background/60 p-1">
+            <div className="grid grid-cols-4 gap-1 rounded-lg bg-background/60 p-1">
               {BRUSHES.map((b) => (
                 <button
                   key={b.id}
@@ -95,7 +97,11 @@ export function FogPanel({ map, onClose }: { map: MapRecord; onClose(): void }) 
                 ? 'Drag a box on the map.'
                 : fogBrush === 'brush'
                   ? 'Paint by dragging on the map.'
-                  : 'Click corners; Enter, double-click or the first point closes it.'}{' '}
+                  : fogBrush === 'room'
+                    ? hasWalls(map.vtt)
+                      ? 'Click inside a room: everything in sight from that spot is revealed, up to the walls and closed doors.'
+                      : 'Click a spot: this map has no walls yet, so it reveals everything (draw walls with W).'
+                    : 'Click corners; Enter, double-click or the first point closes it.'}{' '}
               Hold <kbd className="font-mono">Alt</kbd> to {fogMode === 'reveal' ? 'hide' : 'reveal'} instead. Players see the fog as solid black.
             </p>
 

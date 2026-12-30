@@ -167,6 +167,8 @@ export interface VttWall {
 }
 
 export interface VttPortal {
+  /** Phase 26: stable id for per-campaign door states (`d1`, `d2`…); older rows get one from their order (`normalizeVtt`). */
+  id?: string
   position: Point
   bounds: [Point, Point]
   rotation: number
@@ -175,6 +177,8 @@ export interface VttPortal {
 }
 
 export interface VttLight {
+  /** Phase 26: stable id for per-campaign on/off states (`l1`, `l2`…). */
+  id?: string
   position: Point
   /** Radius in pixels. */
   range: number
@@ -190,6 +194,10 @@ export interface VttData {
   portals: VttPortal[]
   lights: VttLight[]
 }
+
+/** Phase 26: how a map is lit. `clock` = daylight from 06:00 to 18:00 on the campaign clock, dark otherwise. */
+export const MAP_LIGHTINGS = ['day', 'dark', 'clock'] as const
+export type MapLighting = (typeof MAP_LIGHTINGS)[number]
 
 /** Map layers, broadest first. A map's layer says how close in it is; a marker's layer says at which zoom it shows. */
 export const MAP_LAYERS = ['world', 'region', 'local', 'place', 'site'] as const
@@ -246,6 +254,10 @@ export interface MapRecord {
   distancePerCell: number
   distanceUnit: string
   vtt: VttData | null
+  /** Phase 26: how the map is lit (null = daylight). */
+  lighting: MapLighting | null
+  /** Phase 26: walls and closed doors stop the party's sight (off for a map whose walls are wrong or decorative). */
+  wallsBlockSight: boolean
   sortOrder: number
   createdAt: number
   updatedAt: number
@@ -270,6 +282,8 @@ export type MapPatch = Partial<
     | 'distancePerCell'
     | 'distanceUnit'
     | 'sortOrder'
+    | 'lighting'
+    | 'wallsBlockSight'
   >
 >
 
@@ -675,6 +689,8 @@ export interface CombatToken {
   squares?: number | null
   /** Players see the creature's portrait on its token (PCs always show theirs). */
   portrait?: boolean
+  /** Phase 26: how far this PC sees in the dark, in feet, set by hand; unset = darkvision or the party's light. */
+  sightFt?: number | null
 }
 
 export interface Combatant {
@@ -787,9 +803,11 @@ export type RandomTablePatch = Partial<Pick<RandomTableRecord, TableEditable>>
  */
 export interface FogShape {
   mode: 'reveal' | 'hide'
-  type: 'rect' | 'poly' | 'stroke'
+  /** `area` (Phase 26): several rings in `rings`, filled even-odd (sight with holes in it); `points` is empty. */
+  type: 'rect' | 'poly' | 'stroke' | 'area'
   points: number[]
   radius?: number
+  rings?: number[][]
 }
 
 /** Campaign state of one map: fog of war and the party token. */
@@ -801,10 +819,14 @@ export interface MapStateRecord {
   /** Party token position in map pixels; null = not placed. */
   partyX: number | null
   partyY: number | null
+  /** Phase 26: doors this campaign opened or closed (door id → open); others keep the map's own state. */
+  doors: Record<string, boolean>
+  /** Phase 26: lights this campaign lit or put out (light id → on); others are on. */
+  lights: Record<string, boolean>
   updatedAt: number
 }
 
-export type MapStatePatch = Partial<Pick<MapStateRecord, 'fogEnabled' | 'fog' | 'partyX' | 'partyY'>>
+export type MapStatePatch = Partial<Pick<MapStateRecord, 'fogEnabled' | 'fog' | 'partyX' | 'partyY' | 'doors' | 'lights'>>
 
 /* ------------------------------- Handouts ------------------------------- */
 

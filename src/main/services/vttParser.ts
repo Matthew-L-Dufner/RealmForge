@@ -1,4 +1,4 @@
-import type { Point, VttData, VttLight, VttPortal, VttWall } from '../../shared/domain'
+import type { MapLighting, Point, VttData, VttLight, VttPortal, VttWall } from '../../shared/domain'
 import { readImageInfo, type ImageFormat } from './imageInfo'
 
 /**
@@ -18,6 +18,8 @@ export interface ParsedVtt {
   /** Pixels per grid cell. */
   gridSize: number
   data: VttData
+  /** Phase 26: `dark` when the file's ambient light is dark (a night or cave map), else null (daylight). */
+  lighting: MapLighting | null
 }
 
 export class VttParseError extends Error {
@@ -101,7 +103,18 @@ function embeddedImage(json: Record<string, unknown>): { image: Buffer; info: { 
  * The grid and geometry in the pixels of a picture `pictureWidth` wide. VTT coordinates are in grid
  * cells: the map's size in cells (or, without one, the width of `refWidth`'s image) gives the scale.
  */
-function vttGeometry(json: Record<string, unknown>, pictureWidth: number, refWidth: number | null): { gridSize: number; data: VttData } {
+/** A dark ambient light (`environment.ambient_light`, ARGB hex) makes the map dark for the party's sight. */
+function ambientLighting(json: Record<string, unknown>): MapLighting | null {
+  const env = json.environment
+  if (!isObj(env) || typeof env.ambient_light !== 'string') return null
+  const hex = normaliseColor(env.ambient_light).slice(1)
+  const n = parseInt(hex, 16)
+  if (Number.isNaN(n)) return null
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255
+  return lum < 0.25 ? 'dark' : null
+}
+
+function vttGeometry(json: Record<string, unknown>, pictureWidth: number, refWidth: number | null): { gridSize: number; data: VttData; lighting: MapLighting | null } {
   const resolution = json.resolution
   if (!isObj(resolution)) throw new VttParseError('Missing "resolution" block')
   const ppg = Number(resolution.pixels_per_grid)
@@ -163,6 +176,7 @@ function vttGeometry(json: Record<string, unknown>, pictureWidth: number, refWid
 
   return {
     gridSize: gridPx,
+    lighting: ambientLighting(json),
     data: {
       format: Number(json.format) || 0,
       walls: parseWalls(json.line_of_sight),

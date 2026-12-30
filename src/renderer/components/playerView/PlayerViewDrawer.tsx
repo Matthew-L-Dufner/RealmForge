@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { HandoutRecord, HandoutSourceKind } from '@shared/domain'
 import { assetUrl } from '@preload/types'
 import type { PlayerSceneMode } from '../../lib/playerFrame'
+import { PARTY_LIGHTS } from '../../lib/vision'
 import { cn, errorMessage } from '../../lib/utils'
 import { useHandouts } from '../../stores/codexStores'
 import { openEntity, useEntityTitle } from '../../stores/entityIndex'
@@ -208,6 +209,7 @@ const FOLLOW_SQUARES = [8, 12, 16, 24, 32]
 function BattleMapSettings() {
   const settings = usePlayerView((s) => s.settings)
   const setSettings = usePlayerView((s) => s.setSettings)
+  const visionMode = settings.visionFt === null ? 'off' : settings.visionMode === 'sight' ? 'sight' : 'radius'
   return (
     <section className="flex flex-col gap-3" data-testid="pv-battle">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Battle map</h3>
@@ -228,21 +230,69 @@ function BattleMapSettings() {
       <label className="flex items-center justify-between gap-2 text-sm">
         <span className="text-muted-foreground">Party vision through fog</span>
         <NativeSelect
-          className="h-8 w-28"
-          value={settings.visionFt === null ? '' : String(settings.visionFt)}
-          onChange={(e) => setSettings({ visionFt: e.target.value ? Number(e.target.value) : null })}
+          className="h-8 w-40"
+          value={visionMode}
+          onChange={(e) => {
+            const mode = e.target.value
+            if (mode === 'off') setSettings({ visionFt: null })
+            else setSettings({ visionMode: mode === 'sight' ? 'sight' : 'radius', visionFt: settings.visionFt ?? 60 })
+          }}
           aria-label="Party vision through fog"
+          data-testid="pv-vision-mode"
         >
-          <option value="">Off</option>
-          {VISION_FT.map((n) => (
-            <option key={n} value={n}>
-              {n} ft
-            </option>
-          ))}
+          <option value="off">Off</option>
+          <option value="radius">Within a distance</option>
+          <option value="sight">What they can see</option>
         </NativeSelect>
       </label>
-      {settings.visionFt !== null && (
-        <Toggle id="pv-vision-keep" label="Keep what they saw revealed" checked={settings.visionKeep} onChange={(v) => setSettings({ visionKeep: v })} />
+      {visionMode !== 'off' && (
+        <>
+          <label className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">{visionMode === 'sight' ? 'Distance on maps without walls' : 'How far they see'}</span>
+            <NativeSelect
+              className="h-8 w-24"
+              value={String(settings.visionFt)}
+              onChange={(e) => setSettings({ visionFt: Number(e.target.value) })}
+              aria-label="How far the party sees"
+            >
+              {VISION_FT.map((n) => (
+                <option key={n} value={n}>
+                  {n} ft
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          {visionMode === 'sight' && (
+            <>
+              <label className="flex items-center justify-between gap-2 text-sm">
+                <span className="text-muted-foreground">The party carries</span>
+                <NativeSelect
+                  className="h-8 w-40"
+                  value={String(settings.partyLightFt ?? 0)}
+                  onChange={(e) => setSettings({ partyLightFt: Number(e.target.value) })}
+                  aria-label="The party carries"
+                >
+                  {PARTY_LIGHTS.map((l) => (
+                    <option key={l.id} value={l.ft}>
+                      {l.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </label>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                Walls and closed doors stop sight; in the dark the party sees as far as their light or darkvision, and into lit places.
+              </p>
+              <Toggle id="pv-vision-dim" label="Dim what they can’t see now" checked={!!settings.dimUnseen} onChange={(v) => setSettings({ dimUnseen: v })} />
+            </>
+          )}
+          <Toggle id="pv-vision-keep" label="Keep what they saw revealed" checked={settings.visionKeep} onChange={(v) => setSettings({ visionKeep: v })} />
+          <Toggle
+            id="pv-vision-hide"
+            label="Hide creatures out of sight"
+            checked={settings.hideUnseen !== false}
+            onChange={(v) => setSettings({ hideUnseen: v })}
+          />
+        </>
       )}
       {settings.showInitiative && (
         <>

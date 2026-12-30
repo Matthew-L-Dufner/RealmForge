@@ -12,7 +12,7 @@ const pin = (id: string, x: number, playerVisible: boolean) =>
 const state: MapStateRecord = {
   mapId: 'm1', campaignId: 'c1', fogEnabled: true,
   fog: [{ mode: 'reveal', type: 'rect', points: [0, 0, 300, 800] }],
-  partyX: 50, partyY: 60, updatedAt: 0
+  partyX: 50, partyY: 60, doors: {}, lights: {}, updatedAt: 0
 }
 
 function inputs(over: Partial<FrameInputs> = {}): FrameInputs {

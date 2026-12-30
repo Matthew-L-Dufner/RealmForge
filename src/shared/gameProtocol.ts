@@ -11,7 +11,7 @@ import { isPlayerFrame, type PlayerFrame } from './playerView'
 
 /** Bumped on incompatible changes: a mismatch refuses the join with "Update RealmForge". */
 /** 3 (Phase 25): moving maps (`PlayerMapScene.media`, shared map videos); older apps can't show them. */
-export const GAME_PROTOCOL_VERSION = 3
+export const GAME_PROTOCOL_VERSION = 4
 export const INVITE_SCHEME = 'realmforge'
 export const DEFAULT_GAME_PORT = 47610
 /** Players connected at once. */
